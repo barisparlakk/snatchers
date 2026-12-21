@@ -55,6 +55,18 @@ pub(crate) use move_player::__client_accounts_move_player;
 #[cfg(feature = "cpi")]
 pub(crate) use move_player::__cpi_client_accounts_move_player;
 
+pub mod assign_bot;
+pub use assign_bot::{AddBotAuthority, AssignBot, RemoveBotAuthority};
+pub(crate) use assign_bot::{
+    __client_accounts_add_bot_authority, __client_accounts_assign_bot,
+    __client_accounts_remove_bot_authority,
+};
+#[cfg(feature = "cpi")]
+pub(crate) use assign_bot::{
+    __cpi_client_accounts_add_bot_authority, __cpi_client_accounts_assign_bot,
+    __cpi_client_accounts_remove_bot_authority,
+};
+
 pub mod crank_tick;
 pub use crank_tick::{CrankTick, ScheduleCrank};
 pub(crate) use crank_tick::{__client_accounts_crank_tick, __client_accounts_schedule_crank};

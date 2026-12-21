@@ -123,8 +123,111 @@ export const ARENA_COLORS = {
   minimapTextHex: "#E2E8F0",
 } as const;
 
+/**
+ * Design direction: "night shift at the creature depot".
+ * The arena is a freight yard after dark; the belt is the unloading line under
+ * sodium lamps; bases are crew lockups; creatures are freight with shipping tags.
+ *
+ * Rules:
+ * - Ink and asphalt carry every surface; sodium is the one warm light (belt,
+ *   primary actions, focus). Don't add other accents.
+ * - The shipping tag (tag paper + tag ink + stamp) is the signature element:
+ *   prices, cash, room codes and results are printed on tags. Nothing else uses
+ *   the paper colour.
+ * - Crew colours mark ownership only. On asphalt, draw crew marks with
+ *   `rimHex` (fills alone fall under 3:1 for Cobalt and Plum).
+ * - Flat fills, no gradients or soft drop shadows; light comes from lamp pools
+ *   and rarity shaders only.
+ */
+export const DEPOT_COLORS = {
+  /** Night sky / void / page background. Chalk on ink = 14.7:1. */
+  inkHex: "#17162B",
+  ink: 0x17162b,
+  /** Raised panels (HUD, lobby board) on ink. Chalk on panel = 13.2:1. */
+  panelHex: "#211F3A",
+  panel: 0x211f3a,
+  /** Yard floor. */
+  asphaltHex: "#26253F",
+  asphalt: 0x26253f,
+  /** Painted yard lines; decoration only, never text. */
+  yardLineHex: "#3A3858",
+  yardLine: 0x3a3858,
+  /** Primary text on ink/panel/asphalt. */
+  chalkHex: "#ECE8F7",
+  chalk: 0xece8f7,
+  /** Secondary text. 7.4:1 on ink, 6.7:1 on panel. */
+  chalkMutedHex: "#A9A4C4",
+  chalkMuted: 0xa9a4c4,
+  /** The one warm light: belt, primary buttons, focus rings. Ink on sodium = 9.9:1. */
+  sodiumHex: "#FFB23F",
+  sodium: 0xffb23f,
+  /** Shipping tag surface. Only tags use it. */
+  tagPaperHex: "#F4E7C8",
+  tagPaper: 0xf4e7c8,
+  /** Text printed on tags. 13.2:1 on tag paper. */
+  tagInkHex: "#2A1E12",
+  tagInk: 0x2a1e12,
+  /** Red rubber stamp on tags (SOLD, STOLEN, LOCKED). 6.3:1 on tag paper. */
+  tagStampHex: "#A3162B",
+  tagStamp: 0xa3162b,
+  /** Alarm on dark surfaces: being robbed, urgent timers. 5.7:1 on ink. */
+  alarmHex: "#FF5468",
+  alarm: 0xff5468,
+} as const;
+
+/**
+ * Typefaces (self-hosted via Fontsource, OFL-1.1). Canvas text needs real
+ * family names, so these are literal and loaded by `loadGameFonts()` before
+ * Phaser draws any text.
+ * - Display: Big Shoulders, a condensed signage face (yard signs, crate
+ *   stencils without being a stencil). Numbers, headings, tag prices.
+ * - UI: Atkinson Hyperlegible Next, built for legibility at small sizes.
+ *   Names, labels, body, buttons.
+ */
+export const DISPLAY_FONT_FAMILY =
+  "'Big Shoulders Variable', 'Arial Narrow', 'Roboto Condensed', sans-serif";
+
 export const RENDER_FONT_FAMILY =
-  "'Inter', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif";
+  "'Atkinson Hyperlegible Next Variable', 'Segoe UI', system-ui, -apple-system, sans-serif";
+
+/** Font faces Phaser text uses; `loadGameFonts()` waits for each. */
+export const GAME_FONT_FACES = [
+  "800 32px 'Big Shoulders Variable'",
+  "600 32px 'Big Shoulders Variable'",
+  "400 16px 'Atkinson Hyperlegible Next Variable'",
+  "700 16px 'Atkinson Hyperlegible Next Variable'",
+] as const;
+
+/**
+ * Type scale in CSS px (ratio ~1.333 from a 16 px base). Display sizes use
+ * Big Shoulders at 600-800; text sizes use Atkinson at 400/700.
+ */
+export const TYPE_SCALE = {
+  caption: 12,
+  small: 14,
+  body: 16,
+  lead: 21,
+  title: 28,
+  headline: 38,
+  display: 50,
+  hero: 67,
+} as const;
+
+/**
+ * Shipping tag geometry (the signature element). A tag is a paper rectangle
+ * with one notched end, a punched eyelet in the notch, a short string to what
+ * it labels, a stamped value in display type and a barcode strip derived from
+ * a real id (creature id or tx signature), never random.
+ */
+export const TAG_SPEC = {
+  cornerRadiusPx: 3,
+  notchPx: 10,
+  eyeletRadiusPx: 3.5,
+  paddingPx: 8,
+  barcodeHeightPx: 10,
+  /** Tags hang slightly off-axis; keep it subtle and deterministic per id. */
+  maxTiltDeg: 4,
+} as const;
 
 export function getBaseColorTheme(baseIndex: number): BaseColorTheme {
   const count = BASE_PALETTE.length;

@@ -14,13 +14,15 @@ import type {
 } from "./types";
 
 /**
- * Pure, DOM/Phaser-free keyboard input state machine implementing the GAME_DESIGN §4 keymap.
+ * Pure, DOM/Phaser-free input state machine implementing the GAME_DESIGN §4 keymap
+ * plus analog stick movement and programmatic action triggers (for touch controls).
  * Tracks held physical movement keys (so releasing W while holding ArrowUp keeps moving up),
  * normalizes diagonal movement, and dispatches edge-triggered action events.
  */
 export class InputState {
   private readonly heldMoveKeys = new Map<string, MoveDirection>();
   private readonly actionListeners = new Set<ActionListener>();
+  private analogMove: MoveVector | null = null;
 
   public handleKeyDown(event: KeyEventLike): GameAction | null {
     const dir = resolveMoveDirection(event.code, event.key);
@@ -38,13 +40,7 @@ export class InputState {
 
     const action = resolveGameAction(event.code, event.key);
     if (action !== null) {
-      const payload: ActionEvent = {
-        action,
-        timestamp: event.timestamp ?? Date.now(),
-      };
-      for (const listener of this.actionListeners) {
-        listener(payload);
-      }
+      this.triggerAction(action, event.timestamp);
       return action;
     }
 
@@ -67,8 +63,46 @@ export class InputState {
     }
   }
 
+  /**
+   * Sets an analog movement vector (e.g. virtual touch joystick).
+   * Magnitude is clamped to 1 while preserving partial tilt (< 1).
+   * Passing `null` or a zero vector clears the analog override so keyboard input resumes.
+   */
+  public setAnalogMove(vector: MoveVector | null): void {
+    if (!vector || !Number.isFinite(vector.x) || !Number.isFinite(vector.y)) {
+      this.analogMove = null;
+      return;
+    }
+
+    const mag = Math.hypot(vector.x, vector.y);
+    if (mag === 0 || !Number.isFinite(mag)) {
+      this.analogMove = null;
+      return;
+    }
+
+    if (mag > 1) {
+      this.analogMove = { x: vector.x / mag, y: vector.y / mag };
+    } else {
+      this.analogMove = { x: vector.x, y: vector.y };
+    }
+  }
+
+  /**
+   * Dispatches a game action to all registered action listeners, identical to a key press.
+   */
+  public triggerAction(action: GameAction, timestamp?: number): void {
+    const payload: ActionEvent = {
+      action,
+      timestamp: timestamp ?? Date.now(),
+    };
+    for (const listener of this.actionListeners) {
+      listener(payload);
+    }
+  }
+
   public clear(): void {
     this.heldMoveKeys.clear();
+    this.analogMove = null;
   }
 
   public isDirectionHeld(direction: MoveDirection): boolean {
@@ -83,6 +117,9 @@ export class InputState {
   }
 
   public getMoveVector(): MoveVector {
+    if (this.analogMove !== null) {
+      return { x: this.analogMove.x, y: this.analogMove.y };
+    }
     return computeMoveVector(this.getHeldDirections());
   }
 

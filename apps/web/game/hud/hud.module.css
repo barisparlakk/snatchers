@@ -1,0 +1,801 @@
+/* Depot HUD overlay — flat surfaces, sodium accent, shipping-tag signature. */
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
+  overflow: hidden;
+  user-select: none;
+  color: var(--chalk);
+  font-family: var(--font-ui);
+}
+
+/* ---------------- Top bar: Cash tag (left) + Round timer (centre) ---------------- */
+
+.topLeftSlot {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  max-width: 280px;
+}
+
+.topCenterSlot {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+/* ---------------- Shipping Tag (Signature element) ---------------- */
+
+.tagFrame {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+  transform: rotate(var(--tag-tilt, 0deg));
+  transform-origin: 12px 50%;
+}
+
+.tagString {
+  position: absolute;
+  left: -18px;
+  top: 50%;
+  width: 22px;
+  height: 2px;
+  margin-top: -1px;
+  background: var(--chalk-muted);
+  pointer-events: none;
+}
+
+.tagBody {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background: var(--tag-paper);
+  color: var(--tag-ink);
+  /* 10px chamfered left end matching TAG_SPEC.notchPx */
+  clip-path: polygon(
+    10px 0,
+    100% 0,
+    100% 100%,
+    10px 100%,
+    0 calc(100% - 10px),
+    0 10px
+  );
+  border-radius: 0 3px 3px 0;
+  padding: 8px 12px 7px 26px;
+  min-width: 172px;
+  box-sizing: border-box;
+}
+
+.tagBodyCompact {
+  padding: 6px 10px 5px 24px;
+  min-width: 0;
+}
+
+.tagBorderSvg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.tagEyelet {
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  width: 9px;
+  height: 9px;
+  margin-top: -4.5px;
+  border-radius: 50%;
+  background: var(--ink);
+  border: 2px solid var(--tag-ink);
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+.tagBarcode {
+  display: block;
+  width: 100%;
+  height: 10px;
+  margin-top: 6px;
+  color: var(--tag-ink);
+}
+
+.tagBarcodeCompact {
+  height: 8px;
+  margin-top: 4px;
+}
+
+/* ---------------- Cash Tag contents ---------------- */
+
+.cashCaption {
+  font-size: var(--text-caption);
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--tag-ink);
+  margin: 0;
+}
+
+.cashValue {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: var(--text-headline);
+  line-height: 0.96;
+  letter-spacing: 0.01em;
+  font-variant-numeric: tabular-nums;
+  color: var(--tag-ink);
+  margin: 2px 0 0;
+}
+
+.cashIncome {
+  font-size: var(--text-small);
+  font-weight: 700;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  color: var(--tag-ink);
+  margin: 2px 0 0;
+}
+
+/* ---------------- Round Timer ---------------- */
+
+.timerBox {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: var(--panel);
+  border: 2px solid var(--yard-line);
+  border-top: 3px solid var(--sodium);
+  border-radius: 2px;
+  padding: 4px 16px 6px;
+  min-width: 112px;
+  box-sizing: border-box;
+}
+
+.timerBoxUrgent {
+  border-color: var(--alarm);
+  border-top-color: var(--alarm);
+  background: var(--ink);
+}
+
+.timerLabel {
+  font-size: var(--text-caption);
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--chalk-muted);
+}
+
+.timerLabelUrgent {
+  color: var(--alarm);
+}
+
+.timerDigits {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: var(--text-headline);
+  line-height: 0.98;
+  font-variant-numeric: tabular-nums;
+  color: var(--chalk);
+  margin-top: 1px;
+}
+
+.timerDigitsUrgent {
+  color: var(--alarm);
+}
+
+/* ---------------- Right side: Scoreboard (below Phaser minimap) ---------------- */
+
+.rightSlot {
+  position: absolute;
+  top: 160px;
+  right: 16px;
+  width: 212px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.scoreboard {
+  width: 100%;
+  background: var(--panel);
+  border: 1px solid var(--yard-line);
+  border-radius: 2px;
+  pointer-events: auto;
+}
+
+.scoreboardCollapsed {
+  width: auto;
+}
+
+.scoreboardToggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: var(--touch-target);
+  min-height: var(--touch-target);
+  padding: 0 12px;
+  border: 0;
+  border-bottom: 1px solid var(--yard-line);
+  background: var(--ink);
+  color: var(--chalk);
+  font-family: var(--font-ui);
+  font-size: var(--text-small);
+  font-weight: 700;
+  cursor: pointer;
+  text-align: left;
+  border-radius: 1px 1px 0 0;
+}
+
+.scoreboardCollapsed .scoreboardToggle {
+  border-bottom: 0;
+  border-radius: 1px;
+}
+
+.scoreboardToggle:hover {
+  background: var(--asphalt);
+}
+
+.scoreboardToggle:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.scoreboardChevron {
+  flex-shrink: 0;
+  color: var(--chalk-muted);
+  transition: transform 140ms ease;
+}
+
+.scoreboardChevronOpen {
+  transform: rotate(180deg);
+}
+
+.scoreboardList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.scoreboardRow {
+  display: grid;
+  grid-template-columns: 10px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-left: 3px solid transparent;
+  border-bottom: 1px solid var(--yard-line);
+  font-size: var(--text-small);
+  line-height: 1.25;
+}
+
+.scoreboardRow:last-child {
+  border-bottom: 0;
+}
+
+.scoreboardRowLocal {
+  background: var(--asphalt);
+  border-left-color: var(--crew-rim, var(--sodium));
+}
+
+.crewChip {
+  width: 10px;
+  height: 14px;
+  border-radius: 1px;
+  background: var(--crew-fill);
+  border: 1.5px solid var(--crew-rim);
+  box-sizing: border-box;
+}
+
+.crewName {
+  color: var(--chalk);
+  font-weight: 400;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.scoreboardRowLocal .crewName {
+  font-weight: 700;
+}
+
+.crewWorth {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: var(--text-lead);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--chalk);
+}
+
+/* ---------------- Bottom-left: Pedestal strip ---------------- */
+
+.bottomLeftSlot {
+  position: absolute;
+  bottom: 16px;
+  left: 16px;
+}
+
+.pedestalRack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: var(--panel);
+  border: 1px solid var(--yard-line);
+  border-left: 4px solid var(--crew-rim, var(--sodium));
+  border-radius: 2px;
+  padding: 8px 10px;
+}
+
+.pedestalHeader {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.pedestalTitle {
+  font-size: var(--text-caption);
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--chalk-muted);
+}
+
+.pedestalCount {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: var(--text-body);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--chalk);
+}
+
+.pedestalSockets {
+  display: flex;
+  gap: 6px;
+}
+
+.pedestalSocket {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  border-radius: 2px;
+  background: var(--asphalt);
+  border: 1.5px solid var(--yard-line);
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pedestalOccupied {
+  background: var(--crew-deep, var(--asphalt));
+  border-color: var(--crew-rim, var(--chalk));
+}
+
+.pedestalCore {
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--crew-fill, var(--chalk));
+  border: 1px solid var(--crew-rim, var(--chalk));
+  box-sizing: border-box;
+}
+
+.pedestalInsuredBadge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 9px;
+  height: 9px;
+  background: var(--sodium);
+  border: 1.5px solid var(--ink);
+  border-radius: 1px;
+  box-sizing: border-box;
+}
+
+/* ---------------- Bottom-centre: Door lock control ---------------- */
+
+.bottomCenterSlot {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.lockButton {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-width: 164px;
+  min-height: var(--touch-target);
+  padding: 0 16px;
+  border-radius: 2px;
+  font-family: var(--font-ui);
+  font-size: var(--text-body);
+  font-weight: 700;
+  line-height: 1.1;
+  pointer-events: auto;
+  cursor: pointer;
+  overflow: hidden;
+  box-sizing: border-box;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.lockButton:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.lockReady {
+  background: var(--sodium);
+  color: var(--ink);
+  border: 2px solid var(--ink);
+}
+
+.lockReady:hover {
+  background: var(--chalk);
+  color: var(--ink);
+}
+
+.lockActive {
+  background: var(--panel);
+  color: var(--chalk);
+  border: 2px solid var(--sodium);
+  cursor: default;
+}
+
+.lockRecharging {
+  background: var(--panel);
+  color: var(--chalk-muted);
+  border: 2px solid var(--yard-line);
+  cursor: default;
+}
+
+.lockProgressTrack {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  background: var(--asphalt);
+  pointer-events: none;
+}
+
+.lockProgressFill {
+  height: 100%;
+  background: var(--sodium);
+  transition: width 220ms linear;
+}
+
+.lockProgressFillRecharging {
+  background: var(--chalk-muted);
+}
+
+.lockKeyCap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 2px;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: var(--text-body);
+  line-height: 1;
+  box-sizing: border-box;
+}
+
+.lockReady .lockKeyCap {
+  background: var(--ink);
+  color: var(--sodium);
+}
+
+.lockActive .lockKeyCap {
+  background: var(--sodium);
+  color: var(--ink);
+}
+
+.lockRecharging .lockKeyCap {
+  background: var(--ink);
+  color: var(--chalk-muted);
+  border: 1px solid var(--yard-line);
+}
+
+.lockText {
+  white-space: nowrap;
+}
+
+.lockTimer {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: var(--text-title);
+  line-height: 0.95;
+  font-variant-numeric: tabular-nums;
+  color: var(--sodium);
+}
+
+.lockRecharging .lockTimer {
+  color: var(--chalk);
+}
+
+/* ---------------- Toast stack ---------------- */
+
+.toastStack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  max-width: 272px;
+}
+
+.toastSlip {
+  background: var(--panel);
+  color: var(--chalk);
+  border: 1px solid var(--yard-line);
+  border-left: 4px solid var(--chalk-muted);
+  border-radius: 2px;
+  padding: 7px 10px;
+  font-size: var(--text-small);
+  line-height: 1.3;
+  animation: toastEnter 120ms ease-out;
+}
+
+.toastSteal {
+  border-left-color: var(--sodium);
+}
+
+.toastStolenWrap {
+  animation: toastEnter 120ms ease-out;
+  max-width: 100%;
+}
+
+.toastStolenRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.stolenStamp {
+  flex-shrink: 0;
+  display: inline-block;
+  padding: 1px 6px;
+  border: 2px solid var(--tag-stamp);
+  border-radius: 2px;
+  color: var(--tag-stamp);
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: var(--text-body);
+  line-height: 1.05;
+  transform: rotate(-4deg);
+}
+
+.toastStolenText {
+  font-size: var(--text-small);
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--tag-ink);
+}
+
+/* Keep full contrast from frame 0; only settle position without fading text down. */
+@keyframes toastEnter {
+  from {
+    transform: translateY(-4px);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+/* ---------------- Tablet compact right-column stacking (641px..899px, verified at 768x1024) ---------------- */
+
+@media (max-width: 899px) {
+  .rightSlot {
+    top: 130px;
+    right: 12px;
+    width: 196px;
+  }
+}
+
+/* ---------------- Mobile compact layout (<= 640px, verified at 375x667) ---------------- */
+
+@media (max-width: 640px) {
+  .topLeftSlot {
+    top: 10px;
+    left: 10px;
+    gap: 10px;
+    max-width: 224px;
+  }
+
+  .tagString {
+    left: -12px;
+    width: 16px;
+  }
+
+  .tagBody {
+    min-width: 0;
+    width: 132px;
+    padding: 5px 8px 5px 18px;
+  }
+
+  .tagBodyCompact {
+    width: auto;
+    max-width: 220px;
+    padding: 5px 8px 4px 18px;
+  }
+
+  .tagEyelet {
+    left: 5px;
+    width: 7px;
+    height: 7px;
+    margin-top: -3.5px;
+  }
+
+  .cashCaption {
+    font-size: 11px;
+  }
+
+  .cashValue {
+    font-size: var(--text-title);
+  }
+
+  .cashIncome {
+    font-size: var(--text-caption);
+  }
+
+  .tagBarcode {
+    height: 7px;
+    margin-top: 3px;
+  }
+
+  /* Place timer beside cash tag so top-right stays clear for the Phaser minimap */
+  .topCenterSlot {
+    top: 10px;
+    left: 150px;
+    transform: none;
+  }
+
+  .timerBox {
+    min-width: 0;
+    width: 86px;
+    padding: 3px 8px 4px;
+  }
+
+  .timerDigits {
+    font-size: var(--text-title);
+  }
+
+  /* Tuck standings cleanly under the minimap + its 44px collapse toggle */
+  .rightSlot {
+    top: 172px;
+    right: 12px;
+    width: 196px;
+  }
+
+  .scoreboardCollapsed {
+    width: 158px;
+    box-sizing: border-box;
+  }
+
+  .scoreboardToggle {
+    padding: 0 10px;
+    font-size: var(--text-caption);
+  }
+
+  /* Bottom bar: pedestals on bottom-left, lock button on bottom-right so neither overlaps */
+  .bottomLeftSlot {
+    bottom: 10px;
+    left: 10px;
+  }
+
+  .pedestalRack {
+    padding: 6px 7px;
+    gap: 4px;
+  }
+
+  .pedestalHeader {
+    gap: 6px;
+  }
+
+  .pedestalSockets {
+    gap: 4px;
+  }
+
+  .pedestalSocket {
+    width: 22px;
+    height: 22px;
+  }
+
+  .pedestalCore {
+    width: 9px;
+    height: 9px;
+  }
+
+  .pedestalInsuredBadge {
+    width: 7px;
+    height: 7px;
+    top: -2px;
+    right: -2px;
+  }
+
+  .bottomCenterSlot {
+    bottom: 10px;
+    left: auto;
+    right: 10px;
+    transform: none;
+  }
+
+  .lockButton {
+    min-width: 126px;
+    padding: 0 12px;
+    gap: 8px;
+    font-size: var(--text-small);
+  }
+
+  .lockTimer {
+    font-size: var(--text-lead);
+  }
+
+  .toastStack {
+    max-width: 220px;
+    gap: 6px;
+  }
+
+  .toastStack > :nth-child(n + 3) {
+    display: none;
+  }
+
+  .toastSlip {
+    padding: 5px 8px;
+    font-size: var(--text-caption);
+  }
+
+  .toastStolenText {
+    font-size: var(--text-caption);
+  }
+}
+
+@media (max-width: 559px) {
+  .rightSlot {
+    top: 148px;
+    right: 10px;
+    width: 196px;
+  }
+
+  .scoreboardCollapsed {
+    width: clamp(98px, calc(32vw + 2px), 128px);
+    box-sizing: border-box;
+  }
+}
+
+@media (max-width: 480px) {
+  .toastStack > :nth-child(n + 2) {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toastSlip,
+  .toastStolenWrap {
+    animation: none;
+  }
+
+  .scoreboardChevron,
+  .lockButton,
+  .lockProgressFill {
+    transition: none;
+  }
+}
