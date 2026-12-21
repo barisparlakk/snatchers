@@ -260,7 +260,23 @@ Reproduce with:
 - **Under `alternating`, middle seats (1 & 4) become *worse* outliers:** Alternating the two ends balances Left (`25.6% / 24.5%`) and Right (`24.0% / 22.8%`; the slight ~1.6 pp Left edge comes from Spawn #0 at `t = 0` always starting Left), but starves Middle seats even further — their win rate drops from `2.46% / 2.40%` down to **`1.62% / 1.48%`** (`3.1%` combined; the four corners take **96.9%** of rounds, leaving max/min seat skew at **17.3×**). Because every spawn appears at a corner, Middle seats never get first pick (`9.2–9.4` buys/rd vs `11.4–11.6` for corners) while remaining exposed to two adjacent `640 px` neighbors (`2.02` stolen-from/rd vs `1.56–1.66` for corners).
 - **`center` is substantially fairer across all 6 seats and healthier for the match:** Spawning at the midpoint `(960, 640)` gives Middle seats first-pick access (`15.3–15.6` buys/rd vs `8.5–8.7` for corners), which directly counterbalances their two-neighbor raid crossfire (`2.56–2.58` stolen-from/rd vs `1.12–1.17` for corners) instead of letting them snowball. Middle-seat win rate rises **6.3×** over `alternating` (`3.10% → 19.50%` combined, `10.16% / 9.34%`), corners stay tightly symmetric (`19.7%–20.6%`), max/min seat win ratio collapses from `17.3×` → **`2.2×`**, overall Gini drops to **`0.202`**, first raids fire faster (`median 38.8 s`, `100% ≤ 90 s`), and insurance lands at near-exact break-even (`loss ratio = 1.01`).
 
-> **Recommendation:** Implement **`center`** (midpoint spawn alternating right/left) rather than `alternating` — it symmetrizes corners *and* offsets middle-seat raid crossfire, cutting max/min seat win skew from `17.3×` to `2.2×` and Gini to `0.202` with zero map changes.
+### 6.4 Sensitivity checks
+
+`center` differs from the other modes in two more ways: items cover half the distance in the same 15 s (37.3 instead of 74.7 px/s), and idle bots wait closer to the belt midpoint. Neither explains the result (2,000 rounds each, `--seed 7`):
+
+| Variant | Base 1 / 4 win % | Corner win % (min to max) | Gini |
+|---|---:|---:|---:|
+| `alternating` | 2.05 / 1.25 | 22.10 to 27.00 | 0.239 |
+| `alternating`, idle weights from `center` | 1.40 / 1.45 | 22.95 to 26.00 | 0.239 |
+| `center` | 8.50 / 9.45 | 19.10 to 21.15 | 0.200 |
+| `center`, idle weights from `alternating` | 9.45 / 10.15 | 19.15 to 20.75 | 0.203 |
+| `center` at normal belt speed (7.5 s ride) | 8.50 / 8.80 | 20.25 to 21.05 | 0.201 |
+
+At normal belt speed each item is on the belt for 7.5 s instead of 15 s, so about 2 to 3 are visible at once instead of 5.
+
+Middle seats still win about half as often as corners under `center`. It is the fairest of the three modes, not a full fix.
+
+> **Recommendation:** `center` (midpoint spawn, alternating right and left) over `alternating`. `alternating` balances left and right but leaves the middle seats at about 1.5% each; `center` cuts the max/min seat skew from `17.3×` to `2.2×` with no map changes. Both need the same per-item direction field on-chain.
 
 ---
 
