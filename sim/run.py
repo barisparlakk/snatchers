@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""CLI entrypoint for the Snatchers Monte-Carlo economy simulator.
+
+Usage:
+    sim/.venv/bin/python sim/run.py --rounds 5000 --seed 42
+    sim/.venv/bin/python sim/run.py --rounds 5000 --seed 42 \
+        --config packages/shared/game-config.json \
+        --compare sim/proposed-game-config.json
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import json
+import os
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+# Allow running directly as `python sim/run.py` from repo root without PYTHONPATH=.
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from sim.config import (  # noqa: E402
+    DEFAULT_ARENA_PATH,
+    DEFAULT_CONFIG_PATH,
+    DEFAULT_SCHEMA_PATH,
+    ArenaMap,
+    GameConfig,
+    load_arena_map,
+    load_game_config,
+)
+from sim.engine import DEFAULT_DT_S, RoundResult, simulate_round  # noqa: E402
+from sim.metrics import aggregate_results  # noqa: E402
+
+# Worker globals (initialized once per worker process for fast multiprocessing)
+_W_CFG: GameConfig | None = None
+_W_ARENA: ArenaMap | None = None
+
+
+def _init_worker(config_path_str: str, arena_path_str: str) -> None:
+    global _W_CFG, _W_ARENA
+    _W_CFG = load_game_config(Path(config_path_str), DEFAULT_SCHEMA_PATH, validate=False)
+    _W_ARENA = load_arena_map(Path(arena_path_str))
+
+
+def _run_chunk(args: tuple[list[int], int, float]) -> list[RoundResult]:
+    seeds, num_players, dt = args
+    assert _W_CFG is not None and _W_ARENA is not None
+    return [simulate_round(_W_CFG, _W_ARENA, s, num_players=num_players, dt=dt) for s in seeds]
+
+
+def run_batch(
+    config_path: Path,
+    arena_path: Path,
+    rounds: int,
+    seed: int,
+    num_players: int,
+    workers: int,
+    dt: float = DEFAULT_DT_S,
+) -> tuple[dict[str, Any], list[RoundResult]]:
+    """Run `rounds` deterministic simulations and return (summary_dict, raw_results)."""
+    cfg = load_game_config(config_path, DEFAULT_SCHEMA_PATH, validate=True)
+    arena = load_arena_map(arena_path)
+
+    # Exact per-round derived seeds ensure identical output for any worker count
+    seeds = [seed * 1_000_003 + i for i in range(rounds)]
+    t0 = time.perf_counter()
+
+    if workers <= 1 or rounds < 64:
+        results = [
+            simulate_round(cfg, arena, s, num_players=num_players, dt=dt) for s in seeds
+        ]
+    else:
+        n_workers = min(workers, rounds)
+        chunk_size = max(1, (rounds + n_workers * 4 - 1) // (n_workers * 4))
+        chunks = [
+            (seeds[i : i + chunk_size], num_players, dt)
+            for i in range(0, rounds, chunk_size)
+        ]
+        results = []
+        with concurrent.futures.ProcessPoolExecutor(
+            max_workers=n_workers,
+            initializer=_init_worker,
+            initargs=(str(config_path), str(arena_path)),
+        ) as ex:
+            for part in ex.map(_run_chunk, chunks):
+                results.extend(part)
+
+    elapsed = time.perf_counter() - t0
+    summary = aggregate_results(results, cfg, elapsed)
+    return summary, results
+
+
+def format_summary_text(label: str, s: dict[str, Any]) -> str:
+    m = s["meta"]
+    nw = s["net_worth"]
+    st = s["steals"]
+    fr = s["first_raid"]
+    lg = s["legendary"]
+    rb = s["rainbow"]
+    lk = s["locks"]
+    ins = s["insurance"]
+
+    lines = [
+        f"=== {label} ({m['rounds']} rounds, {m['num_players']} players, {m['elapsed_s']:.2f}s / {m['ms_per_round']:.2f} ms/rd) ===",
+        f"  Net worth     : mean={nw['mean']:.0f}  median={nw['median']:.0f}  p10={nw['p10']:.0f}  p90={nw['p90']:.0f}  winner_mean={nw['winner_mean']:.0f}",
+        f"  Spread        : Gini={nw['gini_mean']:.3f}  top/med={nw['top_to_median_median']:.2f}x  top/bot={nw['top_to_bottom_median']:.2f}x  cash_share={nw['cash_share_pct']:.1f}%",
+        f"  Steals        : grabs/rd={st['grabs_per_round']:.2f}  steals/rd={st['steals_per_round']:.2f}  tags/rd={st['tags_per_round']:.2f}  tag_rate={st['tag_rate_pct']:.1f}%  steal_rounds={st['rounds_with_steal_pct']:.1f}%",
+        f"  First raid    : mean={fr['mean_s']:.1f}s  median={fr['median_s']:.1f}s  p90={fr['p90_s']:.1f}s  <=60s={fr['under_60s_pct']:.1f}%  <=90s={fr['under_90s_pct']:.1f}%",
+        f"  Legendary     : spawn/rd={lg['spawned_per_round']:.2f}  bought={lg['buy_rate_pct']:.1f}%  expired={lg['expiry_rate_pct']:.1f}%  stolen/rd={lg['stolen_per_round']:.2f}  owner_win={lg['owner_win_rate_pct']:.1f}%  NW_mult={lg['owner_nw_multiplier']:.2f}x",
+        f"  Rainbow       : owners={rb['owner_players']}  owner_win={rb['owner_win_rate_pct']:.1f}%  NW_mult={rb['owner_nw_multiplier']:.2f}x",
+        f"  Door locks    : locks/p/rd={lk['locks_per_player_per_round']:.2f}  uptime={lk['lock_uptime_pct']:.1f}% (cap {lk['theoretical_max_uptime_pct']:.1f}%)  blocked/rd={lk['raids_blocked_per_round']:.2f}",
+        f"  Insurance     : policies/rd={ins['policies_per_round']:.2f}  triggers/rd={ins['triggers_per_round']:.2f} ({ins['trigger_rate_pct']:.1f}%)  loss_ratio={ins['loss_ratio']:.2f}  net_EV={ins['net_ev_per_policy']:+.1f}  avg_BV={ins['mean_insured_bank_value']:.0f}",
+    ]
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Snatchers Monte-Carlo economy simulator")
+    parser.add_argument("--rounds", type=int, default=5000, help="Number of rounds to simulate (default: 5000)")
+    parser.add_argument("--seed", type=int, default=42, help="Deterministic RNG seed (default: 42)")
+    parser.add_argument("--players", type=int, default=6, help="Players per room, 4-6 (default: 6)")
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=DEFAULT_CONFIG_PATH,
+        help="Path to game-config.json (default: packages/shared/game-config.json)",
+    )
+    parser.add_argument(
+        "--compare",
+        type=Path,
+        default=None,
+        help="Optional second config path (e.g., sim/proposed-game-config.json) to compare side-by-side",
+    )
+    parser.add_argument(
+        "--arena",
+        type=Path,
+        default=DEFAULT_ARENA_PATH,
+        help="Path to arena.json (default: packages/shared/map/arena.json)",
+    )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=max(1, os.cpu_count() or 1),
+        help="Worker processes (default: CPU count; deterministic across any worker count)",
+    )
+    parser.add_argument("--dt", type=float, default=DEFAULT_DT_S, help="Simulation tick size in seconds (default: 0.25)")
+    parser.add_argument(
+        "--charts-dir",
+        type=Path,
+        default=None,
+        help="Optional directory to write comparison PNG charts (requires --compare)",
+    )
+    parser.add_argument("--json-out", type=Path, default=None, help="Optional path to write full JSON summary")
+    args = parser.parse_args(argv)
+
+    base_summary, base_results = run_batch(
+        config_path=args.config,
+        arena_path=args.arena,
+        rounds=args.rounds,
+        seed=args.seed,
+        num_players=args.players,
+        workers=args.workers,
+        dt=args.dt,
+    )
+    print(format_summary_text(f"Config: {args.config.name}", base_summary))
+
+    output: dict[str, Any] = {"baseline": base_summary}
+    if args.compare is not None:
+        comp_summary, comp_results = run_batch(
+            config_path=args.compare,
+            arena_path=args.arena,
+            rounds=args.rounds,
+            seed=args.seed,
+            num_players=args.players,
+            workers=args.workers,
+            dt=args.dt,
+        )
+        print()
+        print(format_summary_text(f"Compare: {args.compare.name}", comp_summary))
+        output["proposed"] = comp_summary
+
+        if args.charts_dir is not None:
+            from sim.charts import generate_all_charts
+
+            paths = generate_all_charts(
+                base_summary, base_results, comp_summary, comp_results, args.charts_dir
+            )
+            print(f"\nGenerated {len(paths)} charts in {args.charts_dir}")
+
+    if args.json_out is not None:
+        args.json_out.parent.mkdir(parents=True, exist_ok=True)
+        args.json_out.write_text(json.dumps(output, indent=2), encoding="utf-8")
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
