@@ -33,7 +33,13 @@ from sim.config import (  # noqa: E402
     load_arena_map,
     load_game_config,
 )
-from sim.engine import DEFAULT_DT_S, RoundResult, simulate_round  # noqa: E402
+from sim.engine import (  # noqa: E402
+    BELT_MODES,
+    DEFAULT_BELT_MODE,
+    DEFAULT_DT_S,
+    RoundResult,
+    simulate_round,
+)
 from sim.metrics import aggregate_results  # noqa: E402
 
 # Worker globals (initialized once per worker process for fast multiprocessing)
@@ -47,10 +53,15 @@ def _init_worker(config_path_str: str, arena_path_str: str) -> None:
     _W_ARENA = load_arena_map(Path(arena_path_str))
 
 
-def _run_chunk(args: tuple[list[int], int, float]) -> list[RoundResult]:
-    seeds, num_players, dt = args
+def _run_chunk(args: tuple[list[int], int, float, str]) -> list[RoundResult]:
+    seeds, num_players, dt, belt_mode = args
     assert _W_CFG is not None and _W_ARENA is not None
-    return [simulate_round(_W_CFG, _W_ARENA, s, num_players=num_players, dt=dt) for s in seeds]
+    return [
+        simulate_round(
+            _W_CFG, _W_ARENA, s, num_players=num_players, dt=dt, belt_mode=belt_mode
+        )
+        for s in seeds
+    ]
 
 
 def run_batch(
@@ -61,8 +72,11 @@ def run_batch(
     num_players: int,
     workers: int,
     dt: float = DEFAULT_DT_S,
+    belt_mode: str = DEFAULT_BELT_MODE,
 ) -> tuple[dict[str, Any], list[RoundResult]]:
     """Run `rounds` deterministic simulations and return (summary_dict, raw_results)."""
+    if belt_mode not in BELT_MODES:
+        raise ValueError(f"Unknown belt_mode {belt_mode!r}; expected one of {BELT_MODES}")
     cfg = load_game_config(config_path, DEFAULT_SCHEMA_PATH, validate=True)
     arena = load_arena_map(arena_path)
 
@@ -72,13 +86,16 @@ def run_batch(
 
     if workers <= 1 or rounds < 64:
         results = [
-            simulate_round(cfg, arena, s, num_players=num_players, dt=dt) for s in seeds
+            simulate_round(
+                cfg, arena, s, num_players=num_players, dt=dt, belt_mode=belt_mode
+            )
+            for s in seeds
         ]
     else:
         n_workers = min(workers, rounds)
         chunk_size = max(1, (rounds + n_workers * 4 - 1) // (n_workers * 4))
         chunks = [
-            (seeds[i : i + chunk_size], num_players, dt)
+            (seeds[i : i + chunk_size], num_players, dt, belt_mode)
             for i in range(0, rounds, chunk_size)
         ]
         results = []
@@ -106,7 +123,7 @@ def format_summary_text(label: str, s: dict[str, Any]) -> str:
     ins = s["insurance"]
 
     lines = [
-        f"=== {label} ({m['rounds']} rounds, {m['num_players']} players, {m['elapsed_s']:.2f}s / {m['ms_per_round']:.2f} ms/rd) ===",
+        f"=== {label} ({m['rounds']} rounds, {m['num_players']} players, belt={m.get('belt_mode', 'ltr')}, {m['elapsed_s']:.2f}s / {m['ms_per_round']:.2f} ms/rd) ===",
         f"  Net worth     : mean={nw['mean']:.0f}  median={nw['median']:.0f}  p10={nw['p10']:.0f}  p90={nw['p90']:.0f}  winner_mean={nw['winner_mean']:.0f}",
         f"  Spread        : Gini={nw['gini_mean']:.3f}  top/med={nw['top_to_median_median']:.2f}x  top/bot={nw['top_to_bottom_median']:.2f}x  cash_share={nw['cash_share_pct']:.1f}%",
         f"  Steals        : grabs/rd={st['grabs_per_round']:.2f}  steals/rd={st['steals_per_round']:.2f}  tags/rd={st['tags_per_round']:.2f}  tag_rate={st['tag_rate_pct']:.1f}%  steal_rounds={st['rounds_with_steal_pct']:.1f}%",
@@ -115,7 +132,14 @@ def format_summary_text(label: str, s: dict[str, Any]) -> str:
         f"  Rainbow       : owners={rb['owner_players']}  owner_win={rb['owner_win_rate_pct']:.1f}%  NW_mult={rb['owner_nw_multiplier']:.2f}x",
         f"  Door locks    : locks/p/rd={lk['locks_per_player_per_round']:.2f}  uptime={lk['lock_uptime_pct']:.1f}% (cap {lk['theoretical_max_uptime_pct']:.1f}%)  blocked/rd={lk['raids_blocked_per_round']:.2f}",
         f"  Insurance     : policies/rd={ins['policies_per_round']:.2f}  triggers/rd={ins['triggers_per_round']:.2f} ({ins['trigger_rate_pct']:.1f}%)  loss_ratio={ins['loss_ratio']:.2f}  net_EV={ins['net_ev_per_policy']:+.1f}  avg_BV={ins['mean_insured_bank_value']:.0f}",
+        "  Base fairness :",
     ]
+    for b in s["fairness"]["by_base_slot"]:
+        lines.append(
+            f"    Base {b['base_idx']}: win={b['win_rate_pct']:5.2f}%  mean_NW={b['mean_net_worth']:7.0f}  "
+            f"buys/rd={b['buys_per_round']:.2f}  steals/rd={b['steals_completed_per_round']:.2f}  "
+            f"stolen_from/rd={b['stolen_from_per_round']:.2f}"
+        )
     return "\n".join(lines)
 
 
@@ -150,6 +174,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--dt", type=float, default=DEFAULT_DT_S, help="Simulation tick size in seconds (default: 0.25)")
     parser.add_argument(
+        "--belt-mode",
+        choices=BELT_MODES,
+        default=DEFAULT_BELT_MODE,
+        help="Conveyor spawn direction mode: ltr (default), alternating, or center",
+    )
+    parser.add_argument(
         "--charts-dir",
         type=Path,
         default=None,
@@ -166,6 +196,7 @@ def main(argv: list[str] | None = None) -> int:
         num_players=args.players,
         workers=args.workers,
         dt=args.dt,
+        belt_mode=args.belt_mode,
     )
     print(format_summary_text(f"Config: {args.config.name}", base_summary))
 
@@ -179,6 +210,7 @@ def main(argv: list[str] | None = None) -> int:
             num_players=args.players,
             workers=args.workers,
             dt=args.dt,
+            belt_mode=args.belt_mode,
         )
         print()
         print(format_summary_text(f"Compare: {args.compare.name}", comp_summary))

@@ -11,10 +11,30 @@ import math
 import random
 from dataclasses import dataclass, field
 
-from sim.config import ArenaMap, GameConfig
+from sim.config import ArenaMap, BeltGeometry, GameConfig
 
 INTERACT_RANGE_PX = 48.0  # 1.5 tiles (buy / grab / kiosk interaction radius)
 DEFAULT_DT_S = 0.25  # 4 Hz simulation step; exact divisor of 1s crank and 1.5s stun
+BELT_MODES: tuple[str, ...] = ("ltr", "alternating", "center")
+DEFAULT_BELT_MODE = "ltr"
+
+
+def belt_item_endpoints(
+    belt: BeltGeometry, belt_mode: str, spawn_idx: int
+) -> tuple[float, float]:
+    """Return (start_x, end_x) for a conveyor spawn given belt_mode and 0-based spawn_idx."""
+    if belt_mode == "ltr":
+        return (belt.start_x, belt.end_x)
+    if belt_mode == "alternating":
+        if spawn_idx % 2 == 0:
+            return (belt.start_x, belt.end_x)
+        return (belt.end_x, belt.start_x)
+    if belt_mode == "center":
+        mid_x = 0.5 * (belt.start_x + belt.end_x)
+        if spawn_idx % 2 == 0:
+            return (mid_x, belt.end_x)
+        return (mid_x, belt.start_x)
+    raise ValueError(f"Unknown belt_mode {belt_mode!r}; expected one of {BELT_MODES}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,6 +159,19 @@ class BeltItem:
     creature: Creature
     spawn_time: float
     expire_time: float
+    start_x: float
+    end_x: float
+    y: float
+
+    def position_at_fraction(self, frac: float) -> tuple[float, float]:
+        clamped = 0.0 if frac < 0.0 else (1.0 if frac > 1.0 else frac)
+        return (self.start_x + clamped * (self.end_x - self.start_x), self.y)
+
+    def position_at_time(self, t: float) -> tuple[float, float]:
+        dur = self.expire_time - self.spawn_time
+        if dur <= 0.0:
+            return (self.end_x, self.y)
+        return self.position_at_fraction((t - self.spawn_time) / dur)
 
 
 @dataclass(slots=True)
@@ -296,6 +329,7 @@ class RoundResult:
     mean_cash_curve: list[float]
     mean_pedestals_curve: list[float]
     cumulative_steals_curve: list[int]
+    belt_mode: str = DEFAULT_BELT_MODE
 
 
 def segment_min_distance(
@@ -429,11 +463,11 @@ def _intercept_belt_item(
     if time_left <= 0.1:
         return False, 0.0, 0.0, 0.0
 
-    belt = arena.belt
     ride_s = cfg.ride_duration_s
+    dx = item.end_x - item.start_x
     frac = (now_t - item.spawn_time) / ride_s
-    ix = belt.start_x + (0.0 if frac < 0.0 else (1.0 if frac > 1.0 else frac)) * belt.length_px
-    iy = belt.start_y
+    ix = item.start_x + (0.0 if frac < 0.0 else (1.0 if frac > 1.0 else frac)) * dx
+    iy = item.y
     t_est = 0.0
     inv_speed = 1.0 / cfg.base_speed_px_per_sec
     for _ in range(2):
@@ -442,9 +476,10 @@ def _intercept_belt_item(
         t_est = eff_dist * inv_speed if eff_dist > 0.0 else 0.0
         if t_est >= time_left:
             return False, t_est, ix, iy
-        ix = belt.start_x + ((now_t + t_est - item.spawn_time) / ride_s) * belt.length_px
-        if ix > belt.end_x:
-            return False, t_est, belt.end_x, iy
+        est_frac = (now_t + t_est - item.spawn_time) / ride_s
+        if est_frac > 1.0:
+            return False, t_est, item.end_x, iy
+        ix = item.start_x + est_frac * dx
 
     return True, t_est, ix, iy
 
@@ -507,8 +542,11 @@ def simulate_round(
     num_players: int | None = None,
     dt: float = DEFAULT_DT_S,
     archetypes: tuple[Archetype, ...] | None = None,
+    belt_mode: str = DEFAULT_BELT_MODE,
 ) -> RoundResult:
     """Run one complete deterministic round and return detailed telemetry."""
+    if belt_mode not in BELT_MODES:
+        raise ValueError(f"Unknown belt_mode {belt_mode!r}; expected one of {BELT_MODES}")
     rng = random.Random(seed)
     n_players = cfg.max_players if num_players is None else num_players
     if n_players < 1 or n_players > cfg.base_slot_count:
@@ -647,11 +685,15 @@ def simulate_round(
                     bank_value=cfg.calc_bank_value(sp_id, ra_id, mu_id),
                 )
                 next_cid += 1
+                start_x, end_x = belt_item_endpoints(belt_geom, belt_mode, spawns_total)
                 belt.append(
                     BeltItem(
                         creature=c,
                         spawn_time=t,
                         expire_time=t + ride_s,
+                        start_x=start_x,
+                        end_x=end_x,
+                        y=belt_geom.start_y,
                     )
                 )
                 spawns_total += 1
@@ -747,11 +789,15 @@ def simulate_round(
                                 if alt is not None:
                                     orig_b.pedestals[alt] = p.carrying.creature
                         elif len(belt) < cfg.max_visible_items:
+                            start_x, end_x = belt_item_endpoints(belt_geom, belt_mode, spawns_total)
                             belt.append(
                                 BeltItem(
                                     creature=p.carrying.creature,
                                     spawn_time=t,
                                     expire_time=t + ride_s,
+                                    start_x=start_x,
+                                    end_x=end_x,
+                                    y=belt_geom.start_y,
                                 )
                             )
                         p.carrying = None
@@ -990,12 +1036,20 @@ def simulate_round(
             else:
                 p.intent = "idle"
                 ox, oy = my_geo.outer_threshold
-                # Smart players gravitate toward the spawn-side / left-center of the belt
-                # rather than passively waiting at the far expiry end.
-                spawn_camp_x = belt_geom.start_x + 140.0 + (1.0 - arch.patrol_belt_bias) * 260.0
-                belt_x = 0.65 * spawn_camp_x + 0.35 * min(
-                    max(ox, belt_geom.start_x + 80.0), belt_geom.end_x - 80.0
-                )
+                clamped_ox = min(max(ox, belt_geom.start_x + 80.0), belt_geom.end_x - 80.0)
+                if belt_mode == "ltr":
+                    # Smart players gravitate toward the spawn-side / left-center of the belt
+                    # rather than passively waiting at the far expiry end.
+                    spawn_camp_x = belt_geom.start_x + 140.0 + (1.0 - arch.patrol_belt_bias) * 260.0
+                    belt_x = 0.65 * spawn_camp_x + 0.35 * clamped_ox
+                elif belt_mode == "alternating":
+                    # Symmetric spawns from both ends: patrol own belt side blended with center.
+                    mid_x = 0.5 * (belt_geom.start_x + belt_geom.end_x)
+                    belt_x = 0.35 * mid_x + 0.65 * clamped_ox
+                else:
+                    # Center spawns: gravitate toward the central belt spawn point.
+                    mid_x = 0.5 * (belt_geom.start_x + belt_geom.end_x)
+                    belt_x = 0.65 * mid_x + 0.35 * clamped_ox
                 belt_y = belt_geom.start_y + (56.0 if my_geo.side == "bottom" else -56.0)
                 w = arch.patrol_belt_bias
                 p.target_x = ox * (1.0 - w) + belt_x * w
@@ -1107,7 +1161,7 @@ def simulate_round(
                 if found_idx >= 0:
                     item = belt[found_idx]
                     frac = (t - item.spawn_time) / ride_s
-                    bx, by = belt_geom.position_at_fraction(frac)
+                    bx, by = item.position_at_fraction(frac)
                     if (
                         math.hypot(p.x - bx, p.y - by) <= INTERACT_RANGE_PX
                         and p.cash >= item.creature.price
@@ -1323,4 +1377,5 @@ def simulate_round(
         mean_cash_curve=mean_cash_curve,
         mean_pedestals_curve=mean_peds_curve,
         cumulative_steals_curve=cum_steals_curve,
+        belt_mode=belt_mode,
     )

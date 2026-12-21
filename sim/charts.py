@@ -373,3 +373,115 @@ def _chart_fairness(base_s: dict[str, Any], prop_s: dict[str, Any], path: Path) 
     fig.savefig(path)
     plt.close(fig)
     return path
+
+
+def generate_belt_modes_chart(
+    mode_summaries: dict[str, dict[str, Any]], path: Path
+) -> Path:
+    """Render a 3-panel comparison chart of belt direction modes across base slots."""
+    _apply_style()
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    modes = [m for m in ("ltr", "alternating", "center") if m in mode_summaries]
+    labels = {
+        "ltr": "ltr (current)",
+        "alternating": "alternating",
+        "center": "center",
+    }
+    colors = {
+        "ltr": COLOR_BASE,
+        "alternating": COLOR_ACCENT,
+        "center": COLOR_PROP,
+    }
+
+    first_s = mode_summaries[modes[0]]
+    n_players = first_s["meta"]["num_players"]
+    fair = 100.0 / n_players
+    slot_labels = [
+        f"Base {b['base_idx']}\n({'L' if b['base_idx'] in (0, 3) else ('M' if b['base_idx'] in (1, 4) else 'R')}-{'T' if b['base_idx'] < 3 else 'B'})"
+        for b in first_s["fairness"]["by_base_slot"]
+    ]
+    x = np.arange(len(slot_labels))
+    w = 0.26
+    offsets = np.linspace(-w * (len(modes) - 1) / 2.0, w * (len(modes) - 1) / 2.0, len(modes))
+
+    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(16.0, 4.9), dpi=160)
+
+    # Panel 1: Win rate (%) by base slot
+    max_win = 0.0
+    for mode, off in zip(modes, offsets):
+        vals = [b["win_rate_pct"] for b in mode_summaries[mode]["fairness"]["by_base_slot"]]
+        max_win = max(max_win, max(vals))
+        bars = ax1.bar(x + off, vals, w, color=colors[mode], label=labels[mode])
+        for bar in bars:
+            h = bar.get_height()
+            ax1.text(
+                bar.get_x() + bar.get_width() / 2.0,
+                h + 0.8,
+                f"{h:.1f}%",
+                ha="center",
+                va="bottom",
+                fontsize=7.2,
+                fontweight="bold",
+                color=colors[mode],
+                rotation=90,
+            )
+    ax1.axhline(fair, color=COLOR_MUTED, ls="--", lw=1.3, label=f"Fair Share ({fair:.1f}%)")
+    ax1.set_xticks(x)
+    ax1.set_xticklabels(slot_labels, fontsize=8.5)
+    ax1.set_ylabel("Win Rate (%)")
+    ax1.set_ylim(0, max_win * 1.28)
+    ax1.set_title("Win Rate by Base Slot")
+    ax1.legend(fontsize=8.2, loc="upper right")
+
+    # Panel 2: Mean Net Worth by base slot
+    max_nw = 0.0
+    for mode, off in zip(modes, offsets):
+        vals = [b["mean_net_worth"] for b in mode_summaries[mode]["fairness"]["by_base_slot"]]
+        max_nw = max(max_nw, max(vals))
+        ax2.bar(x + off, vals, w, color=colors[mode], label=labels[mode])
+    ax2.set_xticks(x)
+    ax2.set_xticklabels(slot_labels, fontsize=8.5)
+    ax2.set_ylabel("Mean Final Net Worth")
+    ax2.set_ylim(0, max_nw * 1.18)
+    ax2.set_title("Mean Net Worth by Base Slot")
+    ax2.legend(fontsize=8.2, loc="upper right")
+
+    # Panel 3: Incoming steals (stolen_from / round) by base slot
+    max_sf = 0.0
+    for mode, off in zip(modes, offsets):
+        vals = [
+            b["stolen_from_per_round"] for b in mode_summaries[mode]["fairness"]["by_base_slot"]
+        ]
+        max_sf = max(max_sf, max(vals))
+        bars = ax3.bar(x + off, vals, w, color=colors[mode], label=labels[mode])
+        for bar in bars:
+            h = bar.get_height()
+            ax3.text(
+                bar.get_x() + bar.get_width() / 2.0,
+                h + 0.06,
+                f"{h:.2f}",
+                ha="center",
+                va="bottom",
+                fontsize=7.2,
+                fontweight="bold",
+                color=colors[mode],
+                rotation=90,
+            )
+    ax3.set_xticks(x)
+    ax3.set_xticklabels(slot_labels, fontsize=8.5)
+    ax3.set_ylabel("Times Stolen From / Round")
+    ax3.set_ylim(0, max_sf * 1.28)
+    ax3.set_title("Incoming Steals (Raid Crossfire) by Base Slot")
+    ax3.legend(fontsize=8.2, loc="upper right")
+
+    fig.suptitle(
+        "Conveyor Belt Direction Modes — Seat Fairness Comparison (5,000 Rounds, Seed 42)",
+        fontsize=12.5,
+        fontweight="bold",
+        y=0.99,
+    )
+    fig.tight_layout(rect=(0, 0, 1, 0.94))
+    fig.savefig(path)
+    plt.close(fig)
+    return path
