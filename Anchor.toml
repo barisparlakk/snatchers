@@ -8,10 +8,10 @@ resolution = true
 skip-lint = false
 
 [programs.localnet]
-snatchers = "8PwZo8LXnR614nnQ1h1zC5DVWnBzPUfyMdD1qtBzTLPE"
+snatchers = "DksrHYcu5MKkbMowXK4XRD5ZWLgSiEBTR2rnTnS9VQry"
 
 [programs.devnet]
-snatchers = "8PwZo8LXnR614nnQ1h1zC5DVWnBzPUfyMdD1qtBzTLPE"
+snatchers = "DksrHYcu5MKkbMowXK4XRD5ZWLgSiEBTR2rnTnS9VQry"
 
 [provider]
 cluster = "localnet"

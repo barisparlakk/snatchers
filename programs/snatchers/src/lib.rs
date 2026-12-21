@@ -4,7 +4,7 @@
 
 use anchor_lang::prelude::*;
 
-declare_id!("8PwZo8LXnR614nnQ1h1zC5DVWnBzPUfyMdD1qtBzTLPE");
+declare_id!("DksrHYcu5MKkbMowXK4XRD5ZWLgSiEBTR2rnTnS9VQry");
 
 #[program]
 pub mod snatchers {
@@ -28,7 +28,7 @@ mod tests {
     fn program_id_is_declared() {
         assert_eq!(
             crate::ID.to_string(),
-            "8PwZo8LXnR614nnQ1h1zC5DVWnBzPUfyMdD1qtBzTLPE"
+            "DksrHYcu5MKkbMowXK4XRD5ZWLgSiEBTR2rnTnS9VQry"
         );
     }
 
