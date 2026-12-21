@@ -20,7 +20,7 @@ function makeFakeBlockhash(): string {
 
 describe("MoveSequenceTracker and sendMove", () => {
   it("auto-increments strictly increasing u64 sequences independently per (room, player)", () => {
-    const tracker = new MoveSequenceTracker();
+    const tracker = new MoveSequenceTracker(() => 0n);
     const [roomA] = findRoomPda(1);
     const [roomB] = findRoomPda(2);
     const [player1] = findPlayerPda(roomA, Keypair.generate().publicKey);
@@ -47,7 +47,7 @@ describe("MoveSequenceTracker and sendMove", () => {
     const kp = Keypair.generate();
     const signer = createKeypairSigner(kp);
     const [room] = findRoomPda(42);
-    const tracker = new MoveSequenceTracker();
+    const tracker = new MoveSequenceTracker(() => 0n);
     const coder = getSnatchersCoder();
 
     const capturedRaw: Buffer[] = [];
@@ -106,6 +106,64 @@ describe("MoveSequenceTracker and sendMove", () => {
     }
   });
 
+  it("starts above the sequences sent before a reload or restart", () => {
+    const [room] = findRoomPda(1);
+    const [player] = findPlayerPda(room, Keypair.generate().publicKey);
+    vi.useFakeTimers();
+    try {
+      const before = new MoveSequenceTracker();
+      let last = 0n;
+      for (let i = 0; i < 100; i++) last = before.next(room, player);
+      vi.advanceTimersByTime(1);
+      expect(new MoveSequenceTracker().next(room, player)).toBeGreaterThan(last);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("submits moves in sequence order when callers don't await them", async () => {
+    const kp = Keypair.generate();
+    const [room] = findRoomPda(43);
+    const sent: string[] = [];
+    let signatures = 0;
+    // The first move signs slowest, which used to let later moves overtake it.
+    const signer: TransactionSigner = {
+      publicKey: kp.publicKey,
+      signTransaction: async (tx) => {
+        await new Promise((resolve) => setTimeout(resolve, signatures++ === 0 ? 20 : 0));
+        if (tx instanceof Transaction) tx.partialSign(kp);
+        return tx;
+      },
+    };
+    const releases: (() => void)[] = [];
+    const conn = {
+      getLatestBlockhash: vi.fn(async () => ({
+        blockhash: makeFakeBlockhash(),
+        lastValidBlockHeight: 500,
+      })),
+      sendRawTransaction: vi.fn(async (raw: Buffer) => {
+        const decoded = getSnatchersCoder().instruction.decode(
+          Transaction.from(raw).instructions[0]!.data,
+        );
+        sent.push(String((decoded?.data as { clientSequence: unknown }).clientSequence));
+        // No response arrives until all three are out: a slow round trip must not block the queue.
+        await new Promise<void>((resolve) => releases.push(resolve));
+        return "sig";
+      }),
+    } as unknown as Connection;
+    const sequenceTracker = new MoveSequenceTracker(() => 0n);
+
+    const moves = [1, 2, 3].map((x) =>
+      sendMove({ connection: conn, signer, room, x, y: 1, sequenceTracker }),
+    );
+    await vi.waitFor(() => expect(sent).toHaveLength(3));
+    releases.forEach((release) => release());
+
+    expect((await Promise.all(moves)).map((move) => move.clientSequence)).toEqual([1n, 2n, 3n]);
+    expect(sent).toEqual(["1", "2", "3"]);
+    expect(conn.getLatestBlockhash).toHaveBeenCalledTimes(1);
+  });
+
   it("supports custom TransactionSigner abstraction and decodes SnatchersProgramError in sendAndConfirm", async () => {
     const kp = Keypair.generate();
     const customSigner: TransactionSigner = {
@@ -137,7 +195,12 @@ describe("MoveSequenceTracker and sendMove", () => {
       sendAndConfirm({
         connection: mockConn,
         signer: customSigner,
-        instructions: buildEndRoundIx({ payer: customSigner.publicKey, room }),
+        instructions: buildEndRoundIx({
+          payer: customSigner.publicKey,
+          room,
+          seatAccounts: [],
+          crankScheduled: false,
+        }),
       }),
     ).rejects.toMatchObject({
       name: "SnatchersProgramError",
@@ -168,7 +231,7 @@ describe("MoveSequenceTracker and sendMove", () => {
         room,
         x: 50,
         y: 50,
-        sequenceTracker: new MoveSequenceTracker(),
+        sequenceTracker: new MoveSequenceTracker(() => 0n),
       }),
     ).rejects.toBeInstanceOf(SnatchersProgramError);
   });
@@ -178,7 +241,7 @@ describe("MoveSequenceTracker and sendMove", () => {
     const signer = createKeypairSigner(kp);
     const signSpy = vi.spyOn(signer, "signTransaction");
     const [room] = findRoomPda(43);
-    const tracker = new MoveSequenceTracker();
+    const tracker = new MoveSequenceTracker(() => 0n);
     const mockConn = {
       getLatestBlockhash: vi.fn(async () => ({
         blockhash: makeFakeBlockhash(),

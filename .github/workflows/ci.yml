@@ -39,6 +39,10 @@ jobs:
       - name: Build
         run: pnpm build
 
+      # vitest resolves Anchor differently from Node, so check the built SDK the way bots load it.
+      - name: Import the built SDK in plain Node
+        run: pnpm -F sdk smoke
+
       - name: Typecheck
         run: pnpm typecheck
 
