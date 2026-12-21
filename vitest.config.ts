@@ -4,7 +4,7 @@ export default defineConfig({
   test: {
     include: [
       "apps/*/{src,app,game,lib}/**/*.{test,spec}.{ts,tsx}",
-      "packages/*/{src,codegen}/**/*.{test,spec}.{ts,tsx}",
+      "packages/*/{src,codegen,map}/**/*.{test,spec}.{ts,tsx}",
     ],
     exclude: ["**/node_modules/**", "**/dist/**", "**/.next/**", "reference/**"],
   },
