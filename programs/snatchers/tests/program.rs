@@ -16,12 +16,16 @@ use ephemeral_rollups_sdk::{
     vrf::consts::scoped_vrf_identity_const,
 };
 use litesvm::{types::FailedTransactionMetadata, LiteSVM};
+use mpl_core::{accounts::BaseCollectionV1, types::UpdateAuthority, Asset};
 use session_keys::SessionTokenV2;
 use snatchers::{
     accounts, constants as game,
     errors::SnatchersError,
     instruction,
-    instructions::deposit::{CreatureStolen, MAX_SPONSORED_COMMITS},
+    instructions::{
+        cash_out::{COLLECTION_AUTHORITY_SEED, COLLECTION_SEED, CREATURE_ASSET_SEED},
+        deposit::{CreatureStolen, MAX_SPONSORED_COMMITS},
+    },
     state::{
         Base, BeltItem, Carried, CarryKind, Config, CreatureRec, PlayerState, Room, RoomState,
         BASE_SEED, CONFIG_SEED, PLAYER_SEED, ROOM_SEED,
@@ -2369,4 +2373,185 @@ fn insurance_covers_one_occupied_pedestal_from_inside_the_base() {
 
     test.update_player(0, |player| player.cash = game::INSURANCE_COST_MILLI - 1);
     rejects(insure(&mut test, 1), SnatchersError::InsufficientCash);
+}
+
+struct CashOutTest {
+    test: Gameplay,
+    collection: Pubkey,
+}
+
+impl CashOutTest {
+    fn new() -> Self {
+        let mut test = Gameplay::new();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../snatchers-market/tests/fixtures/mpl_core.so");
+        test.game
+            .svm
+            .add_program_from_file(mpl_core::ID, fixture)
+            .unwrap();
+        Self {
+            test,
+            collection: pda(&[COLLECTION_SEED]),
+        }
+    }
+
+    fn set_collection(&mut self, admin: &Keypair, uri: &str) -> TxResult {
+        let ix = build(
+            accounts::SetCollection {
+                admin: admin.pubkey(),
+                config: self.test.game.config,
+                collection: self.collection,
+                collection_authority: pda(&[COLLECTION_AUTHORITY_SEED]),
+                mpl_core_program: mpl_core::ID,
+                system_program: system_program::ID,
+            },
+            instruction::SetCollection {
+                uri: uri.to_string(),
+            },
+        );
+        send(&mut self.test.game.svm, admin, ix)
+    }
+
+    fn cash_out_ix(&self, creature_id: u64, recipient: Pubkey) -> Instruction {
+        let owner = self.test.players[0].pubkey();
+        build(
+            accounts::CashOut {
+                payer: owner,
+                owner,
+                recipient,
+                room: self.test.room,
+                base: self.test.seats[0].2,
+                config: self.test.game.config,
+                collection: self.collection,
+                collection_authority: pda(&[COLLECTION_AUTHORITY_SEED]),
+                asset: pda(&[CREATURE_ASSET_SEED, &creature_id.to_le_bytes()]),
+                mpl_core_program: mpl_core::ID,
+                system_program: system_program::ID,
+            },
+            instruction::CashOut { pedestal_idx: 2 },
+        )
+    }
+}
+
+#[test]
+fn only_the_admin_sets_the_collection_and_its_metadata() {
+    let mut nft = CashOutTest::new();
+    let admin = nft.test.game.admin.insecure_clone();
+    let stranger = nft.test.game.funded_player();
+    let uri = "https://snatchers.example/nft/collection.json";
+    rejects(nft.set_collection(&stranger, uri), SnatchersError::NotOwner);
+    for invalid in [
+        "http://snatchers.example/collection.json",
+        "https://snatchers.example/other.json",
+    ] {
+        rejects(
+            nft.set_collection(&admin, invalid),
+            SnatchersError::InvalidCollection,
+        );
+    }
+    let moved = "https://cdn.example/collection.json";
+    for uri in [uri, moved] {
+        nft.set_collection(&admin, uri).unwrap();
+        let account = nft.test.game.svm.get_account(&nft.collection).unwrap();
+        let collection = BaseCollectionV1::from_bytes(&account.data).unwrap();
+        assert_eq!(collection.uri, uri);
+        assert_eq!(
+            collection.update_authority,
+            pda(&[COLLECTION_AUTHORITY_SEED])
+        );
+    }
+    let config = nft.test.game.read::<Config>(nft.test.game.config);
+    assert_eq!(config.core_collection, nft.collection);
+}
+
+#[test]
+fn cash_out_mints_one_nft_per_creature_after_the_round() {
+    let mut nft = CashOutTest::new();
+    let admin = nft.test.game.admin.insecure_clone();
+    let creature = CreatureRec {
+        original_buyer: Pubkey::new_unique(),
+        steal_count: 3,
+        ..economy_creature()
+    };
+    nft.test.set_pedestal(0, 2, creature);
+    let owner = nft.test.players[0].insecure_clone();
+    let recipient = Pubkey::new_unique();
+    let ix = nft.cash_out_ix(creature.id, recipient);
+
+    rejects(
+        send(&mut nft.test.game.svm, &owner, ix.clone()),
+        SnatchersError::RoundNotEnded,
+    );
+    let mut room = nft.test.game.read::<Room>(nft.test.room);
+    room.state = RoomState::Ended;
+    nft.test.game.write(nft.test.room, &room);
+    nft.test.game.svm.expire_blockhash();
+    rejects(
+        send(&mut nft.test.game.svm, &owner, ix.clone()),
+        SnatchersError::InvalidCollection,
+    );
+    nft.set_collection(&admin, "https://snatchers.example/nft/collection.json")
+        .unwrap();
+
+    let stranger = nft.test.game.funded_player();
+    let mut stolen = ix.clone();
+    stolen.accounts[0].pubkey = stranger.pubkey();
+    stolen.accounts[1].pubkey = stranger.pubkey();
+    rejects(
+        send(&mut nft.test.game.svm, &stranger, stolen),
+        SnatchersError::NotOwner,
+    );
+    let wrong_asset = nft.cash_out_ix(creature.id + 1, recipient);
+    rejects(
+        send(&mut nft.test.game.svm, &owner, wrong_asset),
+        SnatchersError::InvalidRoomAccounts,
+    );
+
+    nft.test.game.svm.expire_blockhash();
+    send(&mut nft.test.game.svm, &owner, ix.clone()).unwrap();
+    let account = nft
+        .test
+        .game
+        .svm
+        .get_account(&ix.accounts[8].pubkey)
+        .unwrap();
+    assert_eq!(account.owner, mpl_core::ID);
+    let asset = Asset::from_bytes(&account.data).unwrap();
+    assert_eq!(asset.base.owner, recipient);
+    assert_eq!(
+        asset.base.update_authority,
+        UpdateAuthority::Collection(nft.collection)
+    );
+    assert_eq!(asset.base.name, "Gold Toastrat #73");
+    assert_eq!(
+        asset.base.uri,
+        "https://snatchers.example/nft/creatures/73.json"
+    );
+    let traits = asset.plugin_list.attributes.unwrap().attributes;
+    let value = |key: &str| {
+        &traits
+            .attribute_list
+            .iter()
+            .find(|attribute| attribute.key == key)
+            .unwrap()
+            .value
+    };
+    assert_eq!(value("Species"), "Toastrat");
+    assert_eq!(value("Rarity"), "Rare");
+    assert_eq!(value("Mutation"), "Gold");
+    assert_eq!(value("Creature ID"), "73");
+    assert_eq!(value("Room ID"), &room.id.to_string());
+    assert_eq!(value("Times Stolen"), "3");
+    assert_eq!(
+        value("Original Buyer"),
+        &creature.original_buyer.to_string()
+    );
+
+    let base = nft.test.game.read::<Base>(nft.test.seats[0].2);
+    assert_eq!(base.pedestals[2], None);
+    nft.test.game.svm.expire_blockhash();
+    rejects(
+        send(&mut nft.test.game.svm, &owner, ix),
+        SnatchersError::EmptyPedestal,
+    );
 }
