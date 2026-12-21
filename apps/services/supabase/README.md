@@ -5,7 +5,7 @@ Local Supabase project configuration, SQL migrations, seed data, generated TypeS
 ## Schema overview
 
 - `public.rooms` — indexed onchain rooms, human/bot counts, status, winner, and L1 commit signatures.
-- `public.results` — per-player round outcomes (net worth, steals, stolen-from count, tags, cashed-out Core NFTs).
+- `public.results` — per-player round outcomes (net worth, steals, stolen-from count, tags, cashed-out Core NFTs). Money columns and `mvp_creature.bank_value` are milli-cash, like `PlayerState.cash` onchain (1000 = 1 cash).
 - `public.telemetry` — input-to-echo / transaction latency samples and transaction failures keyed by error code.
 - `public.faucet_log` — burner funding log and IP-hash / pubkey rate-limiting audit trail.
 

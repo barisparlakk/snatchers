@@ -28,7 +28,7 @@ export function createSampleResults(roomId: string): RoundResults {
   const players = parsePlayers([
     row(0, "Alpha", false, 4_812_400, 4, 1, 1_680_000, {
       species: 11,
-      rarity: 2,
+      rarity: 3,
       mutation: 1,
       bank_value: 1_680_000,
     }),

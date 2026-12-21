@@ -180,12 +180,14 @@ export function formatPlayerLabel(row: Pick<LeaderboardDailyRow, "displayName" |
 }
 
 /**
- * Formats whole cash units with commas (e.g. `1240` -> `"1,240"`).
+ * Formats milli-cash, the unit the database and the program store, as whole cash with commas
+ * (e.g. `1240500` -> `"1,240"`).
  */
-export function formatWholeCash(value: number): string {
-  if (!Number.isFinite(value)) return "0";
-  const sign = value < 0 ? "-" : "";
-  const digits = Math.trunc(Math.abs(value)).toString();
+export function formatMilliCash(milli: number): string {
+  if (!Number.isFinite(milli)) return "0";
+  const whole = Math.trunc(Math.abs(milli) / 1000);
+  const sign = milli < 0 && whole > 0 ? "-" : "";
+  const digits = whole.toString();
   let out = "";
   for (let i = 0; i < digits.length; i += 1) {
     if (i > 0 && (digits.length - i) % 3 === 0) {

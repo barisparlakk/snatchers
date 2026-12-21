@@ -13,9 +13,7 @@ import type { FetchLike, SupabaseEnv } from "../landing/supabaseData";
  * Server-side reader for one round, from the public views `public_rooms` (status, commit
  * signatures) and `public_room_results` (one row per player) with the anon key.
  *
- * Money columns are milli-cash, the unit `PlayerState.cash` uses onchain (1000 = 1 cash). The
- * migrations don't state a unit; the seed rows (net worth 1,420,000 for a won round) only make
- * sense as milli-cash.
+ * Money columns are milli-cash, the unit `PlayerState.cash` uses onchain (1000 = 1 cash).
  */
 
 export const RESULTS_REVALIDATE_SECONDS = 15;
