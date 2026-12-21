@@ -1,14 +1,16 @@
 use std::path::Path;
 
 use anchor_lang::{
-    prelude::Pubkey,
+    prelude::{Clock, Pubkey},
     solana_program::{
         bpf_loader_upgradeable::{self, UpgradeableLoaderState},
-        instruction::Instruction,
+        instruction::{AccountMeta, Instruction},
     },
     system_program, AccountDeserialize, AccountSerialize, InstructionData, ToAccountMetas,
 };
+use ephemeral_rollups_sdk::consts::{DELEGATION_PROGRAM_ID, MAGIC_CONTEXT_ID, MAGIC_PROGRAM_ID};
 use litesvm::{types::FailedTransactionMetadata, LiteSVM};
+use session_keys::SessionTokenV2;
 use snatchers::{
     accounts, constants as game,
     errors::SnatchersError,
@@ -36,10 +38,7 @@ struct Game {
 impl Game {
     fn new() -> Self {
         let mut svm = LiteSVM::new().with_transaction_history(0);
-        let artifact =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/deploy/snatchers.so");
-        svm.add_program_from_file(ID, artifact)
-            .expect("build the Snatchers program with pnpm build:program first");
+        load_program(&mut svm, ID);
         let admin = Keypair::new();
         svm.airdrop(&admin.pubkey(), 1_000_000_000).unwrap();
 
@@ -126,6 +125,12 @@ impl Game {
     }
 }
 
+fn load_program(svm: &mut LiteSVM, address: Pubkey) {
+    let artifact = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/deploy/snatchers.so");
+    svm.add_program_from_file(address, artifact)
+        .expect("build the Snatchers program with pnpm build:program first");
+}
+
 fn pda(seeds: &[&[u8]]) -> Pubkey {
     Pubkey::find_program_address(seeds, &ID).0
 }
@@ -177,10 +182,12 @@ fn create_room_validates_capacity_and_slot_duration() {
         game.create(game::MAX_PLAYERS + 1, 50).1,
         SnatchersError::InvalidCapacity,
     );
-    rejects(
-        game.create(game::MAX_PLAYERS, 0).1,
-        SnatchersError::InvalidSlotDuration,
-    );
+    for duration in [0, 4, 101, u16::MAX] {
+        rejects(
+            game.create(game::MAX_PLAYERS, duration).1,
+            SnatchersError::SlotDurationOutOfRange,
+        );
+    }
     let (room, result) = game.create(game::MIN_PLAYERS, game::LOCAL_MS_PER_SLOT as u16);
     result.unwrap();
 
@@ -193,6 +200,39 @@ fn create_room_validates_capacity_and_slot_duration() {
     assert_eq!(u64::from(state.ms_per_slot), game::LOCAL_MS_PER_SLOT);
     assert!(state.players.iter().all(|key| *key == Pubkey::default()));
     assert_eq!(game.read::<Config>(game.config).next_room_id, 1);
+    for duration in [5, 10, 100] {
+        let (room, result) = game.create(game::MIN_PLAYERS, duration);
+        result.unwrap();
+        assert_eq!(game.read::<Room>(room).ms_per_slot, duration);
+    }
+}
+
+#[test]
+fn creature_ids_use_the_room_id_and_a_checked_local_sequence() {
+    let mut game = Game::new();
+    let (first, result) = game.create(game::MIN_PLAYERS, 10);
+    result.unwrap();
+    let (second, result) = game.create(game::MIN_PLAYERS, 10);
+    result.unwrap();
+    let mut first = game.read::<Room>(first);
+    let mut second = game.read::<Room>(second);
+    assert_eq!(first.allocate_creature_id().unwrap(), 0);
+    assert_eq!(first.allocate_creature_id().unwrap(), 1);
+    assert_eq!(second.allocate_creature_id().unwrap(), 1 << 32);
+    assert_eq!(second.allocate_creature_id().unwrap(), (1 << 32) | 1);
+    assert_eq!(game.read::<Config>(game.config).next_creature_id, 0);
+
+    first.next_creature_seq = u32::MAX;
+    assert!(first.allocate_creature_id().is_err());
+    assert_eq!(first.next_creature_seq, u32::MAX);
+    let mut config = game.read::<Config>(game.config);
+    config.next_room_id = u64::from(u32::MAX);
+    game.write(game.config, &config);
+    game.create(game::MIN_PLAYERS, 10).1.unwrap();
+    rejects(
+        game.create(game::MIN_PLAYERS, 10).1,
+        SnatchersError::CounterOverflow,
+    );
 }
 
 #[test]
@@ -243,6 +283,364 @@ fn join_rejects_duplicate_base_and_duplicate_authority() {
     );
     assert_eq!(game.read::<Base>(base_pda(room, 0)).owner, first.pubkey());
     game.join(room, &second, 1).unwrap();
+}
+
+fn join_roster(game: &mut Game, room: Pubkey) -> Vec<(u8, Pubkey, Pubkey)> {
+    [0, 1, 3, 5]
+        .into_iter()
+        .map(|index| {
+            let signer = game.funded_player();
+            game.join(room, &signer, index).unwrap();
+            (
+                index,
+                player_pda(room, signer.pubkey()),
+                base_pda(room, index),
+            )
+        })
+        .collect()
+}
+
+fn set_owner(game: &mut Game, key: Pubkey, owner: Pubkey) {
+    let mut info = game.svm.get_account(&key).unwrap();
+    info.owner = owner;
+    game.svm.set_account(key, info).unwrap();
+}
+
+fn set_time(game: &mut Game, unix_timestamp: i64) {
+    let mut clock = game.svm.get_sysvar::<Clock>();
+    clock.unix_timestamp = unix_timestamp;
+    game.svm.set_sysvar(&clock);
+}
+
+fn start_round(game: &mut Game, room: Pubkey) -> TxResult {
+    let ix = build(
+        accounts::StartRound {
+            creator: game.admin.pubkey(),
+            room,
+        },
+        instruction::StartRound {},
+    );
+    send(&mut game.svm, &game.admin, ix)
+}
+
+#[test]
+fn delegation_requires_a_ready_roster() {
+    let mut game = Game::new();
+    let (room, result) = game.create(game::MAX_PLAYERS, 50);
+    result.unwrap();
+    let player = game.funded_player();
+    game.join(room, &player, 0).unwrap();
+    let player = player_pda(room, player.pubkey());
+    let base = base_pda(room, 0);
+    let creator = game.admin.pubkey();
+    let validator = game.funded_player().pubkey();
+    let derive = |seed: &[u8], target: Pubkey| {
+        Pubkey::find_program_address(&[seed, target.as_ref()], &DELEGATION_PROGRAM_ID).0
+    };
+    let ix_player = build(
+        accounts::DelegatePlayer {
+            creator,
+            room,
+            player,
+            validator,
+            owner_program: ID,
+            delegation_program: DELEGATION_PROGRAM_ID,
+            system_program: system_program::ID,
+            buffer_player: pda(&[b"buffer", player.as_ref()]),
+            delegation_record_player: derive(b"delegation", player),
+            delegation_metadata_player: derive(b"delegation-metadata", player),
+        },
+        instruction::DelegatePlayer { base_idx: 0 },
+    );
+    let ix_base = build(
+        accounts::DelegateBase {
+            creator,
+            room,
+            base,
+            validator,
+            owner_program: ID,
+            delegation_program: DELEGATION_PROGRAM_ID,
+            system_program: system_program::ID,
+            buffer_base: pda(&[b"buffer", base.as_ref()]),
+            delegation_record_base: derive(b"delegation", base),
+            delegation_metadata_base: derive(b"delegation-metadata", base),
+        },
+        instruction::DelegateBase { base_idx: 0 },
+    );
+    for ix in [ix_player, ix_base] {
+        rejects(
+            send(&mut game.svm, &game.admin, ix),
+            SnatchersError::NotEnoughPlayers,
+        );
+    }
+    assert!(!game.read::<Room>(room).roster_sealed());
+    assert_eq!(game.svm.get_account(&player).unwrap().owner, ID);
+    assert_eq!(game.svm.get_account(&base).unwrap().owner, ID);
+}
+
+#[test]
+fn sealed_roster_rejects_joins_and_start_requires_both_complete_masks() {
+    let mut game = Game::new();
+    let (room, result) = game.create(game::MAX_PLAYERS, 50);
+    result.unwrap();
+    join_roster(&mut game, room);
+    let mut state = game.read::<Room>(room);
+    state.validator = Pubkey::new_unique();
+    state.delegation_deadline_unix_ts = 120;
+    state.delegated_players = 1;
+    game.write(room, &state);
+    let late = game.funded_player();
+    rejects(game.join(room, &late, 2), SnatchersError::NotInLobby);
+    assert!(game
+        .svm
+        .get_account(&player_pda(room, late.pubkey()))
+        .is_none());
+
+    state.delegation_complete = true;
+    state.delegated_players = state.occupied_seats();
+    state.delegated_bases = state.occupied_seats() & !1;
+    game.write(room, &state);
+    rejects(
+        start_round(&mut game, room),
+        SnatchersError::IncompleteDelegation,
+    );
+    state.delegated_players |= 1 << 2;
+    state.delegated_bases = state.occupied_seats();
+    game.write(room, &state);
+    rejects(
+        start_round(&mut game, room),
+        SnatchersError::IncompleteDelegation,
+    );
+    state.delegated_players = state.occupied_seats();
+    game.write(room, &state);
+    set_time(&mut game, 120);
+    rejects(
+        start_round(&mut game, room),
+        SnatchersError::LobbyDelegationExpired,
+    );
+    set_time(&mut game, 119);
+    start_round(&mut game, room).unwrap();
+    assert_eq!(game.read::<Room>(room).state, RoomState::Running);
+}
+
+fn release_ix(
+    room: Pubkey,
+    signer: &Keypair,
+    instruction: impl InstructionData,
+    targets: &[Pubkey],
+) -> Instruction {
+    let mut ix = build(
+        accounts::ReleaseRoomAccounts {
+            payer: signer.pubkey(),
+            room,
+            magic_context: MAGIC_CONTEXT_ID,
+            magic_program: MAGIC_PROGRAM_ID,
+        },
+        instruction,
+    );
+    ix.accounts
+        .extend(targets.iter().map(|key| AccountMeta::new(*key, false)));
+    ix
+}
+
+fn finalize_room(game: &mut Game, caller: &Keypair, room: Pubkey, targets: &[Pubkey]) -> TxResult {
+    let mut ix = build(
+        accounts::FinalizeRoom {
+            creator: game.admin.pubkey(),
+            room,
+        },
+        instruction::FinalizeRoom {},
+    );
+    ix.accounts.extend(
+        targets
+            .iter()
+            .map(|key| AccountMeta::new_readonly(*key, false)),
+    );
+    send(&mut game.svm, caller, ix)
+}
+
+fn assert_reached_magic_cpi(result: TxResult) {
+    // LiteSVM has no MagicBlock scheduler. A fixture program at the Magic address
+    // deliberately rejects the CPI, letting us verify routing and retry behavior.
+    let failure = result.unwrap_err();
+    let invoke = format!("Program {MAGIC_PROGRAM_ID} invoke [2]");
+    assert!(
+        failure.meta.logs.contains(&invoke),
+        "{:?}",
+        failure.meta.logs
+    );
+}
+
+#[test]
+fn settlement_batches_can_retry_until_all_l1_owners_return() {
+    let mut game = Game::new();
+    load_program(&mut game.svm, MAGIC_PROGRAM_ID);
+    let (room, result) = game.create(game::MAX_PLAYERS, 50);
+    result.unwrap();
+    let seats = join_roster(&mut game, room);
+    let caller = game.funded_player();
+    let mut state = game.read::<Room>(room);
+    state.validator = Pubkey::new_unique();
+    state.state = RoomState::Running;
+    state.delegation_complete = true;
+    state.delegated_players = state.occupied_seats();
+    state.delegated_bases = state.occupied_seats();
+    state.end_slot = 10;
+    game.write(room, &state);
+
+    let end = build(
+        accounts::EndRound {
+            payer: caller.pubkey(),
+            room,
+        },
+        instruction::EndRound {},
+    );
+    game.svm.warp_to_slot(9);
+    rejects(
+        send(&mut game.svm, &caller, end.clone()),
+        SnatchersError::RoundStillRunning,
+    );
+    game.svm.warp_to_slot(10);
+    send(&mut game.svm, &caller, end).unwrap();
+    assert_eq!(game.read::<Room>(room).state, RoomState::Settling);
+
+    let (idx, player, base) = seats[0];
+    let first = release_ix(
+        room,
+        &caller,
+        instruction::SettleRound {
+            player_mask: 1 << idx,
+            base_mask: 1 << idx,
+        },
+        &[player, base],
+    );
+    let room_only = release_ix(
+        room,
+        &caller,
+        instruction::SettleRound {
+            player_mask: 0,
+            base_mask: 0,
+        },
+        &[room],
+    );
+    assert_reached_magic_cpi(send(&mut game.svm, &caller, first.clone()));
+    assert_reached_magic_cpi(send(&mut game.svm, &caller, room_only));
+    let too_large = release_ix(
+        room,
+        &caller,
+        instruction::SettleRound {
+            player_mask: 0b11,
+            base_mask: 1,
+        },
+        &[player, base, seats[1].1],
+    );
+    rejects(
+        send(&mut game.svm, &caller, too_large),
+        SnatchersError::InvalidSettlementBatch,
+    );
+    let wrong_account = release_ix(
+        room,
+        &caller,
+        instruction::SettleRound {
+            player_mask: 1,
+            base_mask: 0,
+        },
+        &[base],
+    );
+    rejects(
+        send(&mut game.svm, &caller, wrong_account),
+        SnatchersError::InvalidRoomAccounts,
+    );
+
+    let all = seats
+        .iter()
+        .flat_map(|(_, player, base)| [*player, *base])
+        .collect::<Vec<_>>();
+    rejects(
+        finalize_room(&mut game, &caller, room, &all),
+        SnatchersError::SettlementPending,
+    );
+    // Model the L1 callback clearing the room flag and one later seat batch still on the ER.
+    let mut state = game.read::<Room>(room);
+    state.delegation_complete = false;
+    game.write(room, &state);
+    let outstanding_base = seats[1].2;
+    set_owner(&mut game, outstanding_base, DELEGATION_PROGRAM_ID);
+    rejects(
+        finalize_room(&mut game, &caller, room, &all),
+        SnatchersError::SettlementPending,
+    );
+    rejects(
+        finalize_room(&mut game, &caller, room, &all[..all.len() - 1]),
+        SnatchersError::InvalidRoomAccounts,
+    );
+    assert_eq!(game.read::<Room>(room).state, RoomState::Settling);
+    assert_reached_magic_cpi(send(&mut game.svm, &caller, first));
+    let retry = release_ix(
+        room,
+        &caller,
+        instruction::SettleRound {
+            player_mask: 0,
+            base_mask: 1 << seats[1].0,
+        },
+        &[outstanding_base],
+    );
+    // Model the account owner seen by the ER while the L1 delegation is in flight.
+    set_owner(&mut game, outstanding_base, ID);
+    assert_reached_magic_cpi(send(&mut game.svm, &caller, retry));
+    finalize_room(&mut game, &caller, room, &all).unwrap();
+    assert_eq!(game.read::<Room>(room).state, RoomState::Ended);
+}
+
+#[test]
+fn anyone_can_recover_a_partially_delegated_lobby_after_the_timeout() {
+    let mut game = Game::new();
+    load_program(&mut game.svm, MAGIC_PROGRAM_ID);
+    let (room, result) = game.create(game::MAX_PLAYERS, 50);
+    result.unwrap();
+    let seats = join_roster(&mut game, room);
+    let caller = game.funded_player();
+    let mut state = game.read::<Room>(room);
+    state.validator = Pubkey::new_unique();
+    state.delegation_deadline_unix_ts = 120;
+    state.delegated_players = 1 << seats[0].0;
+    state.delegated_bases = 1 << seats[1].0;
+    game.write(room, &state);
+    let targets = [seats[0].1, seats[1].2];
+    let abort = release_ix(
+        room,
+        &caller,
+        instruction::AbortRoom {
+            player_mask: state.delegated_players,
+            base_mask: state.delegated_bases,
+        },
+        &targets,
+    );
+    set_time(&mut game, 119);
+    rejects(
+        send(&mut game.svm, &caller, abort.clone()),
+        SnatchersError::LobbyAbortNotReady,
+    );
+    rejects(
+        finalize_room(&mut game, &caller, room, &targets),
+        SnatchersError::LobbyAbortNotReady,
+    );
+    set_time(&mut game, 120);
+    assert_reached_magic_cpi(send(&mut game.svm, &caller, abort));
+    set_owner(&mut game, targets[1], DELEGATION_PROGRAM_ID);
+    rejects(
+        finalize_room(&mut game, &caller, room, &targets),
+        SnatchersError::SettlementPending,
+    );
+    set_owner(&mut game, targets[1], ID);
+    let rent = game.svm.get_account(&room).unwrap().lamports;
+    let creator_balance = game.svm.get_balance(&game.admin.pubkey()).unwrap();
+    finalize_room(&mut game, &caller, room, &targets).unwrap();
+    assert!(game.svm.get_account(&room).is_none());
+    assert_eq!(
+        game.svm.get_balance(&game.admin.pubkey()).unwrap(),
+        creator_balance + rent
+    );
 }
 
 struct Movement {
@@ -343,6 +741,84 @@ impl Movement {
     fn warp(&mut self, slot: u64) {
         self.game.svm.warp_to_slot(slot);
     }
+}
+
+#[test]
+fn session_validation_errors_use_not_owner() {
+    let mut movement = Movement::new(50);
+    let session = movement.game.funded_player();
+    let player = movement.state();
+    let (valid_pda, _) = Pubkey::find_program_address(
+        &[
+            SessionTokenV2::SEED_PREFIX.as_bytes(),
+            ID.as_ref(),
+            session.pubkey().as_ref(),
+            player.authority.as_ref(),
+        ],
+        &session_keys::ID,
+    );
+    let make_move = |session_token| {
+        build(
+            accounts::MovePlayer {
+                payer: session.pubkey(),
+                room: movement.room,
+                player: movement.player,
+                session_token,
+                rival_base: None,
+            },
+            instruction::MovePlayer {
+                x: player.x + 1,
+                y: player.y,
+                client_sequence: 1,
+            },
+        )
+    };
+    rejects(
+        send(&mut movement.game.svm, &session, make_move(None)),
+        SnatchersError::NotOwner,
+    );
+
+    set_time(&mut movement.game, 100);
+    let wrong_pda = movement.game.funded_player().pubkey();
+    let mut fixture = movement.game.svm.get_account(&wrong_pda).unwrap();
+    fixture.owner = session_keys::ID;
+    let token = SessionTokenV2 {
+        authority: player.authority,
+        target_program: ID,
+        session_signer: session.pubkey(),
+        fee_payer: session.pubkey(),
+        valid_until: 100,
+    };
+    token.try_serialize(&mut fixture.data).unwrap();
+    movement
+        .game
+        .svm
+        .set_account(wrong_pda, fixture.clone())
+        .unwrap();
+    rejects(
+        send(&mut movement.game.svm, &session, make_move(Some(wrong_pda))),
+        SnatchersError::NotOwner,
+    );
+    movement
+        .game
+        .svm
+        .set_account(valid_pda, fixture.clone())
+        .unwrap();
+    rejects(
+        send(&mut movement.game.svm, &session, make_move(Some(valid_pda))),
+        SnatchersError::NotOwner,
+    );
+
+    fixture.data.clear();
+    SessionTokenV2 {
+        valid_until: 101,
+        ..token
+    }
+    .try_serialize(&mut fixture.data)
+    .unwrap();
+    movement.game.svm.set_account(valid_pda, fixture).unwrap();
+    send(&mut movement.game.svm, &session, make_move(Some(valid_pda))).unwrap();
+    assert_eq!(movement.state().x, player.x + 1);
 }
 
 #[test]

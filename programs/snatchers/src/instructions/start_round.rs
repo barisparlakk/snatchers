@@ -22,11 +22,21 @@ pub struct StartRound<'info> {
 
 pub fn handle(ctx: Context<StartRound>) -> Result<()> {
     let room = &mut ctx.accounts.room;
+    let seats = room.occupied_seats();
     require!(
-        room.occupied_seats().count_ones() >= u32::from(MIN_PLAYERS),
+        seats.count_ones() >= u32::from(MIN_PLAYERS),
         SnatchersError::NotEnoughPlayers
     );
-    let now = Clock::get()?.slot;
+    require!(
+        room.roster_sealed() && room.delegated_players == seats && room.delegated_bases == seats,
+        SnatchersError::IncompleteDelegation
+    );
+    let clock = Clock::get()?;
+    require!(
+        clock.unix_timestamp < room.delegation_deadline_unix_ts,
+        SnatchersError::LobbyDelegationExpired
+    );
+    let now = clock.slot;
     let ms_per_slot = u64::from(room.ms_per_slot);
     room.start_slot = now;
     room.end_slot = now.saturating_add(ms_to_slots(ROUND_DURATION_MS, ms_per_slot));

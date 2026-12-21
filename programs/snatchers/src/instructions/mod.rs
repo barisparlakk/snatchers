@@ -38,10 +38,16 @@ pub(crate) use start_round::__client_accounts_start_round;
 pub(crate) use start_round::__cpi_client_accounts_start_round;
 
 pub mod end_round;
-pub use end_round::EndRound;
-pub(crate) use end_round::__client_accounts_end_round;
+pub use end_round::{EndRound, FinalizeRoom, ReleaseRoomAccounts};
+pub(crate) use end_round::{
+    __client_accounts_end_round, __client_accounts_finalize_room,
+    __client_accounts_release_room_accounts,
+};
 #[cfg(feature = "cpi")]
-pub(crate) use end_round::__cpi_client_accounts_end_round;
+pub(crate) use end_round::{
+    __cpi_client_accounts_end_round, __cpi_client_accounts_finalize_room,
+    __cpi_client_accounts_release_room_accounts,
+};
 
 pub mod move_player;
 pub use move_player::MovePlayer;

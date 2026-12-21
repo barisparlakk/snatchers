@@ -33,10 +33,14 @@ pub fn handle(
         (MIN_PLAYERS..=MAX_PLAYERS).contains(&max_players),
         SnatchersError::InvalidCapacity
     );
-    require!(ms_per_slot > 0, SnatchersError::InvalidSlotDuration);
+    require!(
+        (5..=100).contains(&ms_per_slot),
+        SnatchersError::SlotDurationOutOfRange
+    );
 
     let config = &mut ctx.accounts.config;
     let id = config.next_room_id;
+    require!(u32::try_from(id).is_ok(), SnatchersError::CounterOverflow);
     config.next_room_id = id.checked_add(1).ok_or(SnatchersError::CounterOverflow)?;
     ctx.accounts.room.set_inner(Room {
         id,

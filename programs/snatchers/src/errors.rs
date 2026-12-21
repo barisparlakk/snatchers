@@ -49,8 +49,20 @@ pub enum SnatchersError {
     RoundNotRunning,
     #[msg("The round has not reached its end slot")]
     RoundStillRunning,
-    #[msg("Supply every writable player and base in order of occupied seat")]
+    #[msg("Supply the expected room, player or base accounts")]
     InvalidRoomAccounts,
     #[msg("Movement sequence is older than or equal to the last accepted sequence")]
     StaleMove,
+    #[msg("Milliseconds per slot must be between 5 and 100 inclusive")]
+    SlotDurationOutOfRange,
+    #[msg("The lobby delegation deadline has passed")]
+    LobbyDelegationExpired,
+    #[msg("The room is not a sealed lobby past its delegation deadline")]
+    LobbyAbortNotReady,
+    #[msg("The round is not settling")]
+    RoundNotSettling,
+    #[msg("The batch must contain at most two delegated seat accounts or the room alone")]
+    InvalidSettlementBatch,
+    #[msg("The room and all delegated seat accounts must be back on the base layer")]
+    SettlementPending,
 }

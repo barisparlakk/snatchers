@@ -2,6 +2,7 @@ use anchor_lang::prelude::*;
 
 use crate::{
     constants::{BASE_SLOT_COUNT, CONVEYOR_MAX_VISIBLE_ITEMS, PEDESTALS_PER_BASE},
+    errors::SnatchersError,
     instructions::move_player::MAX_MOVES_PER_WINDOW,
 };
 
@@ -17,6 +18,7 @@ pub struct Config {
     pub treasury: Pubkey,
     pub core_collection: Pubkey,
     pub next_room_id: u64,
+    /// Legacy slot retained for deployed Config accounts. Creature IDs are allocated by Room.
     pub next_creature_id: u64,
 }
 
@@ -39,10 +41,26 @@ pub struct Room {
     pub validator: Pubkey,
     pub delegated_players: u8,
     pub delegated_bases: u8,
+    /// True while the room is delegated. The L1 undelegation callback clears it.
     pub delegation_complete: bool,
+    pub next_creature_seq: u32,
+    /// Shared wall-clock deadline for starting the round from either chain.
+    pub delegation_deadline_unix_ts: i64,
 }
 
 impl Room {
+    pub fn roster_sealed(&self) -> bool {
+        self.validator != Pubkey::default()
+    }
+
+    /// Allocate an ID on the ER using the room ID as the upper 32 bits.
+    pub fn allocate_creature_id(&mut self) -> Result<u64> {
+        let room_id = u32::try_from(self.id).map_err(|_| SnatchersError::CounterOverflow)?;
+        let seq = self.next_creature_seq;
+        self.next_creature_seq = seq.checked_add(1).ok_or(SnatchersError::CounterOverflow)?;
+        Ok((u64::from(room_id) << 32) | u64::from(seq))
+    }
+
     pub fn occupied_seats(&self) -> u8 {
         self.players
             .iter()
@@ -66,6 +84,7 @@ pub enum RoomState {
     Running,
     Ended,
     Settled,
+    Settling,
 }
 
 #[account]
@@ -84,6 +103,9 @@ pub struct PlayerState {
     pub is_bot: bool,
     pub last_move_sequence: u64,
     pub move_history: [MoveSample; MAX_MOVES_PER_WINDOW],
+    /// One-use inward door crossing for this creature ID. Clear when the carry changes,
+    /// when the player exits the base, or when deposit consumes it.
+    pub deposit_crossing_creature_id: Option<u64>,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, InitSpace, Clone, Copy, Debug, Default)]
@@ -101,6 +123,8 @@ pub struct Base {
     pub insured_until_slot: [u64; PEDESTALS_PER_BASE],
     pub lock_until_slot: u64,
     pub lock_ready_slot: u64,
+    /// Bit per pedestal kept for its owner while a grabbed creature is carried.
+    pub reserved_pedestals: u8,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, InitSpace, Clone, Copy, Debug, PartialEq, Eq)]

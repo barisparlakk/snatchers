@@ -1,7 +1,7 @@
 //! Snatchers game program.
 
 use anchor_lang::prelude::*;
-use ephemeral_rollups_sdk::anchor::ephemeral;
+use ephemeral_rollups_sdk::cpi::undelegate_account;
 
 pub mod constants;
 pub mod errors;
@@ -12,7 +12,6 @@ use instructions::*;
 
 declare_id!("DksrHYcu5MKkbMowXK4XRD5ZWLgSiEBTR2rnTnS9VQry");
 
-#[ephemeral]
 #[program]
 pub mod snatchers {
     use super::*;
@@ -54,8 +53,28 @@ pub mod snatchers {
         instructions::start_round::handle(ctx)
     }
 
-    pub fn end_round<'info>(ctx: Context<'info, EndRound<'info>>) -> Result<()> {
+    pub fn end_round(ctx: Context<EndRound>) -> Result<()> {
         instructions::end_round::handle(ctx)
+    }
+
+    pub fn settle_round<'info>(
+        ctx: Context<'info, ReleaseRoomAccounts<'info>>,
+        player_mask: u8,
+        base_mask: u8,
+    ) -> Result<()> {
+        instructions::end_round::settle(ctx, player_mask, base_mask)
+    }
+
+    pub fn abort_room<'info>(
+        ctx: Context<'info, ReleaseRoomAccounts<'info>>,
+        player_mask: u8,
+        base_mask: u8,
+    ) -> Result<()> {
+        instructions::end_round::abort(ctx, player_mask, base_mask)
+    }
+
+    pub fn finalize_room(ctx: Context<FinalizeRoom>) -> Result<()> {
+        instructions::end_round::finalize(ctx)
     }
 
     pub fn move_player(
@@ -66,4 +85,47 @@ pub mod snatchers {
     ) -> Result<()> {
         instructions::move_player::handle(ctx, x, y, client_sequence)
     }
+
+    // Preserve the MagicBlock undelegation ABI while recording the room's L1 return.
+    pub fn process_undelegation(
+        ctx: Context<InitializeAfterUndelegation>,
+        account_seeds: Vec<Vec<u8>>,
+    ) -> Result<()> {
+        let accounts = ctx.accounts;
+        let is_room = account_seeds
+            .first()
+            .is_some_and(|seed| seed == state::ROOM_SEED);
+        undelegate_account(
+            &accounts.base_account,
+            &id(),
+            &accounts.buffer,
+            &accounts.payer,
+            &accounts.system_program,
+            account_seeds,
+        )?;
+        if is_room {
+            instructions::delegate::record_room_return(&accounts.base_account)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Accounts)]
+pub struct InitializeAfterUndelegation<'info> {
+    /// CHECK: The SDK restores the PDA from the authenticated buffer.
+    #[account(mut)]
+    pub base_account: UncheckedAccount<'info>,
+    /// CHECK: The SDK verifies the canonical delegation-program owner and signer.
+    #[account(
+        seeds = [b"undelegate-buffer", base_account.key().as_ref()],
+        bump,
+        seeds::program = ephemeral_rollups_sdk::id()
+    )]
+    pub buffer: UncheckedAccount<'info>,
+    /// CHECK: Passed through to the SDK for account restoration.
+    #[account(mut)]
+    pub payer: UncheckedAccount<'info>,
+    /// CHECK: The SDK expects the system program.
+    #[account(address = anchor_lang::system_program::ID)]
+    pub system_program: UncheckedAccount<'info>,
 }

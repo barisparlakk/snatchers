@@ -7,6 +7,8 @@ use crate::{
     state::{Room, RoomState, BASE_SEED, PLAYER_SEED, ROOM_SEED},
 };
 
+pub const LOBBY_DELEGATION_TIMEOUT_SECONDS: i64 = 120;
+
 #[delegate]
 #[derive(Accounts)]
 pub struct DelegateRoom<'info> {
@@ -77,7 +79,7 @@ pub fn room<'info>(ctx: Context<'info, DelegateRoom<'info>>) -> Result<()> {
         seats == room.delegated_players && seats == room.delegated_bases,
         SnatchersError::IncompleteDelegation
     );
-    let config = select_validator(&mut room, accounts.validator.key())?;
+    let config = seal_roster(&mut room, accounts.validator.key())?;
     room.delegation_complete = true;
     room.exit(&crate::ID)?;
 
@@ -92,7 +94,7 @@ pub fn room<'info>(ctx: Context<'info, DelegateRoom<'info>>) -> Result<()> {
 pub fn player(ctx: Context<DelegatePlayer>, base_idx: u8) -> Result<()> {
     let accounts = ctx.accounts;
     let authority = occupied_seat(&accounts.room, base_idx)?;
-    let config = select_validator(&mut accounts.room, accounts.validator.key())?;
+    let config = seal_roster(&mut accounts.room, accounts.validator.key())?;
     accounts.delegate_player(
         &accounts.creator,
         &[
@@ -109,7 +111,7 @@ pub fn player(ctx: Context<DelegatePlayer>, base_idx: u8) -> Result<()> {
 pub fn base(ctx: Context<DelegateBase>, base_idx: u8) -> Result<()> {
     let accounts = ctx.accounts;
     occupied_seat(&accounts.room, base_idx)?;
-    let config = select_validator(&mut accounts.room, accounts.validator.key())?;
+    let config = seal_roster(&mut accounts.room, accounts.validator.key())?;
     accounts.delegate_base(
         &accounts.creator,
         &[BASE_SEED, accounts.room.key().as_ref(), &[base_idx]],
@@ -117,6 +119,13 @@ pub fn base(ctx: Context<DelegateBase>, base_idx: u8) -> Result<()> {
     )?;
     accounts.room.delegated_bases |= 1 << base_idx;
     Ok(())
+}
+
+pub fn record_room_return(account: &AccountInfo) -> Result<()> {
+    let mut data = account.try_borrow_mut_data()?;
+    let mut room = Room::try_deserialize(&mut data.as_ref())?;
+    room.delegation_complete = false;
+    room.try_serialize(&mut &mut data[..])
 }
 
 fn occupied_seat(room: &Room, base_idx: u8) -> Result<Pubkey> {
@@ -128,14 +137,25 @@ fn occupied_seat(room: &Room, base_idx: u8) -> Result<Pubkey> {
     Ok(*authority)
 }
 
-fn select_validator(room: &mut Room, validator: Pubkey) -> Result<DelegateConfig> {
+fn seal_roster(room: &mut Room, validator: Pubkey) -> Result<DelegateConfig> {
+    require!(
+        room.occupied_seats().count_ones() >= u32::from(MIN_PLAYERS),
+        SnatchersError::NotEnoughPlayers
+    );
     require!(
         validator != Pubkey::default(),
         SnatchersError::InvalidValidator
     );
-    if room.validator == Pubkey::default() {
+    let now = Clock::get()?.unix_timestamp;
+    if !room.roster_sealed() {
         room.validator = validator;
+        // L1 starts this timeout, and either chain can read it. Their slots advance independently.
+        room.delegation_deadline_unix_ts = now.saturating_add(LOBBY_DELEGATION_TIMEOUT_SECONDS);
     }
+    require!(
+        now < room.delegation_deadline_unix_ts,
+        SnatchersError::LobbyDelegationExpired
+    );
     require_keys_eq!(room.validator, validator, SnatchersError::InvalidValidator);
     Ok(DelegateConfig {
         validator: Some(validator),

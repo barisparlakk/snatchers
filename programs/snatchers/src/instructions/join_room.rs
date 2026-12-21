@@ -15,7 +15,8 @@ pub struct JoinRoom<'info> {
         mut,
         seeds = [ROOM_SEED, &room.id.to_le_bytes()],
         bump,
-        constraint = room.state == RoomState::Lobby @ SnatchersError::NotInLobby,
+        constraint = room.state == RoomState::Lobby && !room.roster_sealed()
+            @ SnatchersError::NotInLobby,
         constraint = room.players.iter().filter(|key| **key != Pubkey::default()).count()
             < usize::from(room.max_players) @ SnatchersError::RoomFull,
         constraint = !room.players.contains(&authority.key()) @ SnatchersError::AlreadyJoined,
