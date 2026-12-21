@@ -1,0 +1,21 @@
+[toolchain]
+anchor_version = "1.2.2"
+solana_version = "3.1.10"
+package_manager = "pnpm"
+
+[features]
+resolution = true
+skip-lint = false
+
+[programs.localnet]
+snatchers = "8PwZo8LXnR614nnQ1h1zC5DVWnBzPUfyMdD1qtBzTLPE"
+
+[programs.devnet]
+snatchers = "8PwZo8LXnR614nnQ1h1zC5DVWnBzPUfyMdD1qtBzTLPE"
+
+[provider]
+cluster = "localnet"
+wallet = "~/.config/solana/id.json"
+
+[scripts]
+test = "cargo test --workspace"
