@@ -13,6 +13,7 @@
     "lint": "eslint apps packages",
     "test": "vitest run --passWithNoTests",
     "codegen": "pnpm -F shared codegen",
+    "codegen:check": "pnpm -F shared codegen:check",
     "typecheck": "pnpm -r --filter \"./apps/*\" --filter \"./packages/*\" typecheck",
     "build:program": "anchor build --tools-version v1.52 --arch v0",
     "test:program": "cargo test --workspace",

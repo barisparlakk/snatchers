@@ -1,7 +1,10 @@
 import type {
   JsonSchema,
   JsonSchemaType,
+  RawArenaData,
   RawGameConfig,
+  RawPoint,
+  RawRect,
   ValidationResult,
 } from "./types.ts";
 
@@ -90,13 +93,8 @@ function validateNode(
     errors.push(`${path}: must equal ${JSON.stringify(schema.const)}`);
   }
 
-  if (
-    schema.enum !== undefined &&
-    !schema.enum.some((candidate) => deepEqual(data, candidate))
-  ) {
-    errors.push(
-      `${path}: must be one of ${schema.enum.map((v) => JSON.stringify(v)).join(", ")}`,
-    );
+  if (schema.enum !== undefined && !schema.enum.some((candidate) => deepEqual(data, candidate))) {
+    errors.push(`${path}: must be one of ${schema.enum.map((v) => JSON.stringify(v)).join(", ")}`);
   }
 
   if (typeof data === "string") {
@@ -121,16 +119,10 @@ function validateNode(
     if (schema.maximum !== undefined && data > schema.maximum) {
       errors.push(`${path}: must be <= ${schema.maximum}`);
     }
-    if (
-      schema.exclusiveMinimum !== undefined &&
-      data <= schema.exclusiveMinimum
-    ) {
+    if (schema.exclusiveMinimum !== undefined && data <= schema.exclusiveMinimum) {
       errors.push(`${path}: must be > ${schema.exclusiveMinimum}`);
     }
-    if (
-      schema.exclusiveMaximum !== undefined &&
-      data >= schema.exclusiveMaximum
-    ) {
+    if (schema.exclusiveMaximum !== undefined && data >= schema.exclusiveMaximum) {
       errors.push(`${path}: must be < ${schema.exclusiveMaximum}`);
     }
     if (schema.multipleOf !== undefined && schema.multipleOf > 0) {
@@ -182,22 +174,13 @@ function validateNode(
       } else if (schema.additionalProperties === false) {
         errors.push(`${childPath}: additional property "${key}" is not allowed`);
       } else if (isPlainObject(schema.additionalProperties)) {
-        validateNode(
-          value,
-          schema.additionalProperties as JsonSchema,
-          root,
-          childPath,
-          errors,
-        );
+        validateNode(value, schema.additionalProperties as JsonSchema, root, childPath, errors);
       }
     }
   }
 }
 
-export function validateAgainstSchema(
-  data: unknown,
-  schema: JsonSchema,
-): ValidationResult {
+export function validateAgainstSchema(data: unknown, schema: JsonSchema): ValidationResult {
   const errors: string[] = [];
   validateNode(data, schema, schema, "$", errors);
   return { valid: errors.length === 0, errors };
@@ -211,9 +194,7 @@ function validateIndexedTable(
   const seenKeys = new Set<string>();
   items.forEach((item, index) => {
     if (item.id !== index) {
-      errors.push(
-        `$.${tableName}[${index}].id: expected contiguous id ${index}, got ${item.id}`,
-      );
+      errors.push(`$.${tableName}[${index}].id: expected contiguous id ${index}, got ${item.id}`);
     }
     if (seenKeys.has(item.key)) {
       errors.push(`$.${tableName}[${index}].key: duplicate key "${item.key}"`);
@@ -241,9 +222,7 @@ function validateChanceDistribution(
   });
 
   if (Math.abs(pctSum - 100) > 1e-6 || bpsSum !== 10000) {
-    errors.push(
-      `$.${tableName}: chancePct values must sum to 100 (got ${pctSum}, ${bpsSum} bps)`,
-    );
+    errors.push(`$.${tableName}: chancePct values must sum to 100 (got ${pctSum}, ${bpsSum} bps)`);
   }
 }
 
@@ -261,9 +240,7 @@ function assertExactMilli(
   }
 }
 
-export function validateGameConfigSemantics(
-  config: RawGameConfig,
-): ValidationResult {
+export function validateGameConfigSemantics(config: RawGameConfig): ValidationResult {
   const errors: string[] = [];
 
   if (config.session.minPlayers > config.session.maxPlayers) {
@@ -296,24 +273,21 @@ export function validateGameConfigSemantics(
     );
   }
 
-  const maxDoorWidth =
-    config.map.baseWidthTiles - 2 * config.map.baseWallThicknessTiles;
+  const maxDoorWidth = config.map.baseWidthTiles - 2 * config.map.baseWallThicknessTiles;
   if (config.map.doorWidthTiles > maxDoorWidth) {
     errors.push(
       `$.map.doorWidthTiles (${config.map.doorWidthTiles}) must be <= base interior width (${maxDoorWidth})`,
     );
   }
 
-  const expectedCarrySpeed =
-    config.movement.baseSpeedPxPerSec * config.movement.carryingSpeedRatio;
+  const expectedCarrySpeed = config.movement.baseSpeedPxPerSec * config.movement.carryingSpeedRatio;
   if (Math.abs(expectedCarrySpeed - config.movement.carryingSpeedPxPerSec) > 1e-6) {
     errors.push(
       `$.movement: carryingSpeedPxPerSec (${config.movement.carryingSpeedPxPerSec}) must equal baseSpeedPxPerSec * carryingSpeedRatio (${expectedCarrySpeed})`,
     );
   }
 
-  const sendProduct =
-    config.movement.clientSendRateHz * config.movement.clientSendIntervalMs;
+  const sendProduct = config.movement.clientSendRateHz * config.movement.clientSendIntervalMs;
   if (Math.abs(sendProduct - 1000) > 1e-6) {
     errors.push(
       `$.movement: clientSendRateHz (${config.movement.clientSendRateHz}) * clientSendIntervalMs (${config.movement.clientSendIntervalMs}) must equal 1000`,
@@ -333,18 +307,8 @@ export function validateGameConfigSemantics(
   }
 
   const cashScale = config.economy.cashScale;
-  assertExactMilli(
-    "$.economy.startingCash",
-    config.economy.startingCash,
-    cashScale,
-    errors,
-  );
-  assertExactMilli(
-    "$.insurance.cost",
-    config.insurance.cost,
-    cashScale,
-    errors,
-  );
+  assertExactMilli("$.economy.startingCash", config.economy.startingCash, cashScale, errors);
+  assertExactMilli("$.insurance.cost", config.insurance.cost, cashScale, errors);
 
   validateIndexedTable("rarities", config.rarities, errors);
   validateChanceDistribution("rarities", config.rarities, errors);
@@ -356,12 +320,7 @@ export function validateGameConfigSemantics(
   let totalSpawnWeight = 0;
   config.species.forEach((entry, index) => {
     totalSpawnWeight += entry.spawnWeight;
-    assertExactMilli(
-      `$.species[${index}].basePrice`,
-      entry.basePrice,
-      cashScale,
-      errors,
-    );
+    assertExactMilli(`$.species[${index}].basePrice`, entry.basePrice, cashScale, errors);
     assertExactMilli(
       `$.species[${index}].baseIncomePerSec`,
       entry.baseIncomePerSec,
@@ -382,13 +341,210 @@ export function validateGameConfigSemantics(
   return { valid: errors.length === 0, errors };
 }
 
-export function validateGameConfig(
-  data: unknown,
-  schema: JsonSchema,
-): ValidationResult {
+export function validateGameConfig(data: unknown, schema: JsonSchema): ValidationResult {
   const schemaResult = validateAgainstSchema(data, schema);
   if (!schemaResult.valid) {
     return schemaResult;
   }
   return validateGameConfigSemantics(data as RawGameConfig);
+}
+
+function assertU16(path: string, value: unknown, errors: string[]): void {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 0xffff) {
+    errors.push(`${path}: expected u16 integer (0..65535), got ${String(value)}`);
+  }
+}
+
+function assertPointU16(path: string, point: RawPoint | undefined, errors: string[]): void {
+  if (!isPlainObject(point)) {
+    errors.push(`${path}: expected point object`);
+    return;
+  }
+  assertU16(`${path}.x`, point.x, errors);
+  assertU16(`${path}.y`, point.y, errors);
+}
+
+function assertRectU16(path: string, rect: RawRect | undefined, errors: string[]): void {
+  if (!isPlainObject(rect)) {
+    errors.push(`${path}: expected rect object`);
+    return;
+  }
+  assertU16(`${path}.x`, rect.x, errors);
+  assertU16(`${path}.y`, rect.y, errors);
+  assertU16(`${path}.w`, rect.w, errors);
+  assertU16(`${path}.h`, rect.h, errors);
+}
+
+export function validateArenaAgainstConfig(
+  arena: RawArenaData,
+  config: RawGameConfig,
+): ValidationResult {
+  const errors: string[] = [];
+
+  if (arena.tileSize !== config.map.tileSizePx) {
+    errors.push(
+      `$.arena.tileSize (${arena.tileSize}) must equal game-config map.tileSizePx (${config.map.tileSizePx})`,
+    );
+  }
+  if (arena.widthTiles !== config.map.gridWidthTiles) {
+    errors.push(
+      `$.arena.widthTiles (${arena.widthTiles}) must equal game-config map.gridWidthTiles (${config.map.gridWidthTiles})`,
+    );
+  }
+  if (arena.heightTiles !== config.map.gridHeightTiles) {
+    errors.push(
+      `$.arena.heightTiles (${arena.heightTiles}) must equal game-config map.gridHeightTiles (${config.map.gridHeightTiles})`,
+    );
+  }
+  if (arena.widthPx !== config.map.worldWidthPx) {
+    errors.push(
+      `$.arena.widthPx (${arena.widthPx}) must equal game-config map.worldWidthPx (${config.map.worldWidthPx})`,
+    );
+  }
+  if (arena.heightPx !== config.map.worldHeightPx) {
+    errors.push(
+      `$.arena.heightPx (${arena.heightPx}) must equal game-config map.worldHeightPx (${config.map.worldHeightPx})`,
+    );
+  }
+
+  const expectedBitCount = arena.widthTiles * arena.heightTiles;
+  const expectedByteCount = Math.ceil(expectedBitCount / 8);
+
+  if (arena.wallBitmap.encoding !== "packed-lsb-first") {
+    errors.push(
+      `$.arena.wallBitmap.encoding: expected "packed-lsb-first", got ${JSON.stringify(arena.wallBitmap.encoding)}`,
+    );
+  }
+  if (arena.wallBitmap.order !== "row-major") {
+    errors.push(
+      `$.arena.wallBitmap.order: expected "row-major", got ${JSON.stringify(arena.wallBitmap.order)}`,
+    );
+  }
+  if (arena.wallBitmap.bitCount !== expectedBitCount) {
+    errors.push(
+      `$.arena.wallBitmap.bitCount (${arena.wallBitmap.bitCount}) must equal ${expectedBitCount}`,
+    );
+  }
+  if (arena.wallBitmap.byteCount !== expectedByteCount) {
+    errors.push(
+      `$.arena.wallBitmap.byteCount (${arena.wallBitmap.byteCount}) must equal ${expectedByteCount}`,
+    );
+  }
+  if (!Array.isArray(arena.wallBitmap.bytes)) {
+    errors.push("$.arena.wallBitmap.bytes: expected array");
+  } else {
+    if (arena.wallBitmap.bytes.length !== expectedByteCount) {
+      errors.push(
+        `$.arena.wallBitmap.bytes.length (${arena.wallBitmap.bytes.length}) must equal ${expectedByteCount}`,
+      );
+    }
+    arena.wallBitmap.bytes.forEach((b, idx) => {
+      if (typeof b !== "number" || !Number.isInteger(b) || b < 0 || b > 255) {
+        errors.push(`$.arena.wallBitmap.bytes[${idx}]: expected u8 (0..255), got ${String(b)}`);
+      }
+    });
+  }
+
+  assertRectU16("$.arena.plaza.tileRect", arena.plaza?.tileRect, errors);
+  assertRectU16("$.arena.plaza.pxRect", arena.plaza?.pxRect, errors);
+
+  assertRectU16("$.arena.belt.tileRect", arena.belt?.tileRect, errors);
+  assertRectU16("$.arena.belt.pxRect", arena.belt?.pxRect, errors);
+  assertPointU16("$.arena.belt.startPx", arena.belt?.startPx, errors);
+  assertPointU16("$.arena.belt.endPx", arena.belt?.endPx, errors);
+  assertU16("$.arena.belt.lengthPx", arena.belt?.lengthPx, errors);
+
+  if (!Array.isArray(arena.bases)) {
+    errors.push("$.arena.bases: expected array");
+  } else {
+    if (arena.bases.length !== config.map.baseSlotCount) {
+      errors.push(
+        `$.arena.bases.length (${arena.bases.length}) must equal game-config map.baseSlotCount (${config.map.baseSlotCount})`,
+      );
+    }
+
+    let topCount = 0;
+    let bottomCount = 0;
+    arena.bases.forEach((base, i) => {
+      const prefix = `$.arena.bases[${i}]`;
+      if (base.index !== i) {
+        errors.push(`${prefix}.index: expected ${i}, got ${base.index}`);
+      }
+      if (base.side === "top") {
+        topCount += 1;
+      } else if (base.side === "bottom") {
+        bottomCount += 1;
+      } else {
+        errors.push(`${prefix}.side: expected "top" or "bottom", got ${String(base.side)}`);
+      }
+
+      assertRectU16(`${prefix}.tileRect`, base.tileRect, errors);
+      assertRectU16(`${prefix}.pxRect`, base.pxRect, errors);
+      assertRectU16(`${prefix}.interiorTileRect`, base.interiorTileRect, errors);
+      assertRectU16(`${prefix}.interiorPxRect`, base.interiorPxRect, errors);
+      assertPointU16(`${prefix}.spawn`, base.spawn, errors);
+      assertPointU16(`${prefix}.kiosk`, base.kiosk, errors);
+
+      if (base.tileRect.w !== config.map.baseWidthTiles) {
+        errors.push(
+          `${prefix}.tileRect.w (${base.tileRect.w}) must equal baseWidthTiles (${config.map.baseWidthTiles})`,
+        );
+      }
+      if (base.tileRect.h !== config.map.baseHeightTiles) {
+        errors.push(
+          `${prefix}.tileRect.h (${base.tileRect.h}) must equal baseHeightTiles (${config.map.baseHeightTiles})`,
+        );
+      }
+
+      assertRectU16(`${prefix}.door.tileRect`, base.door.tileRect, errors);
+      assertRectU16(`${prefix}.door.pxRect`, base.door.pxRect, errors);
+      assertU16(`${prefix}.door.line.x1`, base.door.line.x1, errors);
+      assertU16(`${prefix}.door.line.y1`, base.door.line.y1, errors);
+      assertU16(`${prefix}.door.line.x2`, base.door.line.x2, errors);
+      assertU16(`${prefix}.door.line.y2`, base.door.line.y2, errors);
+
+      if (base.door.tiles.length !== config.map.doorWidthTiles) {
+        errors.push(
+          `${prefix}.door.tiles.length (${base.door.tiles.length}) must equal doorWidthTiles (${config.map.doorWidthTiles})`,
+        );
+      }
+      base.door.tiles.forEach((t, ti) => {
+        assertPointU16(`${prefix}.door.tiles[${ti}]`, t, errors);
+      });
+
+      const expectedNy = base.side === "top" ? -1 : 1;
+      if (base.door.inwardNormal.x !== 0 || base.door.inwardNormal.y !== expectedNy) {
+        errors.push(
+          `${prefix}.door.inwardNormal: expected (0, ${expectedNy}), got (${base.door.inwardNormal.x}, ${base.door.inwardNormal.y})`,
+        );
+      }
+
+      if (base.pedestals.length !== config.map.pedestalsPerBase) {
+        errors.push(
+          `${prefix}.pedestals.length (${base.pedestals.length}) must equal pedestalsPerBase (${config.map.pedestalsPerBase})`,
+        );
+      }
+      base.pedestals.forEach((ped, pi) => {
+        const pedPrefix = `${prefix}.pedestals[${pi}]`;
+        if (ped.index !== pi) {
+          errors.push(`${pedPrefix}.index: expected ${pi}, got ${ped.index}`);
+        }
+        assertPointU16(`${pedPrefix}.tile`, ped.tile, errors);
+        assertPointU16(`${pedPrefix}.px`, ped.px, errors);
+      });
+    });
+
+    if (topCount !== config.map.baseTopCount) {
+      errors.push(
+        `$.arena.bases: top base count (${topCount}) must equal baseTopCount (${config.map.baseTopCount})`,
+      );
+    }
+    if (bottomCount !== config.map.baseBottomCount) {
+      errors.push(
+        `$.arena.bases: bottom base count (${bottomCount}) must equal baseBottomCount (${config.map.baseBottomCount})`,
+      );
+    }
+  }
+
+  return { valid: errors.length === 0, errors };
 }
