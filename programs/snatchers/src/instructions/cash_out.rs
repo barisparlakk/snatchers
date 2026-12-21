@@ -10,7 +10,7 @@ use mpl_core::{
 use crate::{
     constants::{MUTATIONS, MUTATION_NONE, PEDESTALS_PER_BASE, RARITIES, SPECIES},
     errors::SnatchersError,
-    state::{Base, Config, CreatureRec, Room, RoomState, BASE_SEED, CONFIG_SEED, ROOM_SEED},
+    state::{Base, Config, CreatureRec, Room, RoomState, CONFIG_SEED, ROOM_SEED},
 };
 
 pub const COLLECTION_SEED: &[u8] = b"collection";
