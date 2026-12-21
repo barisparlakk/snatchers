@@ -33,7 +33,11 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(@types/node@24.19.5)(vite@8.4.4(@types/node@24.19.5))
 
-  apps/bots: {}
+  apps/bots:
+    dependencies:
+      shared:
+        specifier: workspace:*
+        version: link:../../packages/shared
 
   apps/services:
     dependencies:

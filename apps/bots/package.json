@@ -4,6 +4,9 @@
   "private": true,
   "description": "Node bot runner (A* pathing, behaviour state machine)",
   "type": "module",
+  "dependencies": {
+    "shared": "workspace:*"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
