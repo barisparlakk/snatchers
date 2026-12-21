@@ -14,7 +14,9 @@
     "test": "vitest run --passWithNoTests",
     "codegen": "pnpm -F shared codegen",
     "typecheck": "pnpm -r --filter \"./apps/*\" --filter \"./packages/*\" typecheck",
-    "anchor:build": "anchor build --ignore-keys"
+    "build:program": "anchor build --tools-version v1.52 --arch v0",
+    "test:program": "cargo test --workspace",
+    "lint:rust": "cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

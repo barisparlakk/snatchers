@@ -45,72 +45,74 @@ jobs:
       - name: Test
         run: pnpm test
 
-  anchor:
-    name: Anchor build
-    runs-on: ubuntu-latest
+  program:
+    name: Anchor build + Rust checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     env:
-      SOLANA_VERSION: "3.1.9"
-      ANCHOR_VERSION: "1.0.2"
-      RUST_VERSION: "1.89.0"
+      SOLANA_VERSION: "3.1.10"
+      ANCHOR_VERSION: "1.2.2"
+      PLATFORM_TOOLS_VERSION: "v1.52"
+      CARGO_TERM_COLOR: always
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Rust ${{ env.RUST_VERSION }}
-        uses: dtolnay/rust-toolchain@master
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
         with:
-          toolchain: ${{ env.RUST_VERSION }}
+          node-version-file: .nvmrc
+          cache: pnpm
 
-      # Anchor's IDL build calls the host `stable` toolchain.
-      - name: Setup stable Rust (IDL build)
+      - name: Install Rust toolchain (rust-toolchain.toml)
         run: |
-          rustup toolchain install stable --profile minimal
-          rustup default "$RUST_VERSION"
+          rustup show active-toolchain || rustup toolchain install
+          rustc --version
 
-      - name: Install native dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libudev-dev pkg-config
+      - uses: Swatinem/rust-cache@v2
 
-      - name: Cache Solana CLI
-        id: cache-solana
-        uses: actions/cache@v4
-        with:
-          path: ~/.local/share/solana
-          key: solana-cli-${{ runner.os }}-${{ env.SOLANA_VERSION }}
-
-      - name: Install Solana
-        if: steps.cache-solana.outputs.cache-hit != 'true'
-        run: sh -c "$(curl -sSfL https://release.anza.xyz/v${SOLANA_VERSION}/install)"
-
-      - name: Add Solana to PATH
-        run: echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
-
-      - name: Install Anchor
-        run: |
-          curl -sSfL -o /tmp/anchor \
-            "https://github.com/solana-foundation/anchor/releases/download/v${ANCHOR_VERSION}/anchor-${ANCHOR_VERSION}-x86_64-unknown-linux-gnu"
-          sudo install -m 755 /tmp/anchor /usr/local/bin/anchor
-          anchor --version
-          solana --version
-
-      - name: Cache cargo and program build
+      - name: Cache Solana, Anchor and platform-tools
+        id: solana-cache
         uses: actions/cache@v4
         with:
           path: |
+            ~/.local/share/solana-release
+            ~/.local/bin/anchor
             ~/.cache/solana
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: anchor-${{ runner.os }}-${{ env.ANCHOR_VERSION }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('programs/**', 'Cargo.toml') }}
-          restore-keys: |
-            anchor-${{ runner.os }}-${{ env.ANCHOR_VERSION }}-${{ hashFiles('Cargo.lock') }}-
-            anchor-${{ runner.os }}-${{ env.ANCHOR_VERSION }}-
+          key: solana-${{ runner.os }}-${{ env.SOLANA_VERSION }}-anchor-${{ env.ANCHOR_VERSION }}-tools-${{ env.PLATFORM_TOOLS_VERSION }}
 
-      # The program id in Anchor.toml / declare_id! has no keypair in the repo;
-      # CI generates a throwaway deploy keypair, so key sync is skipped.
+      - name: Install Solana (Agave) and Anchor
+        if: steps.solana-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/.local/share ~/.local/bin
+          curl -sSfL -o /tmp/solana.tar.bz2 \
+            "https://github.com/anza-xyz/agave/releases/download/v${SOLANA_VERSION}/solana-release-x86_64-unknown-linux-gnu.tar.bz2"
+          tar -xjf /tmp/solana.tar.bz2 -C ~/.local/share
+          curl -sSfL -o ~/.local/bin/anchor \
+            "https://github.com/solana-foundation/anchor/releases/download/v${ANCHOR_VERSION}/anchor-${ANCHOR_VERSION}-x86_64-unknown-linux-gnu"
+          chmod +x ~/.local/bin/anchor
+
+      - name: Add Solana and Anchor to PATH
+        run: |
+          echo "$HOME/.local/share/solana-release/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Tool versions
+        run: |
+          solana --version
+          anchor --version
+
+      - name: Install JS dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Rust fmt + clippy
+        run: pnpm lint:rust
+
       - name: Anchor build
-        run: anchor build --ignore-keys
+        run: pnpm build:program
+
+      - name: Rust tests
+        run: pnpm test:program
 
       - name: Upload IDL
         uses: actions/upload-artifact@v4

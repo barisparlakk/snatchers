@@ -15,11 +15,13 @@ GEMINI.md
 
 # Node
 node_modules/
+.pnpm-store/
 dist/
 *.tsbuildinfo
 coverage/
 npm-debug.log*
 pnpm-debug.log*
+*.log
 
 # Next.js
 .next/
@@ -37,6 +39,8 @@ test-ledger/
 # Keys and secrets
 *.keypair.json
 *-keypair.json
+*keypair*.json
+target/deploy/
 id.json
 *.pem
 .env*
