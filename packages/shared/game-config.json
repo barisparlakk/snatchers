@@ -28,23 +28,23 @@
   },
   "movement": {
     "baseSpeedPxPerSec": 200,
-    "carryingSpeedPxPerSec": 120,
-    "carryingSpeedRatio": 0.6,
+    "carryingSpeedPxPerSec": 150,
+    "carryingSpeedRatio": 0.75,
     "clientSendRateHz": 10,
     "clientSendIntervalMs": 100,
     "maxStepPx": 32
   },
   "conveyor": {
-    "spawnIntervalMs": 4000,
-    "rideDurationMs": 12000,
-    "maxVisibleItems": 3
+    "spawnIntervalMs": 3000,
+    "rideDurationMs": 15000,
+    "maxVisibleItems": 5
   },
   "economy": {
     "cashUnit": "whole",
     "cashScale": 1000,
-    "startingCash": 100,
+    "startingCash": 120,
     "incomeSettleIntervalMs": 1000,
-    "bankValueRatePct": 50,
+    "bankValueRatePct": 70,
     "mutationAffectsBuyPrice": false,
     "carriedEarnsIncome": false
   },
@@ -63,8 +63,8 @@
       "key": "rare",
       "name": "Rare",
       "chancePct": 25,
-      "priceMultiplier": 3,
-      "incomeMultiplier": 3,
+      "priceMultiplier": 2,
+      "incomeMultiplier": 2,
       "visual": "blue glow"
     },
     {
@@ -72,8 +72,8 @@
       "key": "epic",
       "name": "Epic",
       "chancePct": 12,
-      "priceMultiplier": 8,
-      "incomeMultiplier": 8,
+      "priceMultiplier": 4,
+      "incomeMultiplier": 4,
       "visual": "purple glow + particles"
     },
     {
@@ -81,8 +81,8 @@
       "key": "legendary",
       "name": "Legendary",
       "chancePct": 3,
-      "priceMultiplier": 25,
-      "incomeMultiplier": 25,
+      "priceMultiplier": 8,
+      "incomeMultiplier": 7,
       "visual": "gold beam, screen-wide announcement"
     }
   ],
@@ -108,7 +108,7 @@
       "key": "diamond",
       "name": "Diamond",
       "chancePct": 4,
-      "incomeMultiplier": 5,
+      "incomeMultiplier": 3,
       "visual": "crystalline shader"
     },
     {
@@ -116,7 +116,7 @@
       "key": "rainbow",
       "name": "Rainbow",
       "chancePct": 1,
-      "incomeMultiplier": 10,
+      "incomeMultiplier": 5,
       "visual": "hue-cycling shader"
     }
   ],
@@ -126,7 +126,7 @@
       "key": "pebblehog",
       "name": "Pebblehog",
       "basePrice": 20,
-      "baseIncomePerSec": 1,
+      "baseIncomePerSec": 0.6,
       "spawnWeight": 18
     },
     {
@@ -134,7 +134,7 @@
       "key": "toastrat",
       "name": "Toastrat",
       "basePrice": 30,
-      "baseIncomePerSec": 1.5,
+      "baseIncomePerSec": 0.9,
       "spawnWeight": 16
     },
     {
@@ -142,7 +142,7 @@
       "key": "mopsy",
       "name": "Mopsy",
       "basePrice": 45,
-      "baseIncomePerSec": 2,
+      "baseIncomePerSec": 1.2,
       "spawnWeight": 14
     },
     {
@@ -150,7 +150,7 @@
       "key": "snorklet",
       "name": "Snorklet",
       "basePrice": 60,
-      "baseIncomePerSec": 3,
+      "baseIncomePerSec": 1.8,
       "spawnWeight": 12
     },
     {
@@ -158,7 +158,7 @@
       "key": "cactopus",
       "name": "Cactopus",
       "basePrice": 80,
-      "baseIncomePerSec": 4,
+      "baseIncomePerSec": 2.4,
       "spawnWeight": 10
     },
     {
@@ -166,7 +166,7 @@
       "key": "wobblin",
       "name": "Wobblin",
       "basePrice": 110,
-      "baseIncomePerSec": 5,
+      "baseIncomePerSec": 3,
       "spawnWeight": 8
     },
     {
@@ -174,7 +174,7 @@
       "key": "couchbear",
       "name": "Couchbear",
       "basePrice": 150,
-      "baseIncomePerSec": 7,
+      "baseIncomePerSec": 4.2,
       "spawnWeight": 7
     },
     {
@@ -182,7 +182,7 @@
       "key": "glimp",
       "name": "Glimp",
       "basePrice": 200,
-      "baseIncomePerSec": 9,
+      "baseIncomePerSec": 5.4,
       "spawnWeight": 5
     },
     {
@@ -190,7 +190,7 @@
       "key": "bananaut",
       "name": "Bananaut",
       "basePrice": 260,
-      "baseIncomePerSec": 12,
+      "baseIncomePerSec": 7.2,
       "spawnWeight": 4
     },
     {
@@ -198,7 +198,7 @@
       "key": "frogsworth",
       "name": "Frogsworth",
       "basePrice": 340,
-      "baseIncomePerSec": 15,
+      "baseIncomePerSec": 9,
       "spawnWeight": 3
     },
     {
@@ -206,7 +206,7 @@
       "key": "sprinkle_shark",
       "name": "Sprinkle Shark",
       "basePrice": 450,
-      "baseIncomePerSec": 20,
+      "baseIncomePerSec": 12,
       "spawnWeight": 2
     },
     {
@@ -214,7 +214,7 @@
       "key": "quackazoid",
       "name": "Quackazoid",
       "basePrice": 600,
-      "baseIncomePerSec": 28,
+      "baseIncomePerSec": 16.8,
       "spawnWeight": 1
     }
   ],
@@ -225,16 +225,16 @@
     "onlyOriginalOwnerCanTag": true
   },
   "doorLock": {
-    "durationMs": 45000,
-    "rechargeMs": 60000,
+    "durationMs": 30000,
+    "rechargeMs": 70000,
     "expelsIntruders": false,
     "remoteActivation": true
   },
   "insurance": {
-    "cost": 50,
-    "durationMs": 60000,
+    "cost": 70,
+    "durationMs": 75000,
     "pedestalsPerPurchase": 1,
-    "payoutBankValuePct": 100
+    "payoutBankValuePct": 80
   },
   "bots": {
     "fillEmptySeatsWithinMs": 2000,

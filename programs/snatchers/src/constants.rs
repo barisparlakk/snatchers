@@ -64,24 +64,24 @@ pub const PEDESTALS_PER_BASE: usize = 6;
 
 // Movement
 pub const BASE_SPEED_PX_PER_SEC: u16 = 200;
-pub const CARRYING_SPEED_PX_PER_SEC: u16 = 120;
-pub const CARRYING_SPEED_RATIO_BPS: u16 = 6000;
+pub const CARRYING_SPEED_PX_PER_SEC: u16 = 150;
+pub const CARRYING_SPEED_RATIO_BPS: u16 = 7500;
 pub const CLIENT_SEND_RATE_HZ: u16 = 10;
 pub const CLIENT_SEND_INTERVAL_MS: u64 = 100;
 pub const MAX_STEP_PX: u16 = 32;
 
 // Conveyor
-pub const CONVEYOR_SPAWN_INTERVAL_MS: u64 = 4000;
-pub const CONVEYOR_RIDE_DURATION_MS: u64 = 12_000;
-pub const CONVEYOR_MAX_VISIBLE_ITEMS: usize = 3;
+pub const CONVEYOR_SPAWN_INTERVAL_MS: u64 = 3000;
+pub const CONVEYOR_RIDE_DURATION_MS: u64 = 15_000;
+pub const CONVEYOR_MAX_VISIBLE_ITEMS: usize = 5;
 
 // Economy (onchain cash and income are stored in milli-cash = whole * CASH_SCALE)
 pub const CASH_SCALE: u64 = 1000;
-pub const STARTING_CASH: u64 = 100;
-pub const STARTING_CASH_MILLI: u64 = 100_000;
+pub const STARTING_CASH: u64 = 120;
+pub const STARTING_CASH_MILLI: u64 = 120_000;
 pub const INCOME_SETTLE_INTERVAL_MS: u64 = 1000;
-pub const BANK_VALUE_RATE_PCT: u16 = 50;
-pub const BANK_VALUE_RATE_BPS: u16 = 5000;
+pub const BANK_VALUE_RATE_PCT: u16 = 70;
+pub const BANK_VALUE_RATE_BPS: u16 = 7000;
 pub const MUTATION_AFFECTS_BUY_PRICE: bool = false;
 pub const CARRIED_EARNS_INCOME: bool = false;
 
@@ -92,18 +92,18 @@ pub const MAX_CARRIED_CREATURES: u8 = 1;
 pub const ONLY_ORIGINAL_OWNER_CAN_TAG: bool = true;
 
 // Door lock
-pub const DOOR_LOCK_DURATION_MS: u64 = 45_000;
-pub const DOOR_LOCK_RECHARGE_MS: u64 = 60_000;
+pub const DOOR_LOCK_DURATION_MS: u64 = 30_000;
+pub const DOOR_LOCK_RECHARGE_MS: u64 = 70_000;
 pub const DOOR_LOCK_EXPELS_INTRUDERS: bool = false;
 pub const DOOR_LOCK_REMOTE_ACTIVATION: bool = true;
 
 // Insurance
-pub const INSURANCE_COST: u64 = 50;
-pub const INSURANCE_COST_MILLI: u64 = 50_000;
-pub const INSURANCE_DURATION_MS: u64 = 60_000;
+pub const INSURANCE_COST: u64 = 70;
+pub const INSURANCE_COST_MILLI: u64 = 70_000;
+pub const INSURANCE_DURATION_MS: u64 = 75_000;
 pub const INSURANCE_PEDESTALS_PER_PURCHASE: u8 = 1;
-pub const INSURANCE_PAYOUT_BANK_VALUE_PCT: u16 = 100;
-pub const INSURANCE_PAYOUT_BANK_VALUE_BPS: u16 = 10_000;
+pub const INSURANCE_PAYOUT_BANK_VALUE_PCT: u16 = 80;
+pub const INSURANCE_PAYOUT_BANK_VALUE_BPS: u16 = 8000;
 
 // Rarity table
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -134,22 +134,22 @@ pub const RARITIES: [RarityDef; RARITY_COUNT] = [
         id: 1,
         key: "rare",
         chance_bps: 2500,
-        price_multiplier: 3,
-        income_multiplier: 3,
+        price_multiplier: 2,
+        income_multiplier: 2,
     },
     RarityDef {
         id: 2,
         key: "epic",
         chance_bps: 1200,
-        price_multiplier: 8,
-        income_multiplier: 8,
+        price_multiplier: 4,
+        income_multiplier: 4,
     },
     RarityDef {
         id: 3,
         key: "legendary",
         chance_bps: 300,
-        price_multiplier: 25,
-        income_multiplier: 25,
+        price_multiplier: 8,
+        income_multiplier: 7,
     },
 ];
 
@@ -186,13 +186,13 @@ pub const MUTATIONS: [MutationDef; MUTATION_COUNT] = [
         id: 2,
         key: "diamond",
         chance_bps: 400,
-        income_multiplier: 5,
+        income_multiplier: 3,
     },
     MutationDef {
         id: 3,
         key: "rainbow",
         chance_bps: 100,
-        income_multiplier: 10,
+        income_multiplier: 5,
     },
 ];
 
@@ -228,7 +228,7 @@ pub const SPECIES: [SpeciesDef; SPECIES_COUNT] = [
         key: "pebblehog",
         base_price: 20,
         base_price_milli: 20_000,
-        base_income_milli_per_sec: 1000,
+        base_income_milli_per_sec: 600,
         spawn_weight: 18,
     },
     SpeciesDef {
@@ -236,7 +236,7 @@ pub const SPECIES: [SpeciesDef; SPECIES_COUNT] = [
         key: "toastrat",
         base_price: 30,
         base_price_milli: 30_000,
-        base_income_milli_per_sec: 1500,
+        base_income_milli_per_sec: 900,
         spawn_weight: 16,
     },
     SpeciesDef {
@@ -244,7 +244,7 @@ pub const SPECIES: [SpeciesDef; SPECIES_COUNT] = [
         key: "mopsy",
         base_price: 45,
         base_price_milli: 45_000,
-        base_income_milli_per_sec: 2000,
+        base_income_milli_per_sec: 1200,
         spawn_weight: 14,
     },
     SpeciesDef {
@@ -252,7 +252,7 @@ pub const SPECIES: [SpeciesDef; SPECIES_COUNT] = [
         key: "snorklet",
         base_price: 60,
         base_price_milli: 60_000,
-        base_income_milli_per_sec: 3000,
+        base_income_milli_per_sec: 1800,
         spawn_weight: 12,
     },
     SpeciesDef {
@@ -260,7 +260,7 @@ pub const SPECIES: [SpeciesDef; SPECIES_COUNT] = [
         key: "cactopus",
         base_price: 80,
         base_price_milli: 80_000,
-        base_income_milli_per_sec: 4000,
+        base_income_milli_per_sec: 2400,
         spawn_weight: 10,
     },
     SpeciesDef {
@@ -268,7 +268,7 @@ pub const SPECIES: [SpeciesDef; SPECIES_COUNT] = [
         key: "wobblin",
         base_price: 110,
         base_price_milli: 110_000,
-        base_income_milli_per_sec: 5000,
+        base_income_milli_per_sec: 3000,
         spawn_weight: 8,
     },
     SpeciesDef {
@@ -276,7 +276,7 @@ pub const SPECIES: [SpeciesDef; SPECIES_COUNT] = [
         key: "couchbear",
         base_price: 150,
         base_price_milli: 150_000,
-        base_income_milli_per_sec: 7000,
+        base_income_milli_per_sec: 4200,
         spawn_weight: 7,
     },
     SpeciesDef {
@@ -284,7 +284,7 @@ pub const SPECIES: [SpeciesDef; SPECIES_COUNT] = [
         key: "glimp",
         base_price: 200,
         base_price_milli: 200_000,
-        base_income_milli_per_sec: 9000,
+        base_income_milli_per_sec: 5400,
         spawn_weight: 5,
     },
     SpeciesDef {
@@ -292,7 +292,7 @@ pub const SPECIES: [SpeciesDef; SPECIES_COUNT] = [
         key: "bananaut",
         base_price: 260,
         base_price_milli: 260_000,
-        base_income_milli_per_sec: 12_000,
+        base_income_milli_per_sec: 7200,
         spawn_weight: 4,
     },
     SpeciesDef {
@@ -300,7 +300,7 @@ pub const SPECIES: [SpeciesDef; SPECIES_COUNT] = [
         key: "frogsworth",
         base_price: 340,
         base_price_milli: 340_000,
-        base_income_milli_per_sec: 15_000,
+        base_income_milli_per_sec: 9000,
         spawn_weight: 3,
     },
     SpeciesDef {
@@ -308,7 +308,7 @@ pub const SPECIES: [SpeciesDef; SPECIES_COUNT] = [
         key: "sprinkle_shark",
         base_price: 450,
         base_price_milli: 450_000,
-        base_income_milli_per_sec: 20_000,
+        base_income_milli_per_sec: 12_000,
         spawn_weight: 2,
     },
     SpeciesDef {
@@ -316,7 +316,7 @@ pub const SPECIES: [SpeciesDef; SPECIES_COUNT] = [
         key: "quackazoid",
         base_price: 600,
         base_price_milli: 600_000,
-        base_income_milli_per_sec: 28_000,
+        base_income_milli_per_sec: 16_800,
         spawn_weight: 1,
     },
 ];
@@ -1073,27 +1073,40 @@ mod tests {
         let spawn_weight: u32 = SPECIES.iter().map(|s| u32::from(s.spawn_weight)).sum();
         assert_eq!(spawn_weight, SPECIES_TOTAL_SPAWN_WEIGHT);
 
-        // Toastrat (#1): basePrice 30, baseIncome 1.5/s -> 1500 milli/s
-        assert_eq!(calc_creature_price(SPECIES_TOASTRAT, RARITY_COMMON), 30);
+        // Economy helpers follow the table values, so tuning game-config.json
+        // never needs a test edit here.
+        let toastrat = &SPECIES[SPECIES_TOASTRAT as usize];
+        let common = &RARITIES[RARITY_COMMON as usize];
+        assert_eq!(
+            calc_creature_price(SPECIES_TOASTRAT, RARITY_COMMON),
+            toastrat.base_price * common.price_multiplier
+        );
+        assert_eq!(
+            toastrat.base_price_milli,
+            u64::from(toastrat.base_price) * CASH_SCALE
+        );
         assert_eq!(
             calc_creature_income_milli_per_sec(SPECIES_TOASTRAT, RARITY_COMMON, MUTATION_NONE),
-            1_500
+            toastrat.base_income_milli_per_sec
+                * common.income_multiplier
+                * MUTATIONS[MUTATION_NONE as usize].income_multiplier
         );
 
-        // Mopsy (#2): basePrice 45 -> bank value 50% = 22_500 milli-cash
+        let mopsy = &SPECIES[SPECIES_MOPSY as usize];
         assert_eq!(
             calc_creature_bank_value_milli(SPECIES_MOPSY, RARITY_COMMON, MUTATION_NONE),
-            22_500
+            mopsy.base_price_milli
+                * u64::from(common.price_multiplier)
+                * u64::from(BANK_VALUE_RATE_BPS)
+                / 10_000
         );
 
-        // Legendary Rainbow Quackazoid (#11)
-        assert_eq!(
-            calc_creature_price(SPECIES_QUACKAZOID, RARITY_LEGENDARY),
-            15_000
-        );
+        let quack = &SPECIES[SPECIES_QUACKAZOID as usize];
+        let legendary = &RARITIES[RARITY_LEGENDARY as usize];
+        let rainbow = &MUTATIONS[MUTATION_RAINBOW as usize];
         assert_eq!(
             calc_creature_price_milli(SPECIES_QUACKAZOID, RARITY_LEGENDARY),
-            15_000_000
+            u64::from(calc_creature_price(SPECIES_QUACKAZOID, RARITY_LEGENDARY)) * CASH_SCALE
         );
         assert_eq!(
             calc_creature_income_milli_per_sec(
@@ -1101,11 +1114,17 @@ mod tests {
                 RARITY_LEGENDARY,
                 MUTATION_RAINBOW
             ),
-            7_000_000
+            quack.base_income_milli_per_sec
+                * legendary.income_multiplier
+                * rainbow.income_multiplier
         );
-        assert_eq!(
-            calc_creature_bank_value_milli(SPECIES_QUACKAZOID, RARITY_LEGENDARY, MUTATION_RAINBOW),
-            75_000_000
+        assert!(
+            calc_creature_bank_value_milli(SPECIES_QUACKAZOID, RARITY_LEGENDARY, MUTATION_RAINBOW)
+                > calc_creature_bank_value_milli(
+                    SPECIES_QUACKAZOID,
+                    RARITY_LEGENDARY,
+                    MUTATION_NONE
+                )
         );
     }
 

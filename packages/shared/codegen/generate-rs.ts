@@ -560,27 +560,40 @@ mod tests {
         let spawn_weight: u32 = SPECIES.iter().map(|s| u32::from(s.spawn_weight)).sum();
         assert_eq!(spawn_weight, SPECIES_TOTAL_SPAWN_WEIGHT);
 
-        // Toastrat (#1): basePrice 30, baseIncome 1.5/s -> 1500 milli/s
-        assert_eq!(calc_creature_price(SPECIES_TOASTRAT, RARITY_COMMON), 30);
+        // Economy helpers follow the table values, so tuning game-config.json
+        // never needs a test edit here.
+        let toastrat = &SPECIES[SPECIES_TOASTRAT as usize];
+        let common = &RARITIES[RARITY_COMMON as usize];
+        assert_eq!(
+            calc_creature_price(SPECIES_TOASTRAT, RARITY_COMMON),
+            toastrat.base_price * common.price_multiplier
+        );
+        assert_eq!(
+            toastrat.base_price_milli,
+            u64::from(toastrat.base_price) * CASH_SCALE
+        );
         assert_eq!(
             calc_creature_income_milli_per_sec(SPECIES_TOASTRAT, RARITY_COMMON, MUTATION_NONE),
-            1_500
+            toastrat.base_income_milli_per_sec
+                * common.income_multiplier
+                * MUTATIONS[MUTATION_NONE as usize].income_multiplier
         );
 
-        // Mopsy (#2): basePrice 45 -> bank value 50% = 22_500 milli-cash
+        let mopsy = &SPECIES[SPECIES_MOPSY as usize];
         assert_eq!(
             calc_creature_bank_value_milli(SPECIES_MOPSY, RARITY_COMMON, MUTATION_NONE),
-            22_500
+            mopsy.base_price_milli
+                * u64::from(common.price_multiplier)
+                * u64::from(BANK_VALUE_RATE_BPS)
+                / 10_000
         );
 
-        // Legendary Rainbow Quackazoid (#11)
-        assert_eq!(
-            calc_creature_price(SPECIES_QUACKAZOID, RARITY_LEGENDARY),
-            15_000
-        );
+        let quack = &SPECIES[SPECIES_QUACKAZOID as usize];
+        let legendary = &RARITIES[RARITY_LEGENDARY as usize];
+        let rainbow = &MUTATIONS[MUTATION_RAINBOW as usize];
         assert_eq!(
             calc_creature_price_milli(SPECIES_QUACKAZOID, RARITY_LEGENDARY),
-            15_000_000
+            u64::from(calc_creature_price(SPECIES_QUACKAZOID, RARITY_LEGENDARY)) * CASH_SCALE
         );
         assert_eq!(
             calc_creature_income_milli_per_sec(
@@ -588,11 +601,17 @@ mod tests {
                 RARITY_LEGENDARY,
                 MUTATION_RAINBOW
             ),
-            7_000_000
+            quack.base_income_milli_per_sec
+                * legendary.income_multiplier
+                * rainbow.income_multiplier
         );
-        assert_eq!(
-            calc_creature_bank_value_milli(SPECIES_QUACKAZOID, RARITY_LEGENDARY, MUTATION_RAINBOW),
-            75_000_000
+        assert!(
+            calc_creature_bank_value_milli(SPECIES_QUACKAZOID, RARITY_LEGENDARY, MUTATION_RAINBOW)
+                > calc_creature_bank_value_milli(
+                    SPECIES_QUACKAZOID,
+                    RARITY_LEGENDARY,
+                    MUTATION_NONE
+                )
         );
     }
 

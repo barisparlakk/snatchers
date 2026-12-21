@@ -76,28 +76,28 @@ export const PEDESTALS_PER_BASE = 6 as const;
 
 // Movement
 export const BASE_SPEED_PX_PER_SEC = 200 as const;
-export const CARRYING_SPEED_PX_PER_SEC = 120 as const;
-export const CARRYING_SPEED_RATIO = 0.6 as const;
+export const CARRYING_SPEED_PX_PER_SEC = 150 as const;
+export const CARRYING_SPEED_RATIO = 0.75 as const;
 export const CLIENT_SEND_RATE_HZ = 10 as const;
 export const CLIENT_SEND_INTERVAL_MS = 100 as const;
 export const MAX_STEP_PX = 32 as const;
 
 // Conveyor
-export const CONVEYOR_SPAWN_INTERVAL_MS = 4000 as const;
-export const CONVEYOR_SPAWN_INTERVAL_SLOTS = 80 as const;
-export const CONVEYOR_RIDE_DURATION_MS = 12000 as const;
-export const CONVEYOR_RIDE_DURATION_SLOTS = 240 as const;
-export const CONVEYOR_MAX_VISIBLE_ITEMS = 3 as const;
+export const CONVEYOR_SPAWN_INTERVAL_MS = 3000 as const;
+export const CONVEYOR_SPAWN_INTERVAL_SLOTS = 60 as const;
+export const CONVEYOR_RIDE_DURATION_MS = 15000 as const;
+export const CONVEYOR_RIDE_DURATION_SLOTS = 300 as const;
+export const CONVEYOR_MAX_VISIBLE_ITEMS = 5 as const;
 
 // Economy (game-config.json stores whole cash units; multiply by CASH_SCALE for onchain milli-cash)
 export const CASH_UNIT = "whole" as const;
 export const CASH_SCALE = 1000 as const;
-export const STARTING_CASH = 100 as const;
-export const STARTING_CASH_MILLI = 100000 as const;
+export const STARTING_CASH = 120 as const;
+export const STARTING_CASH_MILLI = 120000 as const;
 export const INCOME_SETTLE_INTERVAL_MS = 1000 as const;
 export const INCOME_SETTLE_INTERVAL_SLOTS = 20 as const;
-export const BANK_VALUE_RATE_PCT = 50 as const;
-export const BANK_VALUE_RATE_BPS = 5000 as const;
+export const BANK_VALUE_RATE_PCT = 70 as const;
+export const BANK_VALUE_RATE_BPS = 7000 as const;
 export const MUTATION_AFFECTS_BUY_PRICE = false as const;
 export const CARRIED_EARNS_INCOME = false as const;
 
@@ -109,20 +109,20 @@ export const MAX_CARRIED_CREATURES = 1 as const;
 export const ONLY_ORIGINAL_OWNER_CAN_TAG = true as const;
 
 // Door lock
-export const DOOR_LOCK_DURATION_MS = 45000 as const;
-export const DOOR_LOCK_DURATION_SLOTS = 900 as const;
-export const DOOR_LOCK_RECHARGE_MS = 60000 as const;
-export const DOOR_LOCK_RECHARGE_SLOTS = 1200 as const;
+export const DOOR_LOCK_DURATION_MS = 30000 as const;
+export const DOOR_LOCK_DURATION_SLOTS = 600 as const;
+export const DOOR_LOCK_RECHARGE_MS = 70000 as const;
+export const DOOR_LOCK_RECHARGE_SLOTS = 1400 as const;
 export const DOOR_LOCK_EXPELS_INTRUDERS = false as const;
 export const DOOR_LOCK_REMOTE_ACTIVATION = true as const;
 
 // Insurance
-export const INSURANCE_COST = 50 as const;
-export const INSURANCE_COST_MILLI = 50000 as const;
-export const INSURANCE_DURATION_MS = 60000 as const;
-export const INSURANCE_DURATION_SLOTS = 1200 as const;
+export const INSURANCE_COST = 70 as const;
+export const INSURANCE_COST_MILLI = 70000 as const;
+export const INSURANCE_DURATION_MS = 75000 as const;
+export const INSURANCE_DURATION_SLOTS = 1500 as const;
 export const INSURANCE_PEDESTALS_PER_PURCHASE = 1 as const;
-export const INSURANCE_PAYOUT_BANK_VALUE_PCT = 100 as const;
+export const INSURANCE_PAYOUT_BANK_VALUE_PCT = 80 as const;
 
 // Bots
 export const BOT_FILL_EMPTY_SEATS_WITHIN_MS = 2000 as const;
@@ -161,8 +161,8 @@ export const RARITIES = [
     name: "Rare",
     chancePct: 25,
     chanceBps: 2500,
-    priceMultiplier: 3,
-    incomeMultiplier: 3,
+    priceMultiplier: 2,
+    incomeMultiplier: 2,
     visual: "blue glow",
   },
   {
@@ -171,8 +171,8 @@ export const RARITIES = [
     name: "Epic",
     chancePct: 12,
     chanceBps: 1200,
-    priceMultiplier: 8,
-    incomeMultiplier: 8,
+    priceMultiplier: 4,
+    incomeMultiplier: 4,
     visual: "purple glow + particles",
   },
   {
@@ -181,8 +181,8 @@ export const RARITIES = [
     name: "Legendary",
     chancePct: 3,
     chanceBps: 300,
-    priceMultiplier: 25,
-    incomeMultiplier: 25,
+    priceMultiplier: 8,
+    incomeMultiplier: 7,
     visual: "gold beam, screen-wide announcement",
   },
 ] as const satisfies readonly RarityDef[];
@@ -235,7 +235,7 @@ export const MUTATIONS = [
     name: "Diamond",
     chancePct: 4,
     chanceBps: 400,
-    incomeMultiplier: 5,
+    incomeMultiplier: 3,
     visual: "crystalline shader",
   },
   {
@@ -244,7 +244,7 @@ export const MUTATIONS = [
     name: "Rainbow",
     chancePct: 1,
     chanceBps: 100,
-    incomeMultiplier: 10,
+    incomeMultiplier: 5,
     visual: "hue-cycling shader",
   },
 ] as const satisfies readonly MutationDef[];
@@ -288,8 +288,8 @@ export const SPECIES = [
     name: "Pebblehog",
     basePrice: 20,
     basePriceMilli: 20000,
-    baseIncomePerSec: 1,
-    baseIncomeMilliPerSec: 1000,
+    baseIncomePerSec: 0.6,
+    baseIncomeMilliPerSec: 600,
     spawnWeight: 18,
   },
   {
@@ -298,8 +298,8 @@ export const SPECIES = [
     name: "Toastrat",
     basePrice: 30,
     basePriceMilli: 30000,
-    baseIncomePerSec: 1.5,
-    baseIncomeMilliPerSec: 1500,
+    baseIncomePerSec: 0.9,
+    baseIncomeMilliPerSec: 900,
     spawnWeight: 16,
   },
   {
@@ -308,8 +308,8 @@ export const SPECIES = [
     name: "Mopsy",
     basePrice: 45,
     basePriceMilli: 45000,
-    baseIncomePerSec: 2,
-    baseIncomeMilliPerSec: 2000,
+    baseIncomePerSec: 1.2,
+    baseIncomeMilliPerSec: 1200,
     spawnWeight: 14,
   },
   {
@@ -318,8 +318,8 @@ export const SPECIES = [
     name: "Snorklet",
     basePrice: 60,
     basePriceMilli: 60000,
-    baseIncomePerSec: 3,
-    baseIncomeMilliPerSec: 3000,
+    baseIncomePerSec: 1.8,
+    baseIncomeMilliPerSec: 1800,
     spawnWeight: 12,
   },
   {
@@ -328,8 +328,8 @@ export const SPECIES = [
     name: "Cactopus",
     basePrice: 80,
     basePriceMilli: 80000,
-    baseIncomePerSec: 4,
-    baseIncomeMilliPerSec: 4000,
+    baseIncomePerSec: 2.4,
+    baseIncomeMilliPerSec: 2400,
     spawnWeight: 10,
   },
   {
@@ -338,8 +338,8 @@ export const SPECIES = [
     name: "Wobblin",
     basePrice: 110,
     basePriceMilli: 110000,
-    baseIncomePerSec: 5,
-    baseIncomeMilliPerSec: 5000,
+    baseIncomePerSec: 3,
+    baseIncomeMilliPerSec: 3000,
     spawnWeight: 8,
   },
   {
@@ -348,8 +348,8 @@ export const SPECIES = [
     name: "Couchbear",
     basePrice: 150,
     basePriceMilli: 150000,
-    baseIncomePerSec: 7,
-    baseIncomeMilliPerSec: 7000,
+    baseIncomePerSec: 4.2,
+    baseIncomeMilliPerSec: 4200,
     spawnWeight: 7,
   },
   {
@@ -358,8 +358,8 @@ export const SPECIES = [
     name: "Glimp",
     basePrice: 200,
     basePriceMilli: 200000,
-    baseIncomePerSec: 9,
-    baseIncomeMilliPerSec: 9000,
+    baseIncomePerSec: 5.4,
+    baseIncomeMilliPerSec: 5400,
     spawnWeight: 5,
   },
   {
@@ -368,8 +368,8 @@ export const SPECIES = [
     name: "Bananaut",
     basePrice: 260,
     basePriceMilli: 260000,
-    baseIncomePerSec: 12,
-    baseIncomeMilliPerSec: 12000,
+    baseIncomePerSec: 7.2,
+    baseIncomeMilliPerSec: 7200,
     spawnWeight: 4,
   },
   {
@@ -378,8 +378,8 @@ export const SPECIES = [
     name: "Frogsworth",
     basePrice: 340,
     basePriceMilli: 340000,
-    baseIncomePerSec: 15,
-    baseIncomeMilliPerSec: 15000,
+    baseIncomePerSec: 9,
+    baseIncomeMilliPerSec: 9000,
     spawnWeight: 3,
   },
   {
@@ -388,8 +388,8 @@ export const SPECIES = [
     name: "Sprinkle Shark",
     basePrice: 450,
     basePriceMilli: 450000,
-    baseIncomePerSec: 20,
-    baseIncomeMilliPerSec: 20000,
+    baseIncomePerSec: 12,
+    baseIncomeMilliPerSec: 12000,
     spawnWeight: 2,
   },
   {
@@ -398,8 +398,8 @@ export const SPECIES = [
     name: "Quackazoid",
     basePrice: 600,
     basePriceMilli: 600000,
-    baseIncomePerSec: 28,
-    baseIncomeMilliPerSec: 28000,
+    baseIncomePerSec: 16.8,
+    baseIncomeMilliPerSec: 16800,
     spawnWeight: 1,
   },
 ] as const satisfies readonly SpeciesDef[];
@@ -464,23 +464,23 @@ export const GAME_CONFIG = {
   },
   "movement": {
     "baseSpeedPxPerSec": 200,
-    "carryingSpeedPxPerSec": 120,
-    "carryingSpeedRatio": 0.6,
+    "carryingSpeedPxPerSec": 150,
+    "carryingSpeedRatio": 0.75,
     "clientSendRateHz": 10,
     "clientSendIntervalMs": 100,
     "maxStepPx": 32
   },
   "conveyor": {
-    "spawnIntervalMs": 4000,
-    "rideDurationMs": 12000,
-    "maxVisibleItems": 3
+    "spawnIntervalMs": 3000,
+    "rideDurationMs": 15000,
+    "maxVisibleItems": 5
   },
   "economy": {
     "cashUnit": "whole",
     "cashScale": 1000,
-    "startingCash": 100,
+    "startingCash": 120,
     "incomeSettleIntervalMs": 1000,
-    "bankValueRatePct": 50,
+    "bankValueRatePct": 70,
     "mutationAffectsBuyPrice": false,
     "carriedEarnsIncome": false
   },
@@ -499,8 +499,8 @@ export const GAME_CONFIG = {
       "key": "rare",
       "name": "Rare",
       "chancePct": 25,
-      "priceMultiplier": 3,
-      "incomeMultiplier": 3,
+      "priceMultiplier": 2,
+      "incomeMultiplier": 2,
       "visual": "blue glow"
     },
     {
@@ -508,8 +508,8 @@ export const GAME_CONFIG = {
       "key": "epic",
       "name": "Epic",
       "chancePct": 12,
-      "priceMultiplier": 8,
-      "incomeMultiplier": 8,
+      "priceMultiplier": 4,
+      "incomeMultiplier": 4,
       "visual": "purple glow + particles"
     },
     {
@@ -517,8 +517,8 @@ export const GAME_CONFIG = {
       "key": "legendary",
       "name": "Legendary",
       "chancePct": 3,
-      "priceMultiplier": 25,
-      "incomeMultiplier": 25,
+      "priceMultiplier": 8,
+      "incomeMultiplier": 7,
       "visual": "gold beam, screen-wide announcement"
     }
   ],
@@ -544,7 +544,7 @@ export const GAME_CONFIG = {
       "key": "diamond",
       "name": "Diamond",
       "chancePct": 4,
-      "incomeMultiplier": 5,
+      "incomeMultiplier": 3,
       "visual": "crystalline shader"
     },
     {
@@ -552,7 +552,7 @@ export const GAME_CONFIG = {
       "key": "rainbow",
       "name": "Rainbow",
       "chancePct": 1,
-      "incomeMultiplier": 10,
+      "incomeMultiplier": 5,
       "visual": "hue-cycling shader"
     }
   ],
@@ -562,7 +562,7 @@ export const GAME_CONFIG = {
       "key": "pebblehog",
       "name": "Pebblehog",
       "basePrice": 20,
-      "baseIncomePerSec": 1,
+      "baseIncomePerSec": 0.6,
       "spawnWeight": 18
     },
     {
@@ -570,7 +570,7 @@ export const GAME_CONFIG = {
       "key": "toastrat",
       "name": "Toastrat",
       "basePrice": 30,
-      "baseIncomePerSec": 1.5,
+      "baseIncomePerSec": 0.9,
       "spawnWeight": 16
     },
     {
@@ -578,7 +578,7 @@ export const GAME_CONFIG = {
       "key": "mopsy",
       "name": "Mopsy",
       "basePrice": 45,
-      "baseIncomePerSec": 2,
+      "baseIncomePerSec": 1.2,
       "spawnWeight": 14
     },
     {
@@ -586,7 +586,7 @@ export const GAME_CONFIG = {
       "key": "snorklet",
       "name": "Snorklet",
       "basePrice": 60,
-      "baseIncomePerSec": 3,
+      "baseIncomePerSec": 1.8,
       "spawnWeight": 12
     },
     {
@@ -594,7 +594,7 @@ export const GAME_CONFIG = {
       "key": "cactopus",
       "name": "Cactopus",
       "basePrice": 80,
-      "baseIncomePerSec": 4,
+      "baseIncomePerSec": 2.4,
       "spawnWeight": 10
     },
     {
@@ -602,7 +602,7 @@ export const GAME_CONFIG = {
       "key": "wobblin",
       "name": "Wobblin",
       "basePrice": 110,
-      "baseIncomePerSec": 5,
+      "baseIncomePerSec": 3,
       "spawnWeight": 8
     },
     {
@@ -610,7 +610,7 @@ export const GAME_CONFIG = {
       "key": "couchbear",
       "name": "Couchbear",
       "basePrice": 150,
-      "baseIncomePerSec": 7,
+      "baseIncomePerSec": 4.2,
       "spawnWeight": 7
     },
     {
@@ -618,7 +618,7 @@ export const GAME_CONFIG = {
       "key": "glimp",
       "name": "Glimp",
       "basePrice": 200,
-      "baseIncomePerSec": 9,
+      "baseIncomePerSec": 5.4,
       "spawnWeight": 5
     },
     {
@@ -626,7 +626,7 @@ export const GAME_CONFIG = {
       "key": "bananaut",
       "name": "Bananaut",
       "basePrice": 260,
-      "baseIncomePerSec": 12,
+      "baseIncomePerSec": 7.2,
       "spawnWeight": 4
     },
     {
@@ -634,7 +634,7 @@ export const GAME_CONFIG = {
       "key": "frogsworth",
       "name": "Frogsworth",
       "basePrice": 340,
-      "baseIncomePerSec": 15,
+      "baseIncomePerSec": 9,
       "spawnWeight": 3
     },
     {
@@ -642,7 +642,7 @@ export const GAME_CONFIG = {
       "key": "sprinkle_shark",
       "name": "Sprinkle Shark",
       "basePrice": 450,
-      "baseIncomePerSec": 20,
+      "baseIncomePerSec": 12,
       "spawnWeight": 2
     },
     {
@@ -650,7 +650,7 @@ export const GAME_CONFIG = {
       "key": "quackazoid",
       "name": "Quackazoid",
       "basePrice": 600,
-      "baseIncomePerSec": 28,
+      "baseIncomePerSec": 16.8,
       "spawnWeight": 1
     }
   ],
@@ -661,16 +661,16 @@ export const GAME_CONFIG = {
     "onlyOriginalOwnerCanTag": true
   },
   "doorLock": {
-    "durationMs": 45000,
-    "rechargeMs": 60000,
+    "durationMs": 30000,
+    "rechargeMs": 70000,
     "expelsIntruders": false,
     "remoteActivation": true
   },
   "insurance": {
-    "cost": 50,
-    "durationMs": 60000,
+    "cost": 70,
+    "durationMs": 75000,
     "pedestalsPerPurchase": 1,
-    "payoutBankValuePct": 100
+    "payoutBankValuePct": 80
   },
   "bots": {
     "fillEmptySeatsWithinMs": 2000,
