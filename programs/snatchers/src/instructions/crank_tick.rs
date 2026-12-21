@@ -9,9 +9,9 @@ use hydra_api::instruction::{SchedMeta, ScheduledIx};
 
 use crate::{
     constants::{
-        calc_creature_income_milli_per_sec, calc_creature_price, ms_to_slots,
-        CONVEYOR_MAX_VISIBLE_ITEMS, CONVEYOR_RIDE_DURATION_MS, CONVEYOR_SPAWN_INTERVAL_MS,
-        CRANK_INTERVAL_MS,
+        calc_creature_income_milli_per_sec, calc_creature_price, ms_to_slots, PointPx,
+        BELT_LENGTH_PX, BELT_START_PX, CONVEYOR_MAX_VISIBLE_ITEMS, CONVEYOR_RIDE_DURATION_MS,
+        CONVEYOR_SPAWN_INTERVAL_MS, CRANK_INTERVAL_MS,
     },
     errors::SnatchersError,
     instructions::{
@@ -161,13 +161,11 @@ pub(super) fn advance<'info>(
         9 if room.crank_scheduled && allow_vrf => extras.split_at(4),
         _ => return err!(SnatchersError::InvalidRoomAccounts),
     };
-    validate_seat_keys(room, room.key(), seats, seats, seat_accounts)?;
-    settle_income(room, slot, seat_accounts)?;
+    settle_seats(room, slot, 0, seat_accounts)?;
 
-    let ms_per_slot = u64::from(room.ms_per_slot);
-    let ride_slots = ms_to_slots(CONVEYOR_RIDE_DURATION_MS, ms_per_slot);
+    let ms_per_slot = room.ms_per_slot;
     for item in room.conveyor.iter_mut() {
-        if item.is_some_and(|item| slot.saturating_sub(item.spawn_slot) >= ride_slots) {
+        if item.is_some_and(|item| belt_position(&item, slot, ms_per_slot).is_none()) {
             *item = None;
         }
     }
@@ -186,15 +184,17 @@ pub(super) fn advance<'info>(
     Ok(())
 }
 
-fn settle_income<'info>(
+// Room has one income cursor. Settle the caller's explicit seats first, then
+// settle every other seat before advancing the cursor or changing a pedestal.
+pub(super) fn settle_seats<'info>(
     room: &mut Account<'info, Room>,
     slot: u64,
+    explicit_seats: u8,
     accounts: &'info [AccountInfo<'info>],
 ) -> Result<()> {
     let room_key = room.key();
-    let elapsed = slot.saturating_sub(room.last_income_slot.max(room.start_slot));
-    let ms_per_slot = u64::from(room.ms_per_slot);
-    let elapsed_ms = elapsed.saturating_mul(ms_per_slot);
+    let seats = room.occupied_seats() & !explicit_seats;
+    validate_seat_keys(room, room_key, seats, seats, accounts)?;
 
     for (player_info, base_info) in accounts.chunks_exact(2).map(|pair| (&pair[0], &pair[1])) {
         require!(
@@ -212,21 +212,10 @@ fn settle_income<'info>(
             SnatchersError::InvalidRoomAccounts
         );
 
-        if elapsed > 0 {
-            let rate: u64 = base
-                .pedestals
-                .iter()
-                .flatten()
-                .map(|creature| u64::from(creature.income_milli))
-                .sum();
-            let accrued = rate
-                .saturating_mul(elapsed_ms)
-                .saturating_add(u64::from(room.income_remainders[index]));
-            room.income_remainders[index] = (accrued % 1000) as u16;
-            if accrued >= 1000 {
-                player.cash = player.cash.saturating_add(accrued / 1000);
-                player.exit(&crate::ID)?;
-            }
+        let previous_cash = player.cash;
+        accrue_income(room, &mut player, &base, slot);
+        if player.cash != previous_cash {
+            player.exit(&crate::ID)?;
         }
 
         let mut expired = expire_timer(&mut base.lock_until_slot, slot);
@@ -237,12 +226,42 @@ fn settle_income<'info>(
             base.exit(&crate::ID)?;
         }
     }
-    if elapsed > 0 {
+    if slot > room.last_income_slot.max(room.start_slot) {
         room.last_income_slot = slot;
-        room.tick =
-            slot.saturating_sub(room.start_slot) / ms_to_slots(CRANK_INTERVAL_MS, ms_per_slot);
+        room.tick = slot.saturating_sub(room.start_slot)
+            / ms_to_slots(CRANK_INTERVAL_MS, u64::from(room.ms_per_slot));
     }
     Ok(())
+}
+
+pub(super) fn accrue_income(room: &mut Room, player: &mut PlayerState, base: &Base, slot: u64) {
+    let elapsed = slot.saturating_sub(room.last_income_slot.max(room.start_slot));
+    if elapsed == 0 {
+        return;
+    }
+    let index = usize::from(player.base_idx);
+    let rate: u64 = base
+        .pedestals
+        .iter()
+        .flatten()
+        .map(|creature| u64::from(creature.income_milli))
+        .sum();
+    let accrued = rate
+        .saturating_mul(elapsed.saturating_mul(u64::from(room.ms_per_slot)))
+        .saturating_add(u64::from(room.income_remainders[index]));
+    room.income_remainders[index] = (accrued % 1000) as u16;
+    player.cash = player.cash.saturating_add(accrued / 1000);
+}
+
+pub(super) fn belt_position(item: &BeltItem, slot: u64, ms_per_slot: u16) -> Option<PointPx> {
+    let ride_slots = ms_to_slots(CONVEYOR_RIDE_DURATION_MS, u64::from(ms_per_slot));
+    let elapsed = slot.saturating_sub(item.spawn_slot).min(ride_slots);
+    let length = u64::from(BELT_LENGTH_PX);
+    let offset = u64::from(item.position) + elapsed * length / ride_slots;
+    (offset < length).then(|| PointPx {
+        x: BELT_START_PX.x + offset as u16,
+        y: BELT_START_PX.y,
+    })
 }
 
 fn expire_timer(timer: &mut u64, slot: u64) -> bool {

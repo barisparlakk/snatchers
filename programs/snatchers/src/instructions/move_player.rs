@@ -52,12 +52,7 @@ pub fn handle(ctx: Context<MovePlayer>, x: u16, y: u16, client_sequence: u64) ->
     }
     let room = &accounts.room;
     let player = &mut accounts.player;
-    let now = Clock::get()?.slot;
-    require!(
-        room.state == RoomState::Running && now < room.end_slot,
-        SnatchersError::RoundNotRunning
-    );
-    require!(now >= player.stunned_until_slot, SnatchersError::Stunned);
+    let now = active_slot(room, player)?;
     require!(
         client_sequence > player.last_move_sequence,
         SnatchersError::StaleMove
@@ -130,7 +125,22 @@ fn record_move(
     Ok(())
 }
 
-fn squared_distance(from: PointPx, to: PointPx) -> u64 {
+pub(super) fn running_slot(room: &Room) -> Result<u64> {
+    let now = Clock::get()?.slot;
+    require!(
+        room.state == RoomState::Running && now < room.end_slot,
+        SnatchersError::RoundNotRunning
+    );
+    Ok(now)
+}
+
+pub(super) fn active_slot(room: &Room, player: &PlayerState) -> Result<u64> {
+    let now = running_slot(room)?;
+    require!(now >= player.stunned_until_slot, SnatchersError::Stunned);
+    Ok(now)
+}
+
+pub(super) fn squared_distance(from: PointPx, to: PointPx) -> u64 {
     let dx = u64::from(from.x.abs_diff(to.x));
     let dy = u64::from(from.y.abs_diff(to.y));
     dx * dx + dy * dy
@@ -160,7 +170,7 @@ fn crosses_wall(from: PointPx, to: PointPx, distance_squared: u64) -> bool {
         || (y_crossing <= x_crossing && is_wall_tile(from_x, to_y))
 }
 
-fn inside_base(point: PointPx, base: &BaseDef) -> bool {
+pub(super) fn inside_base(point: PointPx, base: &BaseDef) -> bool {
     base.interior_px_rect.contains_px(point.x, point.y)
         || (base.door.px_rect.contains_px(point.x, point.y)
             && if base.door.inward_normal_y < 0 {

@@ -98,4 +98,19 @@ pub mod snatchers {
     ) -> Result<()> {
         instructions::move_player::handle(ctx, x, y, client_sequence)
     }
+
+    pub fn buy(ctx: Context<Buy>, belt_slot: u8) -> Result<()> {
+        instructions::buy::handle(ctx, belt_slot)
+    }
+
+    pub fn place<'info>(ctx: Context<'info, OwnPedestal<'info>>, pedestal_idx: u8) -> Result<()> {
+        instructions::place::handle(ctx, pedestal_idx)
+    }
+
+    pub fn sell_to_bank<'info>(
+        ctx: Context<'info, OwnPedestal<'info>>,
+        pedestal_idx: u8,
+    ) -> Result<()> {
+        instructions::sell_to_bank::handle(ctx, pedestal_idx)
+    }
 }

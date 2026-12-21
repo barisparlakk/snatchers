@@ -20,8 +20,8 @@ use snatchers::{
     errors::SnatchersError,
     instruction,
     state::{
-        Base, Carried, CarryKind, Config, CreatureRec, PlayerState, Room, RoomState, BASE_SEED,
-        CONFIG_SEED, PLAYER_SEED, ROOM_SEED,
+        Base, BeltItem, Carried, CarryKind, Config, CreatureRec, PlayerState, Room, RoomState,
+        BASE_SEED, CONFIG_SEED, PLAYER_SEED, ROOM_SEED,
     },
     ID,
 };
@@ -1082,6 +1082,256 @@ fn crank_tick(room: Pubkey, seats: &[Seat]) -> Instruction {
     let mut ix = build(accounts::CrankTick { room }, instruction::CrankTick {});
     ix.accounts.extend(seat_metas(seats));
     ix
+}
+
+struct Gameplay {
+    game: Game,
+    room: Pubkey,
+    players: [Keypair; 2],
+    seats: Vec<Seat>,
+}
+
+impl Gameplay {
+    fn new() -> Self {
+        let mut game = Game::new();
+        let (room, result) = game.create(game::MAX_PLAYERS, game::LOCAL_MS_PER_SLOT as u16);
+        result.unwrap();
+        let players = [game.funded_player(), game.funded_player()];
+        let mut seats: Vec<_> = players
+            .iter()
+            .enumerate()
+            .map(|(index, player)| {
+                let index = index as u8;
+                game.join(room, player, index).unwrap();
+                (
+                    index,
+                    player_pda(room, player.pubkey()),
+                    base_pda(room, index),
+                )
+            })
+            .collect();
+        seats.extend(join_seats(&mut game, room, 2..game::MAX_PLAYERS));
+        let mut state = game.read::<Room>(room);
+        state.validator = Pubkey::new_unique();
+        state.delegation_complete = true;
+        state.delegated_players = state.occupied_seats();
+        state.delegated_bases = state.occupied_seats();
+        state.delegation_deadline_unix_ts = i64::MAX;
+        game.write(room, &state);
+        game.svm.warp_to_slot(1);
+        start_round(&mut game, room).unwrap();
+        Self {
+            game,
+            room,
+            players,
+            seats,
+        }
+    }
+
+    fn update_player(&mut self, index: usize, update: impl FnOnce(&mut PlayerState)) {
+        let key = self.seats[index].1;
+        let mut state = self.game.read(key);
+        update(&mut state);
+        self.game.write(key, &state);
+    }
+
+    fn send(&mut self, index: usize, ix: Instruction) -> TxResult {
+        send(&mut self.game.svm, &self.players[index], ix)
+    }
+
+    fn buy(&mut self, belt_slot: u8) -> TxResult {
+        let ix = build(
+            accounts::Buy {
+                payer: self.players[0].pubkey(),
+                room: self.room,
+                player: self.seats[0].1,
+                session_token: None,
+            },
+            instruction::Buy { belt_slot },
+        );
+        self.send(0, ix)
+    }
+
+    fn pedestal(&mut self, ix: impl InstructionData) -> TxResult {
+        let mut ix = build(
+            accounts::OwnPedestal {
+                payer: self.players[0].pubkey(),
+                room: self.room,
+                player: self.seats[0].1,
+                session_token: None,
+                base: self.seats[0].2,
+            },
+            ix,
+        );
+        ix.accounts.extend(seat_metas(&self.seats[1..]));
+        self.send(0, ix)
+    }
+}
+
+fn economy_creature() -> CreatureRec {
+    CreatureRec {
+        id: 73,
+        species: game::SPECIES_TOASTRAT,
+        rarity: game::RARITY_RARE,
+        mutation: game::MUTATION_GOLD,
+        price: 60,
+        income_milli: 3600,
+        original_buyer: Pubkey::default(),
+        steal_count: 0,
+    }
+}
+
+#[test]
+fn buy_checks_session_range_stun_cash_slot_and_carry() {
+    let mut test = Gameplay::new();
+    let creature = economy_creature();
+    let mut room = test.game.read::<Room>(test.room);
+    room.conveyor[0] = Some(BeltItem {
+        creature,
+        spawn_slot: 1,
+        position: 0,
+    });
+    test.game.write(test.room, &room);
+
+    let unauthorized = build(
+        accounts::Buy {
+            payer: test.players[1].pubkey(),
+            room: test.room,
+            player: test.seats[0].1,
+            session_token: None,
+        },
+        instruction::Buy { belt_slot: 0 },
+    );
+    rejects(test.send(1, unauthorized), SnatchersError::NotOwner);
+    rejects(test.buy(5), SnatchersError::EmptyBeltSlot);
+    rejects(test.buy(0), SnatchersError::NotInRange);
+    test.game.svm.warp_to_slot(31);
+    test.update_player(0, |player| {
+        player.x = game::BELT_START_PX.x + 112 + game::TAG_RANGE_PX + 1;
+        player.y = game::BELT_START_PX.y;
+    });
+    rejects(test.buy(0), SnatchersError::NotInRange);
+    test.update_player(0, |player| {
+        player.x -= 1;
+        player.stunned_until_slot = 32;
+    });
+    rejects(test.buy(0), SnatchersError::Stunned);
+    test.update_player(0, |player| {
+        player.stunned_until_slot = 31;
+        player.cash = 59_999;
+    });
+    rejects(test.buy(0), SnatchersError::InsufficientCash);
+    test.update_player(0, |player| player.cash = 60_000);
+    test.buy(0).unwrap();
+    let player = test.game.read::<PlayerState>(test.seats[0].1);
+    let carry = player.carrying.unwrap();
+    assert_eq!(player.cash, 0);
+    assert_eq!(carry.kind, CarryKind::Bought);
+    assert_eq!(carry.creature.id, creature.id);
+    assert_eq!(carry.creature.original_buyer, test.players[0].pubkey());
+    assert_eq!(test.game.read::<Room>(test.room).conveyor[0], None);
+    rejects(test.buy(0), SnatchersError::AlreadyCarrying);
+
+    test.update_player(0, |player| player.carrying = None);
+    test.game.write(test.room, &room);
+    test.game.svm.warp_to_slot(301);
+    rejects(test.buy(0), SnatchersError::EmptyBeltSlot);
+}
+
+#[test]
+fn place_and_bank_sale_validate_pedestals_and_settle_income_exactly() {
+    let mut test = Gameplay::new();
+    let base_key = test.seats[0].2;
+    let mut base = test.game.read::<Base>(base_key);
+    let mut creature = economy_creature();
+    creature.original_buyer = test.players[0].pubkey();
+    rejects(
+        test.pedestal(instruction::Place { pedestal_idx: 0 }),
+        SnatchersError::NotCarrying,
+    );
+    rejects(
+        test.pedestal(instruction::Place { pedestal_idx: 6 }),
+        SnatchersError::InvalidPedestal,
+    );
+    rejects(
+        test.pedestal(instruction::SellToBank { pedestal_idx: 6 }),
+        SnatchersError::InvalidPedestal,
+    );
+    rejects(
+        test.pedestal(instruction::SellToBank { pedestal_idx: 0 }),
+        SnatchersError::EmptyPedestal,
+    );
+    test.update_player(0, |player| {
+        player.carrying = Some(Carried {
+            creature,
+            kind: CarryKind::Bought,
+            from_base: 0,
+            from_pedestal: u8::MAX,
+        });
+        player.x = game::BELT_START_PX.x;
+        player.y = game::BELT_START_PX.y;
+    });
+    rejects(
+        test.pedestal(instruction::Place { pedestal_idx: 0 }),
+        SnatchersError::NotInRange,
+    );
+    rejects(
+        test.pedestal(instruction::SellToBank { pedestal_idx: 0 }),
+        SnatchersError::NotInRange,
+    );
+    test.update_player(0, |player| {
+        (player.x, player.y) = (game::BASES[0].spawn.x, game::BASES[0].spawn.y)
+    });
+    base.pedestals[0] = Some(creature);
+    base.reserved_pedestals = 1 << 1;
+    base.owner = test.players[1].pubkey();
+    test.game.write(base_key, &base);
+    rejects(
+        test.pedestal(instruction::SellToBank { pedestal_idx: 0 }),
+        SnatchersError::NotOwner,
+    );
+    base.owner = test.players[0].pubkey();
+    test.game.write(base_key, &base);
+    rejects(
+        test.pedestal(instruction::Place { pedestal_idx: 0 }),
+        SnatchersError::NoFreePedestal,
+    );
+    rejects(
+        test.pedestal(instruction::Place { pedestal_idx: 1 }),
+        SnatchersError::NoFreePedestal,
+    );
+    base.pedestals[0] = None;
+    test.game.write(base_key, &base);
+
+    let rival_key = test.seats[1].2;
+    let mut rival = test.game.read::<Base>(rival_key);
+    rival.pedestals[0] = Some(creature);
+    test.game.write(rival_key, &rival);
+    test.game.svm.warp_to_slot(6);
+    test.pedestal(instruction::Place { pedestal_idx: 0 })
+        .unwrap();
+    assert_eq!(
+        test.game.read::<Base>(base_key).pedestals[0],
+        Some(creature)
+    );
+    assert!(test
+        .game
+        .read::<PlayerState>(test.seats[0].1)
+        .carrying
+        .is_none());
+    test.game.svm.warp_to_slot(11);
+    test.pedestal(instruction::SellToBank { pedestal_idx: 0 })
+        .unwrap();
+    assert_eq!(test.game.read::<Base>(base_key).pedestals[0], None);
+    // Toastrat Rare Gold: 30 * 2 * 2 * 70%, plus 250 ms of 3.6 cash/s.
+    assert_eq!(
+        test.game.read::<PlayerState>(test.seats[0].1).cash,
+        120_000 + 84_000 + 900
+    );
+    assert_eq!(
+        test.game.read::<PlayerState>(test.seats[1].1).cash,
+        120_000 + 1800
+    );
 }
 
 #[test]

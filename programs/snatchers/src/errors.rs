@@ -67,4 +67,12 @@ pub enum SnatchersError {
     SettlementPending,
     #[msg("The room already has a Hydra crank")]
     CrankAlreadyScheduled,
+    #[msg("The selected conveyor slot has no active creature")]
+    EmptyBeltSlot,
+    #[msg("The player is not carrying a creature")]
+    NotCarrying,
+    #[msg("The pedestal index is outside the base")]
+    InvalidPedestal,
+    #[msg("The selected pedestal has no creature")]
+    EmptyPedestal,
 }
