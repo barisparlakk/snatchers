@@ -145,7 +145,7 @@ export async function fetchRoomSnapshot(
  * Automatically attaches listeners for newly joined seats as `Room.players` grows.
  * After a dropped WebSocket reconnects, or the `ConnectionManager` switches its ER endpoint, it
  * reads every account again, because updates sent in between are lost. A second read follows about
- * a second later, so expect two `resync` snapshots.
+ * a second later, so expect two `resync` snapshots. One such read also follows the first connect.
  * Returns an idempotent `unsubscribe` function with a `resync` method.
  */
 export function subscribeRoom(
@@ -375,17 +375,23 @@ export function subscribeRoom(
 
   let recoveries = 0;
   /**
-   * Reads everything after a reconnect, and retries a failed read. The socket opens before web3.js
-   * has subscribed again, so one more read a second later picks up a change made in between.
+   * Reads everything after the socket opens, and retries a failed read. The socket opens before
+   * web3.js has subscribed, so a read a second later picks up a change made in between. The first
+   * connect needs only that later read, because the initial snapshot is already on its way.
    */
-  const recover = async (): Promise<void> => {
+  const recover = async (firstConnect = false): Promise<void> => {
     const current = ++recoveries;
     const pause = () => new Promise((resolve) => setTimeout(resolve, HYDRATE_RETRY_MS));
     const isCurrent = () => !closed && current === recoveries;
+    if (firstConnect) {
+      await pause();
+      if (!isCurrent()) return;
+    }
     for (let attempt = 0; !(await load("resync")) && attempt < HYDRATE_RETRIES; attempt++) {
       await pause();
       if (!isCurrent()) return;
     }
+    if (firstConnect) return;
     await pause();
     if (isCurrent()) await load("resync");
   };
@@ -403,7 +409,7 @@ export function subscribeRoom(
     let dropped = false;
     const onOpen = (): void => {
       options.onConnectionState?.("connected");
-      if (dropped) void recover();
+      void recover(!dropped);
       dropped = false;
     };
     const onClose = (): void => {
