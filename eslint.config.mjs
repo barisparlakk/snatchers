@@ -16,6 +16,7 @@ export default tseslint.config(
       ".anchor/**",
       "docs/**",
       "delegation/**",
+      "reference/**",
     ],
   },
   js.configs.recommended,
