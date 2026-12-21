@@ -940,8 +940,9 @@ fn dropped_updates_reconcile_in_steps_and_stale_updates_do_not_move_the_player()
         if carrying {
             test.carry();
         }
-        let cadence = if carrying { 12 } else { 20 };
-        let clamp = if carrying { 20 } else { game::MAX_STEP_PX };
+        // One 100 ms update at full speed; the carrying clamp is ceil(32 px × 0.75).
+        let cadence = if carrying { 15 } else { 20 };
+        let clamp = if carrying { 24 } else { game::MAX_STEP_PX };
         for gap in [2, 3] {
             let slot = 1 + u64::from(gap) * 100;
             test.warp(slot);
@@ -1008,8 +1009,9 @@ fn rolling_distance_rejects_boundary_bursts_and_tightens_on_pickup() {
         SnatchersError::TooFast,
     );
     test.warp(2 * window + 1);
+    // The carrying step limit is 24 px.
     rejects(
-        test.step(spawn.x + 38, spawn.y, 10),
+        test.step(spawn.x + 42, spawn.y, 10),
         SnatchersError::TooFast,
     );
     for sequence in 10..=16 {
@@ -1020,9 +1022,11 @@ fn rolling_distance_rejects_boundary_bursts_and_tightens_on_pickup() {
         };
         test.step(x, spawn.y, sequence).unwrap();
     }
-    test.step(spawn.x + 33, spawn.y, 17).unwrap();
+    // 140 px so far; 24 + 16 more reaches the 180 px carrying budget exactly.
+    test.step(spawn.x + 13, spawn.y, 17).unwrap();
+    test.step(spawn.x + 29, spawn.y, 18).unwrap();
     rejects(
-        test.step(spawn.x + 34, spawn.y, 18),
+        test.step(spawn.x + 30, spawn.y, 19),
         SnatchersError::TooFast,
     );
 }

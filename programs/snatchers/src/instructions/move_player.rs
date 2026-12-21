@@ -3,19 +3,28 @@ use session_keys::{Session, SessionTokenV2, SessionV2};
 
 use crate::{
     constants::{
-        is_wall_px, is_wall_tile, ms_to_slots, BaseDef, PointPx, BASES, MAX_STEP_PX, TILE_SIZE_PX,
+        is_wall_px, is_wall_tile, ms_to_slots, BaseDef, PointPx, BASES, BASE_SPEED_PX_PER_SEC,
+        CARRYING_SPEED_PX_PER_SEC, CARRYING_SPEED_RATIO_BPS, MAX_STEP_PX, TILE_SIZE_PX,
     },
     errors::SnatchersError,
     state::PlayerState,
     state::{Base, MoveSample, Room, RoomState, BASE_SEED, PLAYER_SEED, ROOM_SEED},
 };
 
-// Movement limits from docs/spikes/S-SP1.md §5.
+// Movement limits from docs/spikes/S-SP1.md §5, derived from the generated game config the
+// same way as apps/web/game/physics/constants.ts so client prediction and the chain agree.
 pub const MAX_MOVES_PER_WINDOW: usize = 12;
 const MOVE_WINDOW_MS: u64 = 1_000;
-const MAX_CARRY_STEP_PX: u16 = 20;
-const BASE_DISTANCE_BUDGET_PX: u16 = 240;
-const CARRY_DISTANCE_BUDGET_PX: u16 = 144;
+/// `ceil(MAX_STEP_PX × carrying speed ratio)`.
+pub const MAX_CARRY_STEP_PX: u16 =
+    ((MAX_STEP_PX as u32 * CARRYING_SPEED_RATIO_BPS as u32).div_ceil(10_000)) as u16;
+/// `round(speed × 1.2)` over the 1 s rolling window.
+pub const BASE_DISTANCE_BUDGET_PX: u16 = rolling_distance_budget(BASE_SPEED_PX_PER_SEC);
+pub const CARRY_DISTANCE_BUDGET_PX: u16 = rolling_distance_budget(CARRYING_SPEED_PX_PER_SEC);
+
+const fn rolling_distance_budget(speed_px_per_sec: u16) -> u16 {
+    ((speed_px_per_sec as u32 * 12 + 5) / 10) as u16
+}
 
 #[derive(Accounts, Session)]
 pub struct MovePlayer<'info> {
