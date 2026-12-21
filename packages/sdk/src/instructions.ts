@@ -20,10 +20,14 @@ import {
   VRF_PROGRAM_ID,
 } from "./constants.js";
 import type { PlayerStateAccount } from "./accounts.js";
+import { MPL_CORE_PROGRAM_ID } from "./market/constants.js";
 import { getCamelCaseIdl, getSnatchersCoder } from "./idl/index.js";
 import {
   findBasePda,
   findBotAuthorityPda,
+  findCollectionAuthorityPda,
+  findCollectionPda,
+  findCreatureAssetPda,
   findConfigPda,
   findDelegationPdas,
   findHydraCrankPda,
@@ -849,5 +853,75 @@ export function buildDropIx(params: CarryActionParams): TransactionInstruction {
     rivalIdx: params.victimIdx,
     rivalNames: ["victimPlayer", "victimBase"],
     settlesIncome: params.victimIdx !== null,
+  });
+}
+
+export interface SetCollectionParams {
+  /** `Config.admin`. */
+  admin: PublicKey;
+  /** `https://.../collection.json`. Creature metadata lives in `creatures/<id>.json` next to it. */
+  uri: string;
+  programId?: PublicKey;
+}
+
+/** Creates the creature collection on L1, or changes where its metadata is hosted. */
+export function buildSetCollectionIx(params: SetCollectionParams): TransactionInstruction {
+  const programId = params.programId ?? SNATCHERS_PROGRAM_ID;
+  const readonly = (pubkey: PublicKey) => ({ pubkey, isSigner: false, isWritable: false });
+  const writable = (pubkey: PublicKey) => ({ pubkey, isSigner: false, isWritable: true });
+  return new TransactionInstruction({
+    programId,
+    keys: [
+      { pubkey: params.admin, isSigner: true, isWritable: true },
+      writable(findConfigPda(programId)[0]),
+      writable(findCollectionPda(programId)[0]),
+      readonly(findCollectionAuthorityPda(programId)[0]),
+      readonly(MPL_CORE_PROGRAM_ID),
+      readonly(SystemProgram.programId),
+    ],
+    data: encodeInstructionData("setCollection", { uri: params.uri }),
+  });
+}
+
+export interface CashOutParams {
+  /** The player's own wallet. A session key can't cash out. */
+  owner: PublicKey;
+  /** Pays about 0.005 SOL per NFT. Defaults to `owner`. */
+  payer?: PublicKey;
+  /** Wallet that receives the NFT. Defaults to `owner`. */
+  recipient?: PublicKey;
+  room: U64Input | PublicKey;
+  baseIdx: number;
+  pedestalIdx: number;
+  /** `id` of the creature on that pedestal. */
+  creatureId: U64Input;
+  programId?: PublicKey;
+}
+
+/**
+ * Mints a creature as a Metaplex Core NFT and takes it off its pedestal. Send it to L1 after
+ * `settleRound`. The NFT address is `findCreatureAssetPda(creatureId)`.
+ */
+export function buildCashOutIx(params: CashOutParams): TransactionInstruction {
+  const programId = params.programId ?? SNATCHERS_PROGRAM_ID;
+  const room = resolveRoomAddress(params.room, programId);
+  const readonly = (pubkey: PublicKey) => ({ pubkey, isSigner: false, isWritable: false });
+  const writable = (pubkey: PublicKey) => ({ pubkey, isSigner: false, isWritable: true });
+  return new TransactionInstruction({
+    programId,
+    keys: [
+      { pubkey: params.payer ?? params.owner, isSigner: true, isWritable: true },
+      { pubkey: params.owner, isSigner: true, isWritable: false },
+      readonly(params.recipient ?? params.owner),
+      readonly(room),
+      writable(findBasePda(room, params.baseIdx, programId)[0]),
+      readonly(findConfigPda(programId)[0]),
+      writable(findCollectionPda(programId)[0]),
+      readonly(findCollectionAuthorityPda(programId)[0]),
+      writable(findCreatureAssetPda(params.creatureId, programId)[0]),
+      readonly(MPL_CORE_PROGRAM_ID),
+      readonly(SystemProgram.programId),
+    ],
+    data: encodeInstructionData("cashOut", { pedestalIdx: params.pedestalIdx }),
   });
 }

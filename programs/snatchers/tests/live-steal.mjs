@@ -39,6 +39,24 @@ const client = new sdk.SnatchersClient({
 });
 const { connections } = client;
 
+// Time from sending a move to seeing it in the player's account over the WebSocket.
+const sentMoves = new Map();
+const moveEchoMs = [];
+const sendMove = client.sendMove.bind(client);
+client.sendMove = (signer, params) => {
+  sentMoves.set(`${params.playerAuthority.toBase58()}:${params.x},${params.y}`, Date.now());
+  return sendMove(signer, params);
+};
+const recordEcho = ({ authority, state }) => {
+  const key = `${authority.toBase58()}:${state.x},${state.y}`;
+  const sentAt = sentMoves.get(key);
+  if (sentAt === undefined) return;
+  sentMoves.delete(key);
+  moveEchoMs.push(Date.now() - sentAt);
+};
+const percentile = (values, share) =>
+  values.toSorted((a, b) => a - b)[Math.ceil(values.length * share) - 1];
+
 // ---- Lobby ------------------------------------------------------------------------------------
 const config = await client.fetchConfig();
 const roomId = BigInt(config.nextRoomId.toString());
@@ -116,7 +134,9 @@ const unsubscribe = client.subscribeRoom(
   (next) => {
     snapshot = next;
     for (const [index, mover] of movers) {
-      const { x, y } = next.players.get(index).state;
+      const player = next.players.get(index);
+      recordEcho(player);
+      const { x, y } = player.state;
       mover.confirm(x, y);
     }
   },
@@ -286,6 +306,11 @@ assert(
 );
 log(`insurance paid the victim: ${cashBeforeSteal} -> ${Number(me(VICTIM).cash)} milli-cash`);
 
+log(
+  `${moveEchoMs.length} moves, send to WebSocket echo:`,
+  `p50 ${percentile(moveEchoMs, 0.5)} ms, p95 ${percentile(moveEchoMs, 0.95)} ms`,
+);
+
 // ---- Bell and settlement ----------------------------------------------------------------------
 await until(
   "the crank to ring the bell",
@@ -306,6 +331,27 @@ assert.equal(sdk.getRoomStateName(final.state), "ended");
 const finalBase = await client.fetchBase(thiefBaseKey, "l1");
 assert(finalBase.pedestals.some((item) => item?.id.toString() === creatureId));
 log("settled on L1: the thief owns the stolen creature");
+
+// ---- Cash out ---------------------------------------------------------------------------------
+const thiefWallet = seats.get(THIEF).keypair;
+const cashedOut = await client.sendAndConfirmL1(
+  creator,
+  sdk.buildCashOutIx({
+    owner: thiefWallet.publicKey,
+    payer: wallet.publicKey,
+    recipient: wallet.publicKey,
+    room,
+    baseIdx: THIEF,
+    pedestalIdx: finalBase.pedestals.findIndex((item) => item?.id.toString() === creatureId),
+    creatureId: BigInt(creatureId),
+  }),
+  { additionalSigners: [thiefWallet] },
+);
+const [asset] = sdk.findCreatureAssetPda(BigInt(creatureId));
+const minted = await connections.l1.getAccountInfo(asset);
+assert(minted?.owner.equals(sdk.MPL_CORE_PROGRAM_ID), "the NFT exists");
+log("cash_out:", l1Link(cashedOut));
+log(`NFT: https://explorer.solana.com/address/${asset.toBase58()}?cluster=devnet`);
 await sdk.revokeSession({
   connections,
   authority: seats.get(THIEF).signer,
