@@ -100,6 +100,7 @@ pub struct Initialize<'info> {
 #[delegate]
 #[derive(Accounts)]
 pub struct DelegatePos<'info> {
+    #[account(mut)]
     pub payer: Signer<'info>,
     /// CHECK: deserialized manually in the handler and verified via PDA seeds
     /// in the delegate CPI; `UncheckedAccount` is required by `#[delegate]`.
