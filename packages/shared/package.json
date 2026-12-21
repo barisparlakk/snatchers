@@ -10,12 +10,15 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
-    }
+    },
+    "./game-config.json": "./game-config.json",
+    "./game-config.schema.json": "./game-config.schema.json"
   },
-  "files": ["dist"],
+  "files": ["dist", "game-config.json", "game-config.schema.json"],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
-    "codegen": "node -e \"console.log('codegen: nothing to generate yet')\""
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.codegen.json --noEmit",
+    "codegen": "node codegen/index.ts",
+    "codegen:check": "node codegen/index.ts --check"
   }
 }
