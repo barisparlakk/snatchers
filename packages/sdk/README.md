@@ -377,10 +377,11 @@ const mover = client.createMoveSender(session.signer, {
   getContext: () => ({ carrying: me.carrying !== null }),
 });
 mover.push(localX, localY); // every frame
-mover.reset(me.x, me.y); // after the chain disagreed
+mover.confirm(me.x, me.y); // on every PlayerState update of this player
+mover.reset(me.x, me.y); // after a tag or another jump the player didn't make
 ```
 
-Moves skip preflight, so a program rejection doesn't come back as an error. Compare `PlayerState.lastMoveSequence` and the position, and call `reset`.
+Moves skip preflight, so a program rejection doesn't come back as an error. They can also overtake each other, and then the program refuses every step after the late one as `TooFast`. With `confirm`, the sender notices within 600 ms, goes back to the confirmed position and repeats the missing steps, so the player doesn't jump back. `onRewind` reports it.
 
 `subscribeRoom` re-reads the whole room after a dropped WebSocket reconnects or the ER endpoint changes, and emits a snapshot with `updatedKind: "resync"`. It reads once more a second later, for changes made while web3.js was subscribing again. `onConnectionState` reports `connected` and `disconnected`. The returned function unsubscribes; its `resync()` forces a re-read.
 

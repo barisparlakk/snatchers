@@ -1,4 +1,11 @@
-import { ARENA_CONTRACT, MAX_STEP_PX, crossesWall } from "shared";
+import {
+  ARENA_CONTRACT,
+  MAX_STEP_PX,
+  MOVE_WINDOW_MS,
+  crossesWall,
+  getMaxRollingDistancePx,
+  getMaxStepPx,
+} from "shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   MoveSender,
@@ -86,6 +93,44 @@ describe("MoveSender", () => {
     await vi.advanceTimersByTimeAsync(300);
     // The second step still names it, in case the entering step was lost.
     expect(sent.map((move) => move.rival)).toEqual([1, 1]);
+  });
+
+  it("repeats the steps after a lost one, within the speed limit", async () => {
+    const start = { ...ARENA_CONTRACT.belt.startPx };
+    const chain = { ...start };
+    const landed: { at: number; px: number }[] = [];
+    const onRewind = vi.fn();
+    let sends = 0;
+    // A chain that loses the second step and refuses jumps and speeding.
+    const { sender } = makeSender({
+      getContext: () => ({ carrying: true }),
+      onRewind,
+      send: async (to) => {
+        sends += 1;
+        const px = Math.hypot(to.x - chain.x, to.y - chain.y);
+        const recent = landed.filter((step) => Date.now() - step.at < MOVE_WINDOW_MS);
+        const total = recent.reduce((sum, step) => sum + step.px, px);
+        if (sends !== 2 && px <= getMaxStepPx(true) && total <= getMaxRollingDistancePx(true)) {
+          landed.push({ at: Date.now(), px });
+          chain.x = to.x;
+          chain.y = to.y;
+          setTimeout(() => sender.confirm(to.x, to.y), 60);
+        }
+        return { signature: "sig", clientSequence: BigInt(sends) };
+      },
+    });
+    sender.confirm(start.x, start.y);
+    for (let step = 1; step <= 20; step++) {
+      sender.push(start.x + step * 15, start.y);
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(onRewind).toHaveBeenCalled();
+    expect(chain).toEqual({ x: start.x + 300, y: start.y });
+
+    const total = sends;
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(sends).toBe(total);
   });
 
   it("continues from the confirmed position after a reset and stops for good", async () => {

@@ -12,21 +12,19 @@ import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { findPath, steerToward } from "../../../apps/bots/dist/brain/index.js";
 import * as sdk from "../../../packages/sdk/dist/index.js";
-import {
-  ARENA_CONTRACT,
-  BELT_LENGTH_PX,
-  BELT_START_PX,
-  CONVEYOR_RIDE_DURATION_MS,
-} from "../../../packages/shared/dist/index.js";
+import { ARENA_CONTRACT, CONVEYOR_RIDE_DURATION_MS } from "../../../packages/shared/dist/index.js";
 import { createRequire } from "node:module";
 
 // The repo root has no dependency on web3.js. Use the copy the SDK uses.
 const web3 = createRequire(resolve(import.meta.dirname, "../../../packages/sdk/package.json"))(
   "@solana/web3.js",
 );
-const { Keypair, PublicKey, SystemProgram } = web3;
+const { Keypair, SystemProgram } = web3;
 
 const MS_PER_SLOT = 10;
+// From `programs/snatchers/src/constants.rs`.
+const BELT_START_PX = { x: 400, y: 640 };
+const BELT_LENGTH_PX = 1120;
 const [VICTIM, THIEF, LOCKER, IDLE] = [1, 4, 0, 3];
 const startedAt = Date.now();
 const log = (...args) =>
@@ -112,9 +110,18 @@ log("round started, crank scheduled");
 
 // ---- Round ------------------------------------------------------------------------------------
 let snapshot = await client.fetchRoomSnapshot(room);
-const unsubscribe = client.subscribeRoom(room, (next) => (snapshot = next), {
-  onError: (error) => log("subscription error", String(error)),
-});
+const movers = new Map();
+const unsubscribe = client.subscribeRoom(
+  room,
+  (next) => {
+    snapshot = next;
+    for (const [index, mover] of movers) {
+      const { x, y } = next.players.get(index).state;
+      mover.confirm(x, y);
+    }
+  },
+  { onError: (error) => log("subscription error", String(error)) },
+);
 const roster = snapshot.room.players;
 const me = (index) => snapshot.players.get(index).state;
 const base = (index) => snapshot.bases.get(index).state;
@@ -138,17 +145,11 @@ const actor = (index) => {
       log(`seat ${index} ${name} confirmed in ${Date.now() - sentAt} ms`, signature);
       return signature;
     },
-    walk: async (goal) => {
-      for (let attempt = 0; attempt < 4; attempt++) {
-        if (await walkOnce(index, active, keypair.publicKey, session, goal)) return;
-        log(`seat ${index} is off its path, walking again`);
-      }
-      throw new Error(`Seat ${index} could not reach ${JSON.stringify(goal)}`);
-    },
+    walk: (goal) => walk(index, active, keypair.publicKey, session, goal),
   };
 };
 
-async function walkOnce(index, signer, authority, session, goal) {
+async function walk(index, signer, authority, session, goal) {
   const own = ARENA_CONTRACT.bases[index];
   const start = { x: me(index).x, y: me(index).y };
   const path = findPath(start, goal);
@@ -163,7 +164,10 @@ async function walkOnce(index, signer, authority, session, goal) {
     ownBaseIdx: index,
     getContext: () => ({ carrying }),
     onError: (error) => log(`seat ${index} move refused`, String(error)),
+    onRewind: ({ x, y }) => log(`seat ${index} repeats its steps from ${x},${y}`),
   });
+  movers.set(index, mover);
+  mover.confirm(start.x, start.y);
   let position = start;
   for (const waypoint of [...path.waypoints, goal]) {
     for (;;) {
@@ -174,14 +178,11 @@ async function walkOnce(index, signer, authority, session, goal) {
       await sleep(100);
     }
   }
-  await sleep(300);
+  await until(
+    `seat ${index} to arrive`,
+    async () => me(index).x === position.x && me(index).y === position.y,
+  );
   mover.stop();
-  const deadline = Date.now() + 3_000;
-  while (Date.now() < deadline) {
-    if (me(index).x === position.x && me(index).y === position.y) return true;
-    await sleep(50);
-  }
-  return false;
 }
 
 function beltX(item, slot) {
