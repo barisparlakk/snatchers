@@ -1,23 +1,44 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { Arena3DController, Arena3DQuality, Arena3DStats } from "@/game/render3d/Arena3DController";
+import { Hud, useMockHud } from "@/game/hud";
+import type {
+  Arena3DController,
+  Arena3DQuality,
+  Arena3DStats,
+} from "@/game/render3d/Arena3DController";
 import styles from "./arena3d.module.css";
 
-function readQualityFromLocation(): Arena3DQuality {
-  if (typeof window === "undefined") return "high";
+interface DevQueryFlags {
+  readonly quality: Arena3DQuality;
+  readonly showStats: boolean;
+}
+
+function readFlagsFromLocation(): DevQueryFlags {
+  if (typeof window === "undefined") {
+    return { quality: "high", showStats: false };
+  }
   const params = new URLSearchParams(window.location.search);
-  return params.get("q") === "low" ? "low" : "high";
+  return {
+    quality: params.get("q") === "low" ? "low" : "high",
+    showStats: params.get("stats") === "1",
+  };
 }
 
 export function Arena3DClient() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [quality, setQuality] = useState<Arena3DQuality | null>(null);
+  const [showStats, setShowStats] = useState(false);
   const [stats, setStats] = useState<Arena3DStats | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  // Mount the real depot HUD (read-only mock feed) so the art pass is judged with live HUD chrome
+  const { model: hudModel, onLock } = useMockHud(true);
+
   useEffect(() => {
-    setQuality(readQualityFromLocation());
+    const flags = readFlagsFromLocation();
+    setQuality(flags.quality);
+    setShowStats(flags.showStats);
   }, []);
 
   useEffect(() => {
@@ -76,45 +97,49 @@ export function Arena3DClient() {
         aria-label="Snatchers 3D arena diorama"
       />
 
-      <aside className={styles.statsPanel} aria-label="Renderer diagnostics">
-        <div className={styles.statsHeader}>
-          <span className={styles.statsTitle}>Arena 3D</span>
-          <button
-            type="button"
-            className={styles.qualityButton}
-            onClick={toggleQuality}
-            aria-label={`Switch quality mode (current: ${quality ?? "high"})`}
-          >
-            {quality === "low" ? "Low (?q=low)" : "High"}
-          </button>
-        </div>
+      {hudModel ? <Hud model={hudModel} onLock={onLock} tagId="arena3d-dev" /> : null}
 
-        <dl className={styles.statsGrid}>
-          <div className={styles.statCell}>
-            <dt>FPS</dt>
-            <dd data-testid="stats-fps">{stats ? stats.fps : "--"}</dd>
+      {showStats ? (
+        <aside className={styles.statsPanel} aria-label="Renderer diagnostics">
+          <div className={styles.statsHeader}>
+            <span className={styles.statsTitle}>Arena 3D</span>
+            <button
+              type="button"
+              className={styles.qualityButton}
+              onClick={toggleQuality}
+              aria-label={`Switch quality mode (current: ${quality ?? "high"})`}
+            >
+              {quality === "low" ? "Low (?q=low)" : "High"}
+            </button>
           </div>
-          <div className={styles.statCell}>
-            <dt>Calls</dt>
-            <dd data-testid="stats-calls">{stats ? stats.calls : "--"}</dd>
-          </div>
-          <div className={styles.statCell}>
-            <dt>Tris</dt>
-            <dd data-testid="stats-tris">
-              {stats ? stats.triangles.toLocaleString("en-US") : "--"}
-            </dd>
-          </div>
-        </dl>
 
-        <div className={styles.statsFoot}>
-          <span>WASD / Arrows to walk</span>
-          {stats ? (
-            <span className={styles.coords}>
-              {stats.playerPx.x}, {stats.playerPx.y}
-            </span>
-          ) : null}
-        </div>
-      </aside>
+          <dl className={styles.statsGrid}>
+            <div className={styles.statCell}>
+              <dt>FPS</dt>
+              <dd data-testid="stats-fps">{stats ? stats.fps : "--"}</dd>
+            </div>
+            <div className={styles.statCell}>
+              <dt>Calls</dt>
+              <dd data-testid="stats-calls">{stats ? stats.calls : "--"}</dd>
+            </div>
+            <div className={styles.statCell}>
+              <dt>Tris</dt>
+              <dd data-testid="stats-tris">
+                {stats ? stats.triangles.toLocaleString("en-US") : "--"}
+              </dd>
+            </div>
+          </dl>
+
+          <div className={styles.statsFoot}>
+            <span>WASD walk · C carry{stats?.carrying ? " (on)" : ""}</span>
+            {stats ? (
+              <span className={styles.coords}>
+                {stats.playerPx.x}, {stats.playerPx.y}
+              </span>
+            ) : null}
+          </div>
+        </aside>
+      ) : null}
 
       {errorMessage ? (
         <div className={styles.errorBanner} role="alert">

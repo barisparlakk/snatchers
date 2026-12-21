@@ -111,7 +111,7 @@ export function createRarityAuraMaterial(options?: {
   const mat = new THREE.ShaderMaterial({
     vertexShader: RARITY_AURA_VERTEX_SHADER,
     fragmentShader: RARITY_AURA_FRAGMENT_SHADER,
-    defines: instanced ? { USE_AURA_INSTANCING: 1 } : undefined,
+    ...(instanced ? { defines: { USE_AURA_INSTANCING: 1 } } : {}),
     uniforms: {
       uTime: { value: 0 },
       uReducedMotion: { value: options?.reducedMotion ? 1.0 : 0.0 },
