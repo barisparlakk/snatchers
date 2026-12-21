@@ -11,24 +11,6 @@ import type { ArenaContract, ArenaPx } from "./types";
 
 export const ARENA_CONTRACT: ArenaContract = rawArena as unknown as ArenaContract;
 
-export const ARENA_ASSET_KEYS = {
-  tilemap: "arena-tilemap",
-  tilesetImage: "kenney_topdown_32",
-  tilesetName: "kenney_topdown_32",
-} as const;
-
-export const ARENA_ASSET_URLS = {
-  tilemap: "/game/arena.tmj",
-  tilesetImage: "/game/kenney_topdown_32.png",
-} as const;
-
-export const ARENA_LAYERS = {
-  ground: "ground",
-  belt: "belt",
-  props: "props",
-  walls: "walls",
-} as const;
-
 export function assertArenaMatchesSharedConfig(arena: ArenaContract = ARENA_CONTRACT): void {
   if (
     arena.widthPx !== WORLD_WIDTH_PX ||

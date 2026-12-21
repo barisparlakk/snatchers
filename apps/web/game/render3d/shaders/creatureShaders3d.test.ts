@@ -1,9 +1,9 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { MUTATIONS, RARITIES, SPECIES, type MutationId } from "shared";
-import { RARITY_VISUALS } from "../../render/shaders/constants";
+import { RARITY_VISUALS } from "./rarityVisuals";
 import {
   CREATURE_BILLBOARD_FRAGMENT_SHADER,
   CREATURE_BILLBOARD_VERTEX_SHADER,
@@ -42,6 +42,21 @@ describe("render3d creature shaders & pure config", () => {
   });
 
   describe("rarity -> uniform & FX mapping", () => {
+    it("defines visual specs for every rarity in game-config", () => {
+      for (const rarity of RARITIES) {
+        const spec = RARITY_VISUALS[rarity.id];
+        expect(spec.id).toBe(rarity.id);
+        expect(spec.key).toBe(rarity.key);
+        expect(spec.name).toBe(rarity.name);
+        expect(spec.badgeHex).toMatch(/^#[0-9a-f]{6}$/i);
+      }
+
+      expect(RARITY_VISUALS[0].glowColor).toBeNull();
+      expect(RARITY_VISUALS[1].glowColor).toBeTypeOf("number");
+      expect(RARITY_VISUALS[2].hasParticles).toBe(true);
+      expect(RARITY_VISUALS[3].hasBeam).toBe(true);
+    });
+
     it("matches RARITY_VISUALS across common, rare, epic, and legendary", () => {
       for (const rarity of RARITIES) {
         const params = getRarityUniformParams(rarity.id);
@@ -182,6 +197,63 @@ describe("render3d creature shaders & pure config", () => {
   });
 
   describe("atlas UV mapping & GLSL shader invariants", () => {
+    it("keeps canonical creature atlas assets and public mirror synced for all 12 species", () => {
+      const spriteSizePx = 128;
+      const readPngDimensions = (filePath: string): { width: number; height: number } => {
+        const buf = readFileSync(filePath);
+        expect(buf.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))).toBe(
+          true,
+        );
+        return {
+          width: buf.readUInt32BE(16),
+          height: buf.readUInt32BE(20),
+        };
+      };
+
+      const atlasPath = path.join(REPO_ROOT, "assets/creatures/creatures.json");
+      const sheetPath = path.join(REPO_ROOT, "assets/creatures/creatures.png");
+      const publicAtlasPath = path.join(REPO_ROOT, "apps/web/public/creatures/creatures.json");
+      const publicSheetPath = path.join(REPO_ROOT, "apps/web/public/creatures/creatures.png");
+      const refSheetPath = path.join(REPO_ROOT, "assets/creatures/reference-sheet.png");
+
+      expect(existsSync(atlasPath)).toBe(true);
+      expect(existsSync(sheetPath)).toBe(true);
+      expect(existsSync(publicAtlasPath)).toBe(true);
+      expect(existsSync(publicSheetPath)).toBe(true);
+      expect(existsSync(refSheetPath)).toBe(true);
+
+      expect(readFileSync(publicAtlasPath).equals(readFileSync(atlasPath))).toBe(true);
+      expect(readFileSync(publicSheetPath).equals(readFileSync(sheetPath))).toBe(true);
+      expect(readPngDimensions(sheetPath)).toEqual({ width: 512, height: 384 });
+
+      const atlas = JSON.parse(readFileSync(atlasPath, "utf8")) as {
+        frames: Record<string, { frame: { x: number; y: number; w: number; h: number } }>;
+        meta: { speciesById: Record<string, { id: number; key: string; frame: string }> };
+      };
+      expect(Object.keys(atlas.frames)).toHaveLength(SPECIES.length);
+
+      for (const species of SPECIES) {
+        const normalizedPath = path.join(
+          REPO_ROOT,
+          "assets/creatures/normalized",
+          `${species.key}.png`,
+        );
+        expect(existsSync(normalizedPath)).toBe(true);
+        expect(readPngDimensions(normalizedPath)).toEqual({
+          width: spriteSizePx,
+          height: spriteSizePx,
+        });
+
+        const frameEntry = atlas.frames[species.key];
+        expect(frameEntry?.frame.w).toBe(spriteSizePx);
+        expect(frameEntry?.frame.h).toBe(spriteSizePx);
+
+        const byId = atlas.meta.speciesById[String(species.id)];
+        expect(byId?.key).toBe(species.key);
+        expect(byId?.frame).toBe(species.key);
+      }
+    });
+
     it("computes padded non-overlapping UV rects for all 12 species in creatures.json", () => {
       const atlasPath = path.join(REPO_ROOT, "apps/web/public/creatures/creatures.json");
       const atlas = JSON.parse(readFileSync(atlasPath, "utf8")) as {
