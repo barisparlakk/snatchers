@@ -11,8 +11,8 @@
 1. **Toolchain & Session Keys verified:** `anchor-lang = "1.2.2"` + `ephemeral-rollups-sdk = "0.20.1"` + `session-keys = "3.1.1"` (`SessionTokenV2`) compile cleanly under Rust `1.89.0` / Agave `3.1.10` (`--tools-version v1.52 --arch v0`) with zero warnings, and execute 0-SOL `move_pos(x, y)` transactions on the ER using `SessionTokenV2` (`topUp = false`).
 2. **LOCAL ER execution overhead is ~1.4 ms (p50) with 0% failures:** Over a full 2-minute local run (3 clients × 10 Hz = 3,600 moves, 7,200 peer echoes), self send→WS echo was **1.37 ms p50 / 2.71 ms p95 / 12.97 ms p99**, peer send→WS echo was **1.35 ms p50 / 2.63 ms p95 / 5.15 ms p99**, and **3,600 / 3,600 (0.000% failure)** moves applied onchain with **100% exact WS delivery** (`0` coalesced). A 6-client full-room check (60 tx/s) held **1.75 ms p50 / 3.30 ms p95 / 8.18 ms p99** with 0% failures.
 3. **Critical slot-clock finding (5× local vs devnet mismatch):** Local `ephemeral-validator@2.0.3` ticks at **20.00 slots/s (50.01 ms/slot)**, whereas live MagicBlock devnet ERs (`devnet-eu`, `devnet-us`, `devnet-as`, queried read-only via `getRoutes` + `getSlot`) tick at **~100.0 slots/s (~10.0 ms/slot)**. All slot-based timers in Snatchers (`end_slot`, `lock_until_slot`, `stunned_until_slot`, movement rate-limit window, Hydra crank `interval_slots`) **must be parameterized by `ms_per_slot`** rather than hardcoded to one environment.
-4. **Local validator compatibility finding:** `@magicblock-labs/ephemeral-validator@2.1.3` and `2.2.0` bundle `DELeGGvXpWV2fqJUhqcF5ZSYMS4JTLjteaAMARRSaeSh.so` compiled for **SBPF v3 (`Flags: 0x3`)**, which Agave `3.1.10`'s `solana-test-validator` fails to execute (`Unsupported program id` / `Program is not deployed`). Pinning local `mb-stack` to `@magicblock-labs/ephemeral-validator@2.0.3` (SBPF v0 `DELeGG...so`, Validator 2.x) boots cleanly on Agave `3.1.10`.
-5. **Provisional movement parameters (must be confirmed on devnet):** `max_step = 32 px` unencumbered (`20 px` carrying) with a `1.0 s` sliding window of **`12 moves / 1.0 s`** (`100` ER slots on devnet; `20` slots locally) and **no strict single-slot inter-move rejection** (see §5).
+4. **Local validator compatibility finding:** `@magicblock-labs/ephemeral-validator@2.1.3` and `2.2.0` bundle `DELeGGvXpWV2fqJUhqcF5ZSYMS4JTLjteaAMARRSaeSh.so` compiled for **SBPF v3 (`Flags: 0x3`)**, which Agave `3.1.10`'s `solana-test-validator` fails to execute (`Unsupported program id` / `Program is not deployed`). Pinning local `mb-stack` to `@magicblock-labs/ephemeral-validator@2.0.3` (SBPF v0 `DELeGG...so`, Validator 2.x) boots and executes ER writes cleanly on Agave `3.1.10`, though its L1 committor (`solana-core 4.2.2`) hits `-32602 failed to deserialize VersionedTransaction` when settling `undelegate` outbox intents back onto local Agave `3.1.10` (`bench.ts` now detects and reports this L1 ownership timeout honestly rather than counting RPC submission as undelegated).
+5. **Provisional movement parameters (must be confirmed on devnet & `S-06`):** `max_step = 32 px` unencumbered (`20 px` carrying) with a `1.0 s` rolling window (`100` ER slots on devnet; `20` slots locally) capped at **`12 moves / 1.0 s`** and a **true rolling distance budget of `240 px / 1.0 s` (`144 px / 1.0 s` carrying)**, with **no strict single-slot inter-move rejection** (see §5).
 
 ---
 
@@ -42,15 +42,14 @@
 ### 2.2 Benchmark Harness (`spikes/sp1/scripts/bench.ts`)
 
 1. **L1 setup per client (`N = 3` default, staggered by `100 ms / N`):** generates an ephemeral authority keypair and a 0-SOL `sessionSigner` keypair; funds the authority on L1, calls `initialize()`, creates a `SessionTokenV2` (`topUp = false`, 1 h expiry) via `@magicblock-labs/gum-sdk` (`3.0.10`), and delegates `Pos` to the target ER validator.
-2. **Warmup:** waits until every `Pos` is live on ER, sends 1 confirmed `move_pos` per client signed strictly by its 0-SOL `sessionSigner` to verify session auth end-to-end before timing starts.
-3. **WebSocket subscriptions:** opens one ER `Connection` (`wsEndpoint`, commitment `confirmed`) per client; every client subscribes via `onAccountChange` to **all** clients' `Pos` PDAs (`N × N` subscriptions).
-4. **10 Hz send loop:** each client walks a deterministic serpentine path with exact 20 px steps inside `1920 × 1280` (matching 200 px/s @ 10 Hz) so every `(x, y)` pair is unique across the full 2-minute run (immune to `seq` shifts if a tx drops). Transactions reuse a background-refreshed ER blockhash (every 2 s) and submit fire-and-forget via `sendRawTransaction(rawTx, { skipPreflight: true, maxRetries: 0 })` matching `docs/ARCHITECTURE.md` §8.
-5. **Metrics captured:**
-   - **Self send→WS echo:** `t_ws_recv - t_send` on the sender's own `onAccountChange`.
+2. **Warmup & WS readiness:** opens one ER `Connection` (`wsEndpoint`, commitment `confirmed`) per client, subscribes every client via `onAccountChange` to **all** clients' `Pos` PDAs (`N × N` subscriptions), then sends a warmup `move_pos` per client signed strictly by its 0-SOL `sessionSigner`, confirming the tx and `Pos.seq` at the configured commitment and waiting until all `N` observers receive the warmup coordinate over WS before timing starts.
+3. **10 Hz send loop:** each client walks a deterministic serpentine path where every consecutive tick (including row transitions and vertical turnarounds) is an exact 20 px step inside `1920 × 1280` (matching 200 px/s @ 10 Hz), visiting 4,730 unique `(x, y)` pairs per client (immune to `seq` shifts if a tx drops). Transactions reuse a background-refreshed ER blockhash (every 2 s) and submit fire-and-forget via `sendRawTransaction(rawTx, { skipPreflight: true, maxRetries: 0 })` matching `docs/ARCHITECTURE.md` §8.
+4. **Metrics captured:**
+   - **Self send→WS echo:** `t_ws_recv - t_send` on the sender's own `onAccountChange` (preserving late out-of-order exact echoes rather than discarding them).
    - **Peer send→WS echo:** `t_ws_recv - t_send` on every other client's `onAccountChange`.
-   - **Coalescing vs failure:** updates superseded by a later `(x, y)` before WS push are counted separately as `coalesced`; true onchain failure rate is computed from `(totalSent - (finalSeq - initialSeq)) / totalSent` and cross-checked with batched `getSignatureStatuses`.
-   - **ER slot time:** `(endSlot - startSlot) / elapsedSec` via `getSlot`, 1-second periodic `getSlot` samples, `onSlotChange` notifications, and onchain `Pos.last_slot` (`Clock::get()?.slot`) deltas.
-6. **Teardown:** undelegates all `Pos` accounts back to L1 and sweeps unused temporary authority SOL back to the payer wallet.
+   - **Reconciled delivery (on-time exact vs late vs coalesced vs failed):** after collection, each move is reconciled against its RPC send result, batched `getSignatureStatuses`, and `Pos.seq` delta so failed/dropped writes are never mislabelled as coalesced, late exact echoes are reported separately, and only confirmed onchain writes superseded by a newer observed tick are counted as `coalesced`.
+   - **ER slot time:** `(endSlot - startSlot) / elapsedSec` via `getSlot` samples consistently timestamped at each RPC midpoint `(t_send + t_recv) / 2` (with sampling RTT percentiles reported), 1-second periodic `getSlot` samples, `onSlotChange` notifications, and onchain `Pos.last_slot` (`Clock::get()?.slot`) deltas.
+5. **Teardown & failure recovery:** computes and validates the full upfront L1 budget before spending SOL, registers every temporary authority before funding so `finally` sweeps funds back on partial setup/warmup failures, confirms ER `undelegate` transactions, waits (with timeout) for L1 ownership to return to `sp1_pos`, computes sweep fees via `getFeeForMessage`, and reports any unrecovered lamports per client.
 
 ---
 
@@ -105,7 +104,27 @@ pnpm run bench:local -- --clients 6 --rate 10 --duration 15 --out results/local-
 
 **Local takeaway:** Notice that self and peer WS echoes arrive in **~1.4–1.8 ms**, far faster than the **50 ms** local slot boundary! That confirms MagicBlock's ER executes incoming transactions immediately upon arrival and pushes `accountSubscribe` notifications without waiting for a full block/slot boundary. Occasional `20–45 ms` p99/max spikes align with Node.js GC / local slot rollovers.
 
-### 3.3 Read-Only Live Devnet ER Slot-Rate Probe (0 SOL, No Writes)
+### 3.3 Post-Fix Regression Check — 3 Clients × 10 Hz × 30 s (LOCAL)
+
+After applying the review fixes (`DelegatePos.payer` `#[account(mut)]`, build-before-IDL + 3-way Program ID consistency check, full upfront budget guard, confirmed warmup + WS readiness probe, reconciled exact/late/coalesced/failed reporting, midpoint-timestamped `getSlot` + RTT, exact `20 px` serpentine row transitions, and L1 ownership + `getFeeForMessage` cleanup), a 30-second regression check confirmed no regression:
+
+```bash
+cd spikes/sp1
+pnpm run bench:local -- --clients 3 --rate 10 --duration 30 --out results/local-3c-10hz-30s-regression.json
+```
+
+| Metric | LOCAL Regression Value (3 clients, 30 s) |
+| --- | --- |
+| Moves sent / applied | `900 / 900` (`0` send errors, `0` onchain errors, `0.000%` failure) |
+| WS self delivery | `900` on-time exact · `0` late · `0` coalesced · `0` failed · `0` missingConfirmed (`100%`) |
+| WS peer delivery | `1,800 / 1,800` on-time exact · `0` late · `0` coalesced · `0` failed · `0` missingConfirmed |
+| Self send→WS echo (`n = 900`) | p50 `1.33 ms` · p95 `2.87 ms` · p99 `8.38 ms` (min `0.95 ms`, max `41.59 ms`, mean `1.79 ms`) |
+| Peer send→WS echo (`n = 1,800`) | p50 `1.38 ms` · p95 `2.91 ms` · p99 `7.33 ms` (min `0.96 ms`, max `43.97 ms`, mean `1.80 ms`) |
+| LOCAL ER slot rate (midpoint `getSlot`) | `20.02 slots/s` (`49.95 ms/slot`; `660` slots in `32.97 s`; `Clock` mean `20.00 slots/s`) |
+| `getSlot` sampling RTT (`n = 34`) | p50 `0.92 ms` · p95 `1.95 ms` · max `5.58 ms` (mean `1.15 ms`) |
+| Cleanup / L1 sweep | `0.586690 SOL` recovered across 3 clients (`fee = 5,000` lamports via `getFeeForMessage`, **`0` unrecovered lamports**); local `ephemeral-validator@2.0.3` L1 undelegation timed out as noted in §1.4 |
+
+### 3.4 Read-Only Live Devnet ER Slot-Rate Probe (0 SOL, No Writes)
 
 While movement writes are pending wallet funding, read-only JSON-RPC calls (`getRoutes` on `https://devnet-router.magicblock.app` and a 5-second `getSlot` delta on each regional ER, 2026-12-21) verified live devnet ER slot timing:
 
@@ -122,7 +141,7 @@ Every public devnet ER ticks at **100 slots/s (10 ms/slot)** — exactly **5×**
 ## 4. Devnet Results: Pending (Wallet Unfunded)
 
 - **Blocker:** The devnet deployer wallet (`~/.config/solana/id.json`, pubkey `GqSCEFynPuFAugVuDhiEbcPrhQgtT1tXAgLyiKD3dnby`) holds **`0 SOL`** and the public devnet faucet returned a rate-limit error on a single attempt.
-- **Funding needed:** At least **`~2.6 SOL`** on devnet for the initial run (`~2.40 SOL` rent to deploy `sp1_pos.so` + `~0.075 SOL` temporary client funding, of which `~0.056 SOL` is swept back at teardown; subsequent runs need `< 0.05 SOL`).
+- **Funding needed:** At least **`~2.6 SOL`** on devnet for the initial run (`~2.40 SOL` rent to deploy `sp1_pos.so` + `~0.075 SOL` temporary client funding + session rent/fees, of which `~0.056 SOL` is swept back at teardown; subsequent runs require **`~0.1 SOL` upfront** and spend `~0.02 SOL` net after sweep).
 - **Exact one-command devnet run (once funded):**
 
 ```bash
@@ -162,24 +181,42 @@ Use **squared Euclidean distance** (`dx * dx + dy * dy <= max_step * max_step`) 
 | Unencumbered (`200 px/s`) | `20 px` | **`32 px`** | `<= 1024` | `1.60×` (tolerates up to `60 ms` tick stretch) |
 | Carrying (`120 px/s`) | `12 px` | **`20 px`** | `<= 400` | `1.67×` (tolerates up to `67 ms` tick stretch) |
 
-**Reasoning:**
+**Reasoning (PROVISIONAL — must be validated on devnet and in `S-06`):**
 - Keeping `32 px` unencumbered matches `docs/GAME_DESIGN.md` §4 and equals exactly 1 tile width (so a single validated endpoint check cannot easily tunnel through a 1-tile-thick base wall; `S-06` should still check the midpoint or Bresenham step for diagonals across corners).
 - Adding a separate **`20 px`** carrying cap prevents a thief from exploiting the `32 px` unencumbered bound to escape at 160%+ carry speed.
-- If the devnet run shows p99 send→echo jitter `> 80 ms` causing false `TooFast` reconciliations, raise `max_step` to `36–40 px` (unencumbered) / `24 px` (carrying) while relying on the velocity/window cap below to block speed hacks.
+- **Single dropped absolute update caveat:** Because `move_pos(x, y)` sends absolute coordinates fire-and-forget (`skipPreflight: true, maxRetries: 0`), **just one dropped update** at 10 Hz already yields a **`40 px`** unencumbered (`24 px` carrying) delta on the next tick — which exceeds the provisional `32 px` / `20 px` single-step limits and triggers a `TooFast` rejection/reconciliation unless the client steps/clamps recovery or `max_step` is raised. Keep `32 px` / `20 px` as **PROVISIONAL** until the devnet run (§4) and `S-06` packet-loss tests determine whether client-side step clamping is smooth enough or whether `max_step` should be raised to `40 px` (unencumbered) / `24 px` (carrying) paired with segment/midpoint wall-collision checks and the rolling distance budget below.
 
-### 5.3 Provisional `move` Rate Limit
+### 5.3 Provisional `move` Rate Limit & Rolling Distance Budget
 
 | Parameter | Devnet (`10 ms/slot`) | Local (`50 ms/slot`) | Formula (`ms_per_slot`) |
 | --- | --- | --- | --- |
-| Rate-limit window (`MOVE_WINDOW_SLOTS`) | **`100 slots`** (`1.0 s`) | **`20 slots`** (`1.0 s`) | `1000 / ms_per_slot` |
-| Max moves per window (`MAX_MOVES_PER_WINDOW`) | **`12`** | **`12`** | `10 Hz + 2` burst headroom |
+| Rate-limit window (`MOVE_WINDOW_SLOTS`) | **`100 slots`** (`1.0 s`) | **`20 slots`** (`1.0 s`) | `round(1000 / ms_per_slot)` |
+| Max moves per window (`MAX_MOVES_PER_WINDOW`, PROVISIONAL) | **`12`** | **`12`** | `10 Hz + 2` burst headroom |
+| Max rolling distance per window (`MAX_DIST_BASE_PX`) | **`240 px`** | **`240 px`** | `1.20 × 200 px/s` over `1.0 s` |
+| Max rolling distance carrying (`MAX_DIST_CARRY_PX`) | **`144 px`** | **`144 px`** | `1.20 × 120 px/s` over `1.0 s` |
 | Hard minimum inter-move slot gap | **None (`0` slots)** | **None (`0` slots)** | Do not reject burst arrivals |
 
 **Reasoning:**
-1. **Why `12 moves / 1.0 s` instead of `10`:** On a real internet connection, two consecutive 10 Hz transactions sent `100 ms` apart can arrive `20 ms` apart after a short WAN jitter spike, landing 11–12 transactions in a single 1-second slot window even for an honest client. Allowing `12` moves per 1-second window avoids spurious `TooFast` rubber-banding.
+1. **Why `12 moves / 1.0 s` (PROVISIONAL) instead of `10`:** On a real internet connection, two consecutive 10 Hz transactions sent `100 ms` apart can arrive `20 ms` apart after a short WAN jitter spike, landing 11–12 transactions in a single 1-second slot window even for an honest client. Allowing `12` moves per 1-second window avoids spurious `TooFast` rubber-banding.
 2. **Why NO strict per-move slot gap (e.g. `slot - last_move_slot >= 8`):** On a `10 ms/slot` devnet ER, two buffered packets arriving `15 ms` apart land `1–2` slots apart and would constantly fail a strict gap check, destroying movement feel.
-3. **Preventing max-step × burst speed hacks (`S-06`):** With `max_step = 32 px` and `12 moves/s`, a naive check alone would allow up to `384 px/s` (`1.92×` base speed). Because `PlayerState` already stores `last_move_slot` and `moves_in_window`, `S-06` should also enforce a **per-window cumulative distance cap** (or slot-elapsed distance budget) of **`240 px / 1.0 s`** unencumbered (`1.20×` base speed) and **`144 px / 1.0 s`** carrying (`1.20×` carry speed) — either by tracking `dist_in_window: u16` or checking `dist <= speed_px_per_slot * delta_slots + 16 px` — which keeps honest jitter tolerant while capping worst-case speed cheating to `< 20%`.
-4. **Slot-rate parameterization for `S-03` / `S-04` / `S-10`:** Because local `mb-stack` runs at `50 ms/slot` while devnet ERs run at `10 ms/slot`, store `ms_per_slot` in `game-config.json` (or `Room` init parameters) rather than assuming a single global constant; e.g., Hydra `crank_tick` at `1 Hz` needs `interval_slots = 100` on devnet and `interval_slots = 20` on local `mb-stack`.
+3. **True rolling distance budget (`S-06`, replacing any per-move additive slack):** With `max_step = 32 px` (or `40 px`) and `12 moves/s`, a naive per-move cap alone would allow `384–480 px/s` (`1.92–2.40×` base speed). A per-move additive slack formula (such as `dist <= speed_per_slot * delta_slots + 16 px`) is **unsafe** because it grants fresh slack on every move (`+192 px/s` at 12 moves/s) and fails to enforce the `240 / 144 px` cap. Instead, `S-06` must enforce a **true rolling 1.0 s distance budget** mapped to `MOVE_WINDOW_SLOTS = round(1000 / ms_per_slot)` (`100` ER slots on devnet; `20` slots locally):
+   - **Primary design — exact sliding ring buffer (`MAX_MOVES_PER_WINDOW = 12` entries in `PlayerState`):** store `(slot: u64, dist_px: u16)` for up to the last `12` accepted moves, where `dist_px = isqrt(dx² + dy²)` using integer square root (no floating point in SBPF). On each move at `now_slot = Clock::get()?.slot`:
+     1. Drop entries where `now_slot.saturating_sub(entry.slot) >= MOVE_WINDOW_SLOTS` (older than `1.0 s`).
+     2. Reject if `active_count + 1 > 12`.
+     3. Reject if `sum(active_dist_px) + dist_px > limit_px`, where `limit_px = 144` when carrying and `240` when unencumbered.
+     4. Append `(now_slot, dist_px)`.
+     Because every entry expires strictly after `MOVE_WINDOW_SLOTS`, **no sliding 1.0 s window** (even straddling boundary bursts) can ever exceed `240 px` base / `144 px` carrying.
+   - **O(1) space alternative — slot-refilled leaky bucket (if `PlayerState` byte budget is tight):** store `(last_move_slot: u64, dist_budget_q8: u32)` refilled at nominal speed (`delta_slots * nominal_px_per_s * 256 / MOVE_WINDOW_SLOTS`, capped at burst capacity `B = 40 px` base / `24 px` carrying, clamped down to `24 px` immediately upon picking up loot) and debited by `dist_px * 256` per move. Over any `1.0 s` (`MOVE_WINDOW_SLOTS`) span, total distance is strictly `<= B + nominal_px_per_s = 240 px` base (`144 px` carrying), with zero per-move free slack and sustained speed converging to `1.00×` nominal.
+4. **Slot-rate parameterization for `S-03` / `S-04` / `S-10`:** Because local `mb-stack` runs at `50 ms/slot` while devnet ERs run at `10 ms/slot`, store `ms_per_slot` in `game-config.json` (or `Room` init parameters) rather than assuming a single global constant; e.g., `MOVE_WINDOW_SLOTS = round(1000 / ms_per_slot)` and Hydra `crank_tick` at `1 Hz` needs `interval_slots = 100` on devnet and `interval_slots = 20` on local `mb-stack`.
+
+### 5.4 Required `S-06` Verification Tests
+
+Before locking `max_step`, `MAX_MOVES_PER_WINDOW`, and the rolling distance budget, `S-06` must implement and pass automated tests covering:
+
+1. **Reconciliation under packet loss:** simulate single dropped absolute updates (`40 px` base / `24 px` carrying gap) and consecutive drops at `10 Hz`; verify whether client step-clamping + reconciliation recovers smoothly without repeated `TooFast` lockouts, and confirm whether `max_step` can stay `32 / 20 px` or must rise to `40 / 24 px` (with midpoint/segment wall checks).
+2. **Reordering:** deliver out-of-order `move_pos` transactions (e.g., tick `t + 1` arrives before tick `t`); verify sequence/monotonic handling and client reconciliation so stale updates neither snap the player backward nor unfairly consume the rolling distance budget.
+3. **Bursts & WAN jitter:** deliver 2–3 queued `10 Hz` moves within `1–2` ER slots (`10–20 ms`) and verify honest jitter passes the `12 moves / 1.0 s` and `240 / 144 px` rolling budget, while adversarial repeated `max_step` bursts are rejected once the `1.0 s` rolling cap is hit.
+4. **Carry-state transitions & wall tunneling:** verify immediate tightening from `240 px` to `144 px` carrying budget on loot pickup (no carried-over unencumbered burst slack) and segment/midpoint obstacle collision checks across `1`-tile (`32 px`) walls.
 
 ---
 
