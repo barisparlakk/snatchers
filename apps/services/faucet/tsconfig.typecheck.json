@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["./**/*.ts", "../supabase/database.types.ts"],
+  "exclude": []
+}
