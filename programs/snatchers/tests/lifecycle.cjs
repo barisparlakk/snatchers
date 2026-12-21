@@ -136,8 +136,37 @@ test("Snatchers round lifecycle with real Ephemeral Rollup delegation", {
   });
 
   const erProgram = new Program(idl, new AnchorProvider(er, new Wallet(creator), {}));
+  // Live crank and VRF: devnet by default. Locally the stack may run without them.
+  const useCrank = (process.env.SNATCHERS_E2E_CRANK ?? (local ? "0" : "1")) === "1";
+  const meta = (pubkey, isWritable) => ({ pubkey, isSigner: false, isWritable });
+  const vrfProgram = new PublicKey("Vrf1RNUjXmQGjmQrQLvJHs9SNkvDJEsRVFPkfSQUwGz");
+  const vrfGroup = [
+    meta(new PublicKey("5hBR571xnXppuCPveTrctfTU7tJLSN94nq7kv7FRK5Tc"), true),
+    meta(pda([Buffer.from("identity")]), true),
+    meta(vrfProgram, false),
+    meta(new PublicKey("SysvarS1otHashes111111111111111111111111111"), false),
+    meta(systemProgram, false),
+  ];
+  const hydraProgram = new PublicKey("eHyd5BU8QffvHi4GnXwxrK4WpS7pM2x9UGKHBWii7mf");
+  const crank = pda([Buffer.from("crank"), room.toBuffer(), Buffer.alloc(32)], hydraProgram);
+  const hydraGroup = [
+    meta(crank, true),
+    meta(new PublicKey("MagicVau1t999999999999999999999999999999999"), true),
+    meta(magicProgram, false),
+    meta(hydraProgram, false),
+  ];
   await send(er, await erProgram.methods.startRound()
-    .accountsStrict({ creator: creator.publicKey, room }).instruction());
+    .accountsStrict({ creator: creator.publicKey, room })
+    .remainingAccounts(useCrank ? vrfGroup : [])
+    .instruction());
+  if (useCrank) {
+    const scheduleSignature = await send(er, await erProgram.methods.scheduleCrank()
+      .accountsStrict({
+        creator: creator.publicKey, room,
+        hydra: { crank, vault: hydraGroup[1].pubkey, magicProgram, hydraProgram },
+      }).instruction());
+    t.diagnostic("ER schedule_crank transaction " + scheduleSignature);
+  }
   const started = await erProgram.account.room.fetch(room);
   assert.deepEqual(started.state, { running: {} });
   assert.equal(started.endSlot.sub(started.startSlot).toNumber(),
@@ -151,12 +180,33 @@ test("Snatchers round lifecycle with real Ephemeral Rollup delegation", {
     }).instruction());
   assert.equal((await erProgram.account.playerState.fetch(seats[0].player)).x, first.x + 1);
 
+  if (useCrank) {
+    // Hydra ticks about once per second; spawns need a fulfilled VRF roll first.
+    await waitFor("a VRF-rolled creature on the belt via the Hydra crank", async () => {
+      const current = await erProgram.account.room.fetch(room);
+      return current.conveyor.some((item) => item !== null);
+    }, 60_000);
+    const live = await erProgram.account.room.fetch(room);
+    t.diagnostic("Hydra crank and VRF live: " + live.conveyor.filter((item) => item !== null).length +
+      " belt item(s) at slot " + (await er.getSlot()));
+  }
+
   await waitFor("round deadline", async () => (await er.getSlot()) >= started.endSlot.toNumber(), 350_000);
-  const endSignature = await send(er, await erProgram.methods.endRound()
-    .accountsStrict({ payer: creator.publicKey, room })
-    .remainingAccounts(seatAccounts.map((pubkey) => ({ pubkey, isSigner: false, isWritable: true })))
-    .instruction());
-  t.diagnostic("ER end_round transaction " + endSignature);
+  // With a live crank the final tick rings the bell itself and cancels the crank.
+  await new Promise((resolve) => setTimeout(resolve, useCrank ? 5_000 : 0));
+  const atBell = await erProgram.account.room.fetch(room);
+  if (atBell.state.settling) {
+    t.diagnostic("The Hydra crank rang the bell; end_round not needed");
+  } else {
+    const endSignature = await send(er, await erProgram.methods.endRound()
+      .accountsStrict({ payer: creator.publicKey, room })
+      .remainingAccounts([
+        ...seatAccounts.map((pubkey) => meta(pubkey, true)),
+        ...(atBell.crankScheduled ? hydraGroup : []),
+      ])
+      .instruction());
+    t.diagnostic("ER end_round transaction " + endSignature);
+  }
   assert.deepEqual((await erProgram.account.room.fetch(room)).state, { settling: {} });
 
   const release = async (playerMask, baseMask, targets) => {
