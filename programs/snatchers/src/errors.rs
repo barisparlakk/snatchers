@@ -37,4 +37,18 @@ pub enum SnatchersError {
     AlreadyJoined,
     #[msg("An account counter reached its maximum")]
     CounterOverflow,
+    #[msg("Delegate every occupied player and base before delegating the room")]
+    IncompleteDelegation,
+    #[msg("The selected base has no player")]
+    EmptySeat,
+    #[msg("The validator must match the room's selected validator")]
+    InvalidValidator,
+    #[msg("Too few players have joined the room")]
+    NotEnoughPlayers,
+    #[msg("The round is not running")]
+    RoundNotRunning,
+    #[msg("The round has not reached its end slot")]
+    RoundStillRunning,
+    #[msg("Supply every writable player and base in order of occupied seat")]
+    InvalidRoomAccounts,
 }

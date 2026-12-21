@@ -1,0 +1,36 @@
+use anchor_lang::prelude::*;
+
+use crate::{
+    constants::{ms_to_slots, CONVEYOR_SPAWN_INTERVAL_MS, MIN_PLAYERS, ROUND_DURATION_MS},
+    errors::SnatchersError,
+    state::{Room, RoomState, ROOM_SEED},
+};
+
+#[derive(Accounts)]
+pub struct StartRound<'info> {
+    pub creator: Signer<'info>,
+    #[account(
+        mut,
+        seeds = [ROOM_SEED, &room.id.to_le_bytes()],
+        bump,
+        has_one = creator @ SnatchersError::NotOwner,
+        constraint = room.state == RoomState::Lobby @ SnatchersError::NotInLobby,
+        constraint = room.delegation_complete @ SnatchersError::IncompleteDelegation
+    )]
+    pub room: Box<Account<'info, Room>>,
+}
+
+pub fn handle(ctx: Context<StartRound>) -> Result<()> {
+    let room = &mut ctx.accounts.room;
+    require!(
+        room.occupied_seats().count_ones() >= u32::from(MIN_PLAYERS),
+        SnatchersError::NotEnoughPlayers
+    );
+    let now = Clock::get()?.slot;
+    let ms_per_slot = u64::from(room.ms_per_slot);
+    room.start_slot = now;
+    room.end_slot = now.saturating_add(ms_to_slots(ROUND_DURATION_MS, ms_per_slot));
+    room.next_spawn_slot = now.saturating_add(ms_to_slots(CONVEYOR_SPAWN_INTERVAL_MS, ms_per_slot));
+    room.state = RoomState::Running;
+    Ok(())
+}

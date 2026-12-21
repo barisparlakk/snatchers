@@ -21,6 +21,7 @@ custom-panic = []
 
 [dependencies]
 anchor-lang = "1.2.2"
+ephemeral-rollups-sdk = { version = "0.20.1", features = ["anchor"] }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }

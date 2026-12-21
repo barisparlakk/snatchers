@@ -1,6 +1,7 @@
 //! Snatchers game program.
 
 use anchor_lang::prelude::*;
+use ephemeral_rollups_sdk::anchor::ephemeral;
 
 pub mod constants;
 pub mod errors;
@@ -11,6 +12,7 @@ use instructions::*;
 
 declare_id!("DksrHYcu5MKkbMowXK4XRD5ZWLgSiEBTR2rnTnS9VQry");
 
+#[ephemeral]
 #[program]
 pub mod snatchers {
     use super::*;
@@ -34,5 +36,25 @@ pub mod snatchers {
 
     pub fn join_room(ctx: Context<JoinRoom>, base_idx: u8) -> Result<()> {
         instructions::join_room::handle(ctx, base_idx)
+    }
+
+    pub fn delegate_room<'info>(ctx: Context<'info, DelegateRoom<'info>>) -> Result<()> {
+        instructions::delegate::room(ctx)
+    }
+
+    pub fn delegate_player(ctx: Context<DelegatePlayer>, base_idx: u8) -> Result<()> {
+        instructions::delegate::player(ctx, base_idx)
+    }
+
+    pub fn delegate_base(ctx: Context<DelegateBase>, base_idx: u8) -> Result<()> {
+        instructions::delegate::base(ctx, base_idx)
+    }
+
+    pub fn start_round(ctx: Context<StartRound>) -> Result<()> {
+        instructions::start_round::handle(ctx)
+    }
+
+    pub fn end_round<'info>(ctx: Context<'info, EndRound<'info>>) -> Result<()> {
+        instructions::end_round::handle(ctx)
     }
 }

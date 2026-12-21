@@ -33,6 +33,25 @@ pub struct Room {
     pub creator: Pubkey,
     pub fill_with_bots: bool,
     pub ms_per_slot: u16,
+    pub validator: Pubkey,
+    pub delegated_players: u8,
+    pub delegated_bases: u8,
+    pub delegation_complete: bool,
+}
+
+impl Room {
+    pub fn occupied_seats(&self) -> u8 {
+        self.players
+            .iter()
+            .enumerate()
+            .fold(0, |seats, (index, key)| {
+                if *key == Pubkey::default() {
+                    seats
+                } else {
+                    seats | (1 << index)
+                }
+            })
+    }
 }
 
 #[derive(
