@@ -1,5 +1,6 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import type { AddressInfo } from "node:net";
+import { createServer as createRawHttpServer } from "node:http";
+import type { AddressInfo, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Keypair, LAMPORTS_PER_SOL } from "@solana/web3.js";
@@ -75,6 +76,7 @@ class InMemoryFaucetStore implements FaucetStore {
   readonly rows: FakeFaucetLogRow[] = [];
   private nextId = 1;
   failNextQuery = false;
+  failNextAttachSignature = false;
   failNextConfirm = false;
   queryCallCount = 0;
   queryHook: (() => Promise<void>) | null = null;
@@ -145,6 +147,10 @@ class InMemoryFaucetStore implements FaucetStore {
   }
 
   async attachPendingSignature(input: AttachPendingSignatureInput): Promise<void> {
+    if (this.failNextAttachSignature) {
+      this.failNextAttachSignature = false;
+      throw new Error("Simulated attachPendingSignature outage");
+    }
     const row = this.rows.find((entry) => entry.id === input.id);
     if (!row) {
       throw new Error(`Row ${input.id} not found`);
@@ -196,8 +202,10 @@ class FakeSolanaTransferClient implements SolanaTransferClient {
   readonly treasuryPubkey: string;
   balanceLamports: number;
   balanceCallCount = 0;
+  balanceDelayMs = 0;
   failBalance = false;
   hangBalance = false;
+  failPrepare = false;
   failTransfer = false;
   landThenThrow = false;
   statusAfterThrow: OnchainSignatureState = "unknown";
@@ -218,6 +226,9 @@ class FakeSolanaTransferClient implements SolanaTransferClient {
 
   async getTreasuryBalanceLamports(): Promise<number> {
     this.balanceCallCount += 1;
+    if (this.balanceDelayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, this.balanceDelayMs));
+    }
     if (this.hangBalance) {
       return new Promise<number>(() => {
         // intentionally never resolves to test RPC timeout
@@ -230,6 +241,9 @@ class FakeSolanaTransferClient implements SolanaTransferClient {
   }
 
   async prepareTransfer(recipientPubkey: string, amountLamports: number): Promise<PreparedTransfer> {
+    if (this.failPrepare) {
+      throw new Error("Simulated getLatestBlockhash failure");
+    }
     this.txCounter += 1;
     const signature = `fake_tx_sig_${this.txCounter}_${recipientPubkey.slice(0, 8)}`;
     this.preparedMeta.set(signature, { recipientPubkey, amountLamports });
@@ -668,6 +682,167 @@ describe("Faucet API", () => {
       "https://snatchers.example",
     );
     expect(solana.transfers).toHaveLength(1);
+  });
+
+  it("F1: 40 concurrent requests from distinct IPs/pubkeys with slow store all return 200 (global exempt from per-key cap)", async () => {
+    const { service, store, solana } = await startTestServer({
+      policy: {
+        lockMaxQueuePerKey: 16,
+        lockMaxTotalQueue: 256,
+        globalLimit: 200,
+        ipLimit: 5,
+        pubkeyLimit: 1,
+      },
+      initialBalanceLamports: 100 * LAMPORTS_PER_SOL,
+    });
+    store.queryHook = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+    const burners = await Promise.all(Array.from({ length: 40 }, () => randomPubkey()));
+    const results = await Promise.all(
+      burners.map((pubkey, idx) =>
+        service.requestFaucet({ pubkey, clientIp: `198.51.100.${idx + 1}` }),
+      ),
+    );
+
+    expect(results.filter((r) => r.status === 200)).toHaveLength(40);
+    expect(solana.transfers).toHaveLength(40);
+  });
+
+  it("F3: prepareTransfer, attachPendingSignature, and definitively failed tx all free quota while unknown status keeps counting", async () => {
+    const { baseUrl, solana, store } = await startTestServer({
+      policy: { ipLimit: 5, pubkeyLimit: 1 },
+    });
+
+    // 1. prepareTransfer failure -> 503 (rpc_prepare_error) -> retry succeeds (200)
+    const burner1 = await randomPubkey();
+    solana.failPrepare = true;
+    const prepFail = await fetch(`${baseUrl}/faucet`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-forwarded-for": "198.51.100.41" },
+      body: JSON.stringify({ pubkey: burner1 }),
+    });
+    expect(prepFail.status).toBe(503);
+    expect(store.rows[0]?.reject_reason).toBe("rpc_prepare_error");
+    solana.failPrepare = false;
+    const prepRetry = await fetch(`${baseUrl}/faucet`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-forwarded-for": "198.51.100.41" },
+      body: JSON.stringify({ pubkey: burner1 }),
+    });
+    expect(prepRetry.status).toBe(200);
+
+    // 2. attachPendingSignature failure -> 503 (rpc_prepare_error) -> retry succeeds (200)
+    const burner2 = await randomPubkey();
+    store.failNextAttachSignature = true;
+    const attachFail = await fetch(`${baseUrl}/faucet`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-forwarded-for": "198.51.100.42" },
+      body: JSON.stringify({ pubkey: burner2 }),
+    });
+    expect(attachFail.status).toBe(503);
+    expect(store.rows[2]?.reject_reason).toBe("rpc_prepare_error");
+    const attachRetry = await fetch(`${baseUrl}/faucet`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-forwarded-for": "198.51.100.42" },
+      body: JSON.stringify({ pubkey: burner2 }),
+    });
+    expect(attachRetry.status).toBe(200);
+
+    // 3. sendSignedTransfer throws AND getSignatureStatus is definitively "failed" -> 503 (rpc_tx_failed) -> retry succeeds (200)
+    const burner3 = await randomPubkey();
+    solana.failTransfer = true;
+    const txFailed = await fetch(`${baseUrl}/faucet`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-forwarded-for": "198.51.100.43" },
+      body: JSON.stringify({ pubkey: burner3 }),
+    });
+    expect(txFailed.status).toBe(503);
+    expect(store.rows[4]?.reject_reason).toBe("rpc_tx_failed");
+    solana.failTransfer = false;
+    const txRetry = await fetch(`${baseUrl}/faucet`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-forwarded-for": "198.51.100.43" },
+      body: JSON.stringify({ pubkey: burner3 }),
+    });
+    expect(txRetry.status).toBe(200);
+
+    // 4. sendSignedTransfer throws AND status is "unknown" -> 503 (rpc_transfer_error) -> retry is 429
+    const burner4 = await randomPubkey();
+    solana.landThenThrow = true;
+    solana.statusAfterThrow = "unknown";
+    const unknownFail = await fetch(`${baseUrl}/faucet`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-forwarded-for": "198.51.100.44" },
+      body: JSON.stringify({ pubkey: burner4 }),
+    });
+    expect(unknownFail.status).toBe(503);
+    expect(store.rows[6]?.reject_reason).toBe("rpc_transfer_error");
+    solana.landThenThrow = false;
+    const unknownRetry = await fetch(`${baseUrl}/faucet`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-forwarded-for": "198.51.100.44" },
+      body: JSON.stringify({ pubkey: burner4 }),
+    });
+    expect(unknownRetry.status).toBe(429);
+  });
+
+  it("N-a: concurrent /health calls share one in-flight RPC, log low-balance only on cache miss, and cache failures for 5s", async () => {
+    let fakeNowMs = Date.parse("2026-12-21T15:00:00.000Z");
+    const { baseUrl, solana, logger } = await startTestServer({
+      initialBalanceLamports: 1 * LAMPORTS_PER_SOL, // low balance (< 2 SOL)
+      policy: { healthCacheTtlMs: 15_000, healthErrorCacheTtlMs: 5_000 },
+      now: () => fakeNowMs,
+    });
+    solana.balanceDelayMs = 25;
+
+    // 5 concurrent /health requests -> only 1 RPC call and 1 low-balance warning
+    const burst = await Promise.all(Array.from({ length: 5 }, () => fetch(`${baseUrl}/health`)));
+    expect(burst.every((r) => r.status === 200)).toBe(true);
+    expect(solana.balanceCallCount).toBe(1);
+
+    // Another cached /health hit 5s later -> still 1 RPC call and still only 1 low-balance warning
+    fakeNowMs += 5_000;
+    const cachedHit = await fetch(`${baseUrl}/health`);
+    expect(cachedHit.status).toBe(200);
+    expect(solana.balanceCallCount).toBe(1);
+    const lowWarnings = logger.entries.filter(
+      (e) => e.level === "warn" && e.entry.event === "treasury_low_balance",
+    );
+    expect(lowWarnings).toHaveLength(1);
+
+    // Expire success cache, make RPC fail -> error cached for 5s
+    fakeNowMs += 11_000;
+    solana.balanceDelayMs = 0;
+    solana.failBalance = true;
+    const err1 = await fetch(`${baseUrl}/health`);
+    expect(err1.status).toBe(503);
+    expect(solana.balanceCallCount).toBe(2);
+
+    fakeNowMs += 2_000;
+    solana.failBalance = false; // even if RPC recovered, still within 5s error cache
+    const errCached = await fetch(`${baseUrl}/health`);
+    expect(errCached.status).toBe(503);
+    expect(solana.balanceCallCount).toBe(2);
+
+    // Past 5s error cache -> retries RPC and recovers
+    fakeNowMs += 4_000;
+    const recovered = await fetch(`${baseUrl}/health`);
+    expect(recovered.status).toBe(200);
+    expect(solana.balanceCallCount).toBe(3);
+  });
+
+  it("N-b: sendSignedTransfer outer timeout allows 2x rpcTimeoutMs for send + confirm", async () => {
+    const { baseUrl, solana } = await startTestServer({
+      policy: { rpcTimeoutMs: 60 },
+    });
+    // Takes 85ms (> 1x rpcTimeoutMs, < 2x rpcTimeoutMs) -> must succeed
+    solana.transferDelayMs = 85;
+    const res = await fetch(`${baseUrl}/faucet`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-forwarded-for": "198.51.100.91" },
+      body: JSON.stringify({ pubkey: await randomPubkey() }),
+    });
+    expect(res.status).toBe(200);
   });
 
   it("S2: prevents double pay when transfer lands then throws (status unknown -> 503 then 429, 1 transfer)", async () => {
@@ -1173,7 +1348,11 @@ describe("Faucet API", () => {
 });
 
 describe("Faucet config, keypair loader, crypto, and SupabaseFaucetStore", () => {
-  it("normalizes IPv4, IPv4-mapped IPv6, and buckets IPv6 to /64 before HMAC hashing", () => {
+  it("normalizes IPv4 (including :port), IPv4-mapped IPv6, and buckets IPv6 to /64 before HMAC hashing", () => {
+    expect(normalizeIp("203.0.113.5:54321")).toBe("203.0.113.5");
+    expect(normalizeIp("[2001:db8:85a3:1::1]:443")).toBe("2001:0db8:85a3:0001::/64");
+    expect(normalizeIp("[::ffff:203.0.113.5]:8080")).toBe("203.0.113.5");
+    expect(hashIp("203.0.113.5:54321", "salt-a")).toBe(hashIp("203.0.113.5", "salt-a"));
     expect(normalizeIp("::ffff:203.0.113.5")).toBe("203.0.113.5");
     expect(normalizeIp("::ffff:cb00:7105")).toBe("203.0.113.5");
     expect(normalizeIp("2001:db8:85a3:1::42")).toBe("2001:0db8:85a3:0001::/64");
@@ -1294,21 +1473,25 @@ describe("Faucet config, keypair loader, crypto, and SupabaseFaucetStore", () =>
         builder.or = chain("or");
         builder.gte = chain("gte");
         builder.order = chain("order");
-        builder.limit = (...args: unknown[]) => {
-          calls.push(["limit", ...args]);
-          return Promise.resolve({
-            data: [{ created_at: "2026-12-21T11:00:00.000Z" }],
-            error: null,
-          });
+        builder.limit = chain("limit");
+        builder.abortSignal = (signal: unknown) => {
+          calls.push(["abortSignal", signal instanceof AbortSignal]);
+          return builder;
         };
         builder.single = () => {
           calls.push(["single"]);
           return Promise.resolve({ data: { id: 42 }, error: null });
         };
         builder.then = (
-          onFulfilled: (value: { data: null; error: null }) => unknown,
+          onFulfilled: (value: { data: Array<{ created_at: string }> | null; error: null }) => unknown,
           onRejected?: (reason: unknown) => unknown,
-        ) => Promise.resolve({ data: null, error: null }).then(onFulfilled, onRejected);
+        ) => {
+          const isSelect = calls.some(([method]) => method === "select");
+          const payload = isSelect
+            ? { data: [{ created_at: "2026-12-21T11:00:00.000Z" }], error: null }
+            : { data: null, error: null };
+          return Promise.resolve(payload).then(onFulfilled, onRejected);
+        };
 
         return builder;
       },
@@ -1339,6 +1522,7 @@ describe("Faucet config, keypair loader, crypto, and SupabaseFaucetStore", () =>
       ["gte", "created_at", "2026-12-21T10:00:00.000Z"],
       ["order", "created_at", { ascending: false }],
       ["limit", 5],
+      ["abortSignal", true],
     ]);
     expect(recordedOps[1]?.calls).toEqual([
       ["select", "created_at"],
@@ -1347,6 +1531,7 @@ describe("Faucet config, keypair loader, crypto, and SupabaseFaucetStore", () =>
       ["gte", "created_at", "2026-12-21T10:00:00.000Z"],
       ["order", "created_at", { ascending: false }],
       ["limit", 1],
+      ["abortSignal", true],
     ]);
     expect(recordedOps[2]?.calls).toEqual([
       ["select", "created_at"],
@@ -1354,6 +1539,7 @@ describe("Faucet config, keypair loader, crypto, and SupabaseFaucetStore", () =>
       ["gte", "created_at", "2026-12-21T10:00:00.000Z"],
       ["order", "created_at", { ascending: false }],
       ["limit", 200],
+      ["abortSignal", true],
     ]);
 
     const id = await store.insertPending({
@@ -1386,6 +1572,7 @@ describe("Faucet config, keypair loader, crypto, and SupabaseFaucetStore", () =>
     expect(recordedOps[4]?.calls).toEqual([
       ["update", { tx_signature: "sig-123" }],
       ["eq", "id", 42],
+      ["abortSignal", true],
     ]);
     expect(recordedOps[5]?.calls).toEqual([
       [
@@ -1397,6 +1584,7 @@ describe("Faucet config, keypair loader, crypto, and SupabaseFaucetStore", () =>
         },
       ],
       ["eq", "id", 42],
+      ["abortSignal", true],
     ]);
     expect(recordedOps[6]?.calls).toEqual([
       [
@@ -1408,6 +1596,7 @@ describe("Faucet config, keypair loader, crypto, and SupabaseFaucetStore", () =>
         },
       ],
       ["eq", "id", 42],
+      ["abortSignal", true],
     ]);
 
     // Verify timeout fetch attaches an AbortSignal
@@ -1418,5 +1607,51 @@ describe("Faucet config, keypair loader, crypto, and SupabaseFaucetStore", () =>
     });
     await timeoutFetch("https://stub.supabase.co/rest/v1/faucet_log");
     expect(seenSignal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("F2: SupabaseFaucetStore disables GET retries and rejects hanging server within ~1.5x timeout", async () => {
+    const sockets = new Set<Socket>();
+    let requestCount = 0;
+    const hangingServer = createRawHttpServer(() => {
+      requestCount += 1;
+      // Intentionally never respond to verify timeout without PostgREST retries
+    });
+    hangingServer.on("connection", (socket) => {
+      sockets.add(socket);
+      socket.on("close", () => sockets.delete(socket));
+    });
+
+    await new Promise<void>((resolve) => hangingServer.listen(0, "127.0.0.1", () => resolve()));
+    const { port } = hangingServer.address() as AddressInfo;
+
+    try {
+      const timeoutMs = 150;
+      const store = new SupabaseFaucetStore(`http://127.0.0.1:${port}`, "stub-service-key", {
+        timeoutMs,
+      });
+
+      const startMs = Date.now();
+      await expect(
+        store.getRecentActiveClaims({
+          ipHash: "hash-hang",
+          burnerPubkey: "pubkey-hang",
+          sinceIso: "2026-12-21T10:00:00.000Z",
+          ipLimit: 5,
+          pubkeyLimit: 1,
+          globalLimit: 200,
+        }),
+      ).rejects.toThrow(/Supabase .* query failed/);
+      const elapsedMs = Date.now() - startMs;
+
+      // Must reject promptly without supabase-js 1s/2s/4s retry backoff
+      expect(elapsedMs).toBeLessThan(timeoutMs * 1.5 + 80);
+      // 3 parallel queries (ip, pubkey, global), 0 retries
+      expect(requestCount).toBeLessThanOrEqual(3);
+    } finally {
+      for (const socket of sockets) {
+        socket.destroy();
+      }
+      await new Promise<void>((resolve) => hangingServer.close(() => resolve()));
+    }
   });
 });

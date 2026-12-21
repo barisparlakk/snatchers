@@ -18,6 +18,8 @@ export const QUOTA_COUNTING_OR_FILTER =
 export const QUOTA_FREEING_FAIL_REASONS: ReadonlySet<string> = new Set([
   "insufficient_treasury_balance",
   "rpc_balance_error",
+  "rpc_prepare_error",
+  "rpc_tx_failed",
 ]);
 
 export function doesRowCountTowardQuota(
@@ -109,26 +111,30 @@ export interface SupabaseFaucetStoreOptions {
 
 export class SupabaseFaucetStore implements FaucetStore {
   private readonly client: SupabaseClient<Database>;
+  private readonly timeoutMs: number;
 
   constructor(
     supabaseUrl: string,
     serviceRoleKey: string,
     options: SupabaseFaucetStoreOptions = {},
   ) {
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_STORE_TIMEOUT_MS;
     if (options.client) {
       this.client = options.client;
       return;
     }
 
-    const timeoutMs = options.timeoutMs ?? DEFAULT_STORE_TIMEOUT_MS;
     this.client = createClient<Database>(supabaseUrl, serviceRoleKey, {
+      db: {
+        retry: false,
+      },
       auth: {
         persistSession: false,
         autoRefreshToken: false,
         detectSessionInUrl: false,
       },
       global: {
-        fetch: createTimeoutFetch(timeoutMs),
+        fetch: createTimeoutFetch(this.timeoutMs),
       },
     });
   }
@@ -142,7 +148,8 @@ export class SupabaseFaucetStore implements FaucetStore {
         .or(QUOTA_COUNTING_OR_FILTER)
         .gte("created_at", query.sinceIso)
         .order("created_at", { ascending: false })
-        .limit(query.ipLimit),
+        .limit(query.ipLimit)
+        .abortSignal(AbortSignal.timeout(this.timeoutMs)),
       this.client
         .from("faucet_log")
         .select("created_at")
@@ -150,14 +157,16 @@ export class SupabaseFaucetStore implements FaucetStore {
         .or(QUOTA_COUNTING_OR_FILTER)
         .gte("created_at", query.sinceIso)
         .order("created_at", { ascending: false })
-        .limit(query.pubkeyLimit),
+        .limit(query.pubkeyLimit)
+        .abortSignal(AbortSignal.timeout(this.timeoutMs)),
       this.client
         .from("faucet_log")
         .select("created_at")
         .or(QUOTA_COUNTING_OR_FILTER)
         .gte("created_at", query.sinceIso)
         .order("created_at", { ascending: false })
-        .limit(query.globalLimit),
+        .limit(query.globalLimit)
+        .abortSignal(AbortSignal.timeout(this.timeoutMs)),
     ]);
 
     if (ipResult.error) {
@@ -194,6 +203,7 @@ export class SupabaseFaucetStore implements FaucetStore {
         created_at: input.createdAtIso,
       })
       .select("id")
+      .abortSignal(AbortSignal.timeout(this.timeoutMs))
       .single();
 
     if (error || !data) {
@@ -208,7 +218,8 @@ export class SupabaseFaucetStore implements FaucetStore {
       .update({
         tx_signature: input.txSignature,
       })
-      .eq("id", input.id);
+      .eq("id", input.id)
+      .abortSignal(AbortSignal.timeout(this.timeoutMs));
 
     if (error) {
       throw new Error(`Supabase attachPendingSignature failed: ${error.message}`);
@@ -223,7 +234,8 @@ export class SupabaseFaucetStore implements FaucetStore {
         tx_signature: input.txSignature,
         treasury_balance_lamports: input.treasuryBalanceLamports,
       })
-      .eq("id", input.id);
+      .eq("id", input.id)
+      .abortSignal(AbortSignal.timeout(this.timeoutMs));
 
     if (error) {
       throw new Error(`Supabase markConfirmed failed: ${error.message}`);
@@ -238,7 +250,8 @@ export class SupabaseFaucetStore implements FaucetStore {
         reject_reason: input.rejectReason,
         treasury_balance_lamports: input.treasuryBalanceLamports,
       })
-      .eq("id", input.id);
+      .eq("id", input.id)
+      .abortSignal(AbortSignal.timeout(this.timeoutMs));
 
     if (error) {
       throw new Error(`Supabase markFailed failed: ${error.message}`);
@@ -246,14 +259,17 @@ export class SupabaseFaucetStore implements FaucetStore {
   }
 
   async insertRejected(input: InsertRejectedInput): Promise<void> {
-    const { error } = await this.client.from("faucet_log").insert({
-      burner_pubkey: input.burnerPubkey,
-      amount_lamports: input.amountLamports,
-      ip_hash: input.ipHash,
-      status: "rejected",
-      reject_reason: input.rejectReason,
-      created_at: input.createdAtIso,
-    });
+    const { error } = await this.client
+      .from("faucet_log")
+      .insert({
+        burner_pubkey: input.burnerPubkey,
+        amount_lamports: input.amountLamports,
+        ip_hash: input.ipHash,
+        status: "rejected",
+        reject_reason: input.rejectReason,
+        created_at: input.createdAtIso,
+      })
+      .abortSignal(AbortSignal.timeout(this.timeoutMs));
 
     if (error) {
       throw new Error(`Supabase insertRejected failed: ${error.message}`);

@@ -17,6 +17,7 @@ export {
   DEFAULT_FEE_BUFFER_LAMPORTS,
   DEFAULT_GLOBAL_LIMIT,
   DEFAULT_HEALTH_CACHE_TTL_MS,
+  DEFAULT_HEALTH_ERROR_CACHE_TTL_MS,
   DEFAULT_IP_LIMIT,
   DEFAULT_LOCK_MAX_QUEUE_PER_KEY,
   DEFAULT_LOCK_MAX_TOTAL_QUEUE,
@@ -51,6 +52,7 @@ export {
   type FaucetRequestResult,
   type FaucetServiceDeps,
   type HealthResult,
+  type KeyedLockAcquireOptions,
 } from "./service.js";
 export {
   Web3SolanaTransferClient,

@@ -73,14 +73,14 @@ Rate limits are enforced against `public.faucet_log` using a rolling window over
 - **Default per-IP-hash limit:** `5` requests per window
 - **Default per-pubkey limit:** `1` request per window
 - **Default global limit:** `200` requests per window across all callers (`FAUCET_GLOBAL_LIMIT`)
-- **Double-pay protection:** Transfers are signed before broadcast and the signature is written to the `pending` row. If send/confirm throws (e.g., confirmation timeout), the service checks `getSignatureStatuses` before marking the row failed; if the transaction landed, it marks `confirmed` and returns `200`. Otherwise `rpc_transfer_error` rows continue to count toward IP, pubkey, and global quota—only pre-send failures (`insufficient_treasury_balance` and `rpc_balance_error`) free quota.
-- **DB/RPC flood protection:** An in-memory per-IP-hash token bucket and rate-limit cache sit in front of Supabase, at most one `rejected` row is written per key per window, lock queues are bounded (`503` past cap), and `/health` caches treasury balance for 15 s.
+- **Double-pay protection:** Transfers are signed before broadcast and the signature is written to the `pending` row. If send/confirm throws (e.g., confirmation timeout), the service checks `getSignatureStatuses` before marking the row failed; if the transaction landed, it marks `confirmed` and returns `200`. If it landed with an onchain error (`rpc_tx_failed`) or failed before broadcast (`insufficient_treasury_balance`, `rpc_balance_error`, `rpc_prepare_error`), quota is freed. Only ambiguous `rpc_transfer_error` rows (status `unknown`) continue to count toward IP, pubkey, and global quota.
+- **DB/RPC flood protection:** An in-memory per-IP-hash token bucket and rate-limit cache sit in front of Supabase, at most one `rejected` row is written per key per window, lock queues are bounded (`503` past cap), and `/health` shares a single in-flight RPC fetch while caching balances for 15 s (and errors for 5 s).
 - **Client IP trust (`FAUCET_CLIENT_IP_SOURCE`):** Only the configured source is trusted; all other forwarding headers are ignored:
   - `socket` (default): `req.socket.remoteAddress` (ignores all proxy headers)
-  - `cf-connecting-ip`: reads only `CF-Connecting-IP`
-  - `fly-client-ip`: reads only `Fly-Client-IP`
+  - `cf-connecting-ip`: reads only `CF-Connecting-IP` (**safe only when the origin cannot be reached except through Cloudflare**)
+  - `fly-client-ip`: reads only `Fly-Client-IP` (**safe only when the origin cannot be reached except through Fly.io's proxy**)
   - `xff:<n>`: reads only `X-Forwarded-For`, taking the entry `n` hops from the right (`n >= 1`, e.g. `xff:1` for one trusted reverse proxy)
-- **IP privacy & IPv6 bucketing:** IPv4-mapped IPv6 addresses (`::ffff:x.x.x.x`) are unwrapped to IPv4, IPv6 addresses are bucketed to their `/64` prefix, and all addresses are hashed with `HMAC-SHA256(FAUCET_IP_HASH_SALT, normalized)`. Raw IPs are never stored or logged.
+- **IP privacy & IPv6 bucketing:** Optional `:port` suffixes are stripped from IPv4/bracketed IPv6 addresses, IPv4-mapped IPv6 addresses (`::ffff:x.x.x.x`) are unwrapped to IPv4, IPv6 addresses are bucketed to their `/64` prefix, and all addresses are hashed with `HMAC-SHA256(FAUCET_IP_HASH_SALT, normalized)`. Raw IPs are never stored or logged.
 
 ## Low-Balance Alerting
 
@@ -116,6 +116,7 @@ Whenever the treasury balance drops below `FAUCET_LOW_BALANCE_LAMPORTS` (default
 | `FAUCET_ALERT_WEBHOOK_URL` | _(unset)_ | Optional HTTP(S) webhook URL for low-balance alerts. |
 | `FAUCET_ALERT_COOLDOWN_SEC` | `300` | Minimum seconds between successful webhook alerts. |
 | `FAUCET_HEALTH_CACHE_TTL_MS` | `15000` | Cache TTL in ms for `GET /health` balance reads. |
+| `FAUCET_HEALTH_ERROR_CACHE_TTL_MS` | `5000` | Cache TTL in ms for `GET /health` RPC errors. |
 | `FAUCET_STORE_TIMEOUT_MS` | `5000` | Timeout in ms for Supabase HTTP requests. |
 | `FAUCET_RPC_TIMEOUT_MS` | `15000` | Timeout in ms for Solana RPC operations. |
 | `FAUCET_LOCK_MAX_QUEUE_PER_KEY` | `16` | Max queued requests per lock key before shedding with `503`. |

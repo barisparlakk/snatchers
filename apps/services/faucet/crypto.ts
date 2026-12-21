@@ -97,6 +97,7 @@ function expandIpv6Groups(ipv6: string): number[] | null {
 
 /**
  * Normalizes a raw IP address before hashing:
+ * - Strips optional ":port" suffixes on IPv4 or bracketed IPv6 addresses
  * - Strips IPv6 zone identifiers (e.g. "%eth0")
  * - Unwraps IPv4-mapped IPv6 addresses (::ffff:a.b.c.d or ::ffff:xxxx:yyyy) to IPv4
  * - Buckets all other IPv6 addresses to their /64 network prefix so rotating host
@@ -108,9 +109,24 @@ export function normalizeIp(rawIp: string): string {
     return "unknown";
   }
 
-  // Strip optional brackets ([::1]) and IPv6 zone index (%eth0)
-  const unwrapped =
-    trimmed.startsWith("[") && trimmed.endsWith("]") ? trimmed.slice(1, -1) : trimmed;
+  // Strip optional bracketed IPv6 + optional ":port" (e.g. "[::1]:443" or "[::1]")
+  let unwrapped = trimmed;
+  if (unwrapped.startsWith("[")) {
+    const closeBracket = unwrapped.indexOf("]");
+    if (closeBracket > 1) {
+      const rest = unwrapped.slice(closeBracket + 1);
+      if (rest.length === 0 || /^:\d+$/.test(rest)) {
+        unwrapped = unwrapped.slice(1, closeBracket);
+      }
+    }
+  } else {
+    // Strip optional ":port" suffix from IPv4 (e.g. "203.0.113.5:54321")
+    const ipv4WithPort = /^(\d{1,3}(?:\.\d{1,3}){3}):\d+$/.exec(unwrapped);
+    if (ipv4WithPort?.[1] && isIP(ipv4WithPort[1]) === 4) {
+      unwrapped = ipv4WithPort[1];
+    }
+  }
+
   const zoneIdx = unwrapped.indexOf("%");
   const candidate = zoneIdx >= 0 ? unwrapped.slice(0, zoneIdx) : unwrapped;
 

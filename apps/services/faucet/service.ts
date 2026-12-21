@@ -1,6 +1,6 @@
 import { LAMPORTS_PER_SOL } from "@solana/web3.js";
 import { LowBalanceAlertMonitor, jsonLogger, type Logger } from "./alerts.js";
-import type { FaucetPolicyConfig } from "./config.js";
+import { DEFAULT_HEALTH_ERROR_CACHE_TTL_MS, type FaucetPolicyConfig } from "./config.js";
 import { hashIp, parseCanonicalPubkey } from "./crypto.js";
 import type { PreparedTransfer, SolanaTransferClient } from "./solana.js";
 import type { FaucetStore } from "./store.js";
@@ -54,6 +54,11 @@ export class LockQueueFullError extends Error {
   }
 }
 
+export interface KeyedLockAcquireOptions {
+  enforcePerKeyCap?: boolean;
+  countTowardTotal?: boolean;
+}
+
 export class KeyedLock {
   private readonly tails = new Map<string, Promise<void>>();
   private readonly keyCounts = new Map<string, number>();
@@ -66,14 +71,23 @@ export class KeyedLock {
     this.maxTotalQueue = options.maxTotalQueue;
   }
 
-  async acquire(key: string): Promise<() => void> {
+  async acquire(key: string, options: KeyedLockAcquireOptions = {}): Promise<() => void> {
+    const enforcePerKeyCap = options.enforcePerKeyCap ?? true;
+    const countTowardTotal = options.countTowardTotal ?? true;
     const currentKeyCount = this.keyCounts.get(key) ?? 0;
-    if (currentKeyCount >= this.maxQueuePerKey || this.totalCount >= this.maxTotalQueue) {
+
+    if (
+      (enforcePerKeyCap && currentKeyCount >= this.maxQueuePerKey) ||
+      (countTowardTotal && this.totalCount >= this.maxTotalQueue) ||
+      (!enforcePerKeyCap && currentKeyCount >= this.maxTotalQueue)
+    ) {
       throw new LockQueueFullError(key);
     }
 
     this.keyCounts.set(key, currentKeyCount + 1);
-    this.totalCount += 1;
+    if (countTowardTotal) {
+      this.totalCount += 1;
+    }
 
     const previous = this.tails.get(key) ?? Promise.resolve();
     let release!: () => void;
@@ -92,7 +106,9 @@ export class KeyedLock {
       }
       released = true;
       release();
-      this.totalCount = Math.max(0, this.totalCount - 1);
+      if (countTowardTotal) {
+        this.totalCount = Math.max(0, this.totalCount - 1);
+      }
       const nextCount = (this.keyCounts.get(key) ?? 1) - 1;
       if (nextCount <= 0) {
         this.keyCounts.delete(key);
@@ -208,7 +224,13 @@ export class FaucetService {
   private readonly ipTokenBucket: InMemoryIpTokenBucket;
   private readonly rateLimitCache = new Map<string, number>();
   private readonly rejectedLogWindow = new Map<string, number>();
-  private cachedHealthBalance: { balanceLamports: number; fetchedAtMs: number } | null = null;
+  private cachedHealth:
+    | { ok: true; balanceLamports: number; fetchedAtMs: number }
+    | { ok: false; fetchedAtMs: number }
+    | null = null;
+  private healthFetchInFlight: Promise<
+    { ok: true; balanceLamports: number } | { ok: false }
+  > | null = null;
 
   constructor(deps: FaucetServiceDeps) {
     this.config = deps.config;
@@ -306,14 +328,24 @@ export class FaucetService {
     let rateLimited: { retryAfterSec: number; reason: string } | null = null;
 
     // Acquire locks in a fixed global order (ip -> pk -> global) to avoid deadlocks
-    // while shedding single-IP floods at the per-IP queue cap before reaching global.
+    // while shedding single-IP floods at the per-IP queue cap. The shared "global" lock
+    // is exempt from lockMaxQueuePerKey and bounded only by lockMaxTotalQueue.
     let releaseIpLock: (() => void) | undefined;
     let releasePkLock: (() => void) | undefined;
     let releaseGlobalLock: (() => void) | undefined;
     try {
-      releaseIpLock = await this.lock.acquire(`ip:${ipHash}`);
-      releasePkLock = await this.lock.acquire(`pk:${burnerPubkey}`);
-      releaseGlobalLock = await this.lock.acquire("global");
+      releaseIpLock = await this.lock.acquire(`ip:${ipHash}`, {
+        enforcePerKeyCap: true,
+        countTowardTotal: true,
+      });
+      releasePkLock = await this.lock.acquire(`pk:${burnerPubkey}`, {
+        enforcePerKeyCap: true,
+        countTowardTotal: false,
+      });
+      releaseGlobalLock = await this.lock.acquire("global", {
+        enforcePerKeyCap: false,
+        countTowardTotal: false,
+      });
     } catch (err) {
       releaseGlobalLock?.();
       releasePkLock?.();
@@ -461,7 +493,7 @@ export class FaucetService {
         this.config.rpcTimeoutMs,
         "getTreasuryBalanceLamports",
       );
-      this.cachedHealthBalance = { balanceLamports: preBalanceLamports, fetchedAtMs: this.now() };
+      this.cachedHealth = { ok: true, balanceLamports: preBalanceLamports, fetchedAtMs: this.now() };
     } catch (err) {
       this.logger.error({
         event: "faucet_rpc_balance_failed",
@@ -498,7 +530,8 @@ export class FaucetService {
         burnerPubkey,
         error: err instanceof Error ? err.message : String(err),
       });
-      await this.safeMarkFailed(pendingId, "rpc_transfer_error", preBalanceLamports);
+      // Nothing was broadcast; free quota so transient devnet blockhash/RPC blips do not lock out guests.
+      await this.safeMarkFailed(pendingId, "rpc_prepare_error", preBalanceLamports);
       return { status: 503, body: { error: "unavailable" } };
     }
 
@@ -513,15 +546,18 @@ export class FaucetService {
         burnerPubkey,
         error: err instanceof Error ? err.message : String(err),
       });
-      await this.safeMarkFailed(pendingId, "rpc_transfer_error", preBalanceLamports);
+      // Aborted before broadcast; free quota.
+      await this.safeMarkFailed(pendingId, "rpc_prepare_error", preBalanceLamports);
       return { status: 503, body: { error: "unavailable" } };
     }
 
     let signature: string;
     try {
+      // sendSignedTransfer performs both sendRawTransaction and confirmTransaction,
+      // so give the outer guard 2x rpcTimeoutMs.
       signature = await withTimeout(
         this.solana.sendSignedTransfer(prepared),
-        this.config.rpcTimeoutMs,
+        this.config.rpcTimeoutMs * 2,
         "sendSignedTransfer",
       );
     } catch (err) {
@@ -549,9 +585,12 @@ export class FaucetService {
 
       if (onchainState === "confirmed") {
         signature = prepared.signature;
+      } else if (onchainState === "failed") {
+        // Confirmed onchain with an error (no lamports moved) -> safe to free quota.
+        await this.safeMarkFailed(pendingId, "rpc_tx_failed", preBalanceLamports);
+        return { status: 503, body: { error: "unavailable" } };
       } else {
-        // Keep rpc_transfer_error rows counting toward IP + pubkey + global quota
-        // so a landed transaction whose status was temporarily unknown cannot double-pay.
+        // Status is unknown (transaction may still land) -> keep counting toward quota.
         await this.safeMarkFailed(pendingId, "rpc_transfer_error", preBalanceLamports);
         return { status: 503, body: { error: "unavailable" } };
       }
@@ -570,7 +609,7 @@ export class FaucetService {
         error: err instanceof Error ? err.message : String(err),
       });
     }
-    this.cachedHealthBalance = { balanceLamports: postBalanceLamports, fetchedAtMs: this.now() };
+    this.cachedHealth = { ok: true, balanceLamports: postBalanceLamports, fetchedAtMs: this.now() };
 
     try {
       await this.store.markConfirmed({
@@ -607,51 +646,8 @@ export class FaucetService {
     };
   }
 
-  async getHealth(): Promise<HealthResult> {
-    try {
-      const nowMs = this.now();
-      let balanceLamports: number;
-
-      if (
-        this.cachedHealthBalance !== null &&
-        this.config.healthCacheTtlMs > 0 &&
-        nowMs - this.cachedHealthBalance.fetchedAtMs < this.config.healthCacheTtlMs
-      ) {
-        balanceLamports = this.cachedHealthBalance.balanceLamports;
-      } else {
-        balanceLamports = await withTimeout(
-          this.solana.getTreasuryBalanceLamports(),
-          this.config.rpcTimeoutMs,
-          "getTreasuryBalanceLamports",
-        );
-        this.cachedHealthBalance = { balanceLamports, fetchedAtMs: nowMs };
-      }
-
-      const minRequiredLamports = this.getMinRequiredTreasuryLamports();
-      const ok = balanceLamports >= minRequiredLamports;
-      const lowBalance = balanceLamports < this.config.lowBalanceThresholdLamports;
-
-      if (lowBalance) {
-        this.alertMonitor.check(this.solana.treasuryPubkey, balanceLamports);
-      }
-
-      return {
-        status: ok ? 200 : 503,
-        body: {
-          ok,
-          treasuryPubkey: this.solana.treasuryPubkey,
-          treasuryBalanceLamports: balanceLamports,
-          treasuryBalanceSol: balanceLamports / LAMPORTS_PER_SOL,
-          lowBalance,
-          lowBalanceThresholdLamports: this.config.lowBalanceThresholdLamports,
-          amountLamports: this.config.amountLamports,
-        },
-      };
-    } catch (err) {
-      this.logger.error({
-        event: "faucet_health_rpc_failed",
-        error: err instanceof Error ? err.message : String(err),
-      });
+  private buildHealthResult(balanceLamports: number | null): HealthResult {
+    if (balanceLamports === null) {
       return {
         status: 503,
         body: {
@@ -665,6 +661,68 @@ export class FaucetService {
         },
       };
     }
+
+    const minRequiredLamports = this.getMinRequiredTreasuryLamports();
+    const ok = balanceLamports >= minRequiredLamports;
+    const lowBalance = balanceLamports < this.config.lowBalanceThresholdLamports;
+
+    return {
+      status: ok ? 200 : 503,
+      body: {
+        ok,
+        treasuryPubkey: this.solana.treasuryPubkey,
+        treasuryBalanceLamports: balanceLamports,
+        treasuryBalanceSol: balanceLamports / LAMPORTS_PER_SOL,
+        lowBalance,
+        lowBalanceThresholdLamports: this.config.lowBalanceThresholdLamports,
+        amountLamports: this.config.amountLamports,
+      },
+    };
+  }
+
+  async getHealth(): Promise<HealthResult> {
+    const nowMs = this.now();
+    const errorCacheTtlMs =
+      this.config.healthErrorCacheTtlMs ?? DEFAULT_HEALTH_ERROR_CACHE_TTL_MS;
+
+    if (this.cachedHealth !== null) {
+      const ttlMs = this.cachedHealth.ok ? this.config.healthCacheTtlMs : errorCacheTtlMs;
+      if (ttlMs > 0 && nowMs - this.cachedHealth.fetchedAtMs < ttlMs) {
+        return this.buildHealthResult(
+          this.cachedHealth.ok ? this.cachedHealth.balanceLamports : null,
+        );
+      }
+    }
+
+    // Deduplicate concurrent /health requests onto a single in-flight RPC fetch.
+    if (this.healthFetchInFlight === null) {
+      this.healthFetchInFlight = withTimeout(
+        this.solana.getTreasuryBalanceLamports(),
+        this.config.rpcTimeoutMs,
+        "getTreasuryBalanceLamports",
+      )
+        .then((balanceLamports) => {
+          this.cachedHealth = { ok: true, balanceLamports, fetchedAtMs: this.now() };
+          if (balanceLamports < this.config.lowBalanceThresholdLamports) {
+            this.alertMonitor.check(this.solana.treasuryPubkey, balanceLamports);
+          }
+          return { ok: true as const, balanceLamports };
+        })
+        .catch((err) => {
+          this.logger.error({
+            event: "faucet_health_rpc_failed",
+            error: err instanceof Error ? err.message : String(err),
+          });
+          this.cachedHealth = { ok: false, fetchedAtMs: this.now() };
+          return { ok: false as const };
+        })
+        .finally(() => {
+          this.healthFetchInFlight = null;
+        });
+    }
+
+    const result = await this.healthFetchInFlight;
+    return this.buildHealthResult(result.ok ? result.balanceLamports : null);
   }
 
   private async safeMarkFailed(

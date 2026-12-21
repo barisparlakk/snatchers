@@ -11,6 +11,7 @@ export const DEFAULT_GLOBAL_LIMIT = 200; // max 200 drips across all callers per
 export const DEFAULT_LOW_BALANCE_LAMPORTS = 2_000_000_000; // 2 SOL
 export const DEFAULT_ALERT_COOLDOWN_SEC = 300; // 5 minutes
 export const DEFAULT_HEALTH_CACHE_TTL_MS = 15_000; // 15 seconds
+export const DEFAULT_HEALTH_ERROR_CACHE_TTL_MS = 5_000; // 5 seconds
 export const DEFAULT_STORE_TIMEOUT_MS = 5_000; // 5 seconds
 export const DEFAULT_RPC_TIMEOUT_MS = 15_000; // 15 seconds
 export const DEFAULT_LOCK_MAX_QUEUE_PER_KEY = 16;
@@ -39,6 +40,7 @@ export interface FaucetPolicyConfig {
   alertWebhookUrl: string | null;
   alertCooldownSec: number;
   healthCacheTtlMs: number;
+  healthErrorCacheTtlMs?: number;
   rpcTimeoutMs: number;
   lockMaxQueuePerKey: number;
   lockMaxTotalQueue: number;
@@ -247,6 +249,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): FaucetServerCo
       env,
       "FAUCET_HEALTH_CACHE_TTL_MS",
       DEFAULT_HEALTH_CACHE_TTL_MS,
+    ),
+    healthErrorCacheTtlMs: parseNonNegativeInt(
+      env,
+      "FAUCET_HEALTH_ERROR_CACHE_TTL_MS",
+      DEFAULT_HEALTH_ERROR_CACHE_TTL_MS,
     ),
     storeTimeoutMs: parsePositiveInt(env, "FAUCET_STORE_TIMEOUT_MS", DEFAULT_STORE_TIMEOUT_MS),
     rpcTimeoutMs: parsePositiveInt(env, "FAUCET_RPC_TIMEOUT_MS", DEFAULT_RPC_TIMEOUT_MS),
