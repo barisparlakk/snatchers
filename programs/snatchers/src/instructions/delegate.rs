@@ -2,20 +2,26 @@ use anchor_lang::prelude::*;
 use ephemeral_rollups_sdk::{anchor::delegate, cpi::DelegateConfig};
 
 use crate::{
-    constants::MIN_PLAYERS,
+    constants::{DEVNET_MS_PER_SLOT, MIN_PLAYERS},
     errors::SnatchersError,
     state::{Room, RoomState, BASE_SEED, PLAYER_SEED, ROOM_SEED},
 };
 
 pub const LOBBY_DELEGATION_TIMEOUT_SECONDS: i64 = 120;
 
-/// Slot durations of the public rollups. A room delegated to one of these validators must
-/// declare the matching value, because timers and movement limits are derived from it.
-/// Other validators (a local rollup) keep the creator's value.
-const VALIDATOR_MS_PER_SLOT: [(Pubkey, u16); 1] = [
+/// The only validators a room can be delegated to, because the validator decides what is
+/// committed to L1. All of them run 10 ms slots, and timers and movement limits depend on that.
+const PUBLIC_VALIDATORS: [Pubkey; 3] = [
     // devnet-eu.magicblock.app
-    (pubkey!("MEUGGrYPxKk17hCr7wpT6s8dtNokZj5U2L57vjYMS8e"), 10),
+    pubkey!("MEUGGrYPxKk17hCr7wpT6s8dtNokZj5U2L57vjYMS8e"),
+    // devnet-us.magicblock.app
+    pubkey!("MUS3hc9TCw4cGC12vHNoYcCGzJG1txjgQLZWVoeNHNd"),
+    // devnet-as.magicblock.app
+    pubkey!("MAS1Dt9qreoRMQ14YQuhg8UTZMMzDdKhmkZMECCzk57"),
 ];
+/// The local rollup's keypair is public, so a deployed build must never accept it.
+#[cfg(feature = "local-validator")]
+const LOCAL_VALIDATOR: Pubkey = pubkey!("mAGicPQYBMvcYveUZA5F5UNNwyHvfYh5xkLS2Fr1mev");
 
 #[delegate]
 #[derive(Accounts)]
@@ -143,20 +149,7 @@ fn seal_roster(room: &mut Room, validator: Pubkey) -> Result<DelegateConfig> {
         room.occupied_seats().count_ones() >= u32::from(MIN_PLAYERS),
         SnatchersError::NotEnoughPlayers
     );
-    require!(
-        validator != Pubkey::default(),
-        SnatchersError::InvalidValidator
-    );
-    if let Some((_, ms_per_slot)) = VALIDATOR_MS_PER_SLOT
-        .iter()
-        .find(|(key, _)| *key == validator)
-    {
-        require_eq!(
-            room.ms_per_slot,
-            *ms_per_slot,
-            SnatchersError::SlotDurationMismatch
-        );
-    }
+    require_known_validator(room, validator)?;
     let now = Clock::get()?.unix_timestamp;
     if !room.roster_sealed() {
         room.validator = validator;
@@ -172,4 +165,21 @@ fn seal_roster(room: &mut Room, validator: Pubkey) -> Result<DelegateConfig> {
         validator: Some(validator),
         ..DelegateConfig::default()
     })
+}
+
+fn require_known_validator(room: &Room, validator: Pubkey) -> Result<()> {
+    #[cfg(feature = "local-validator")]
+    if validator == LOCAL_VALIDATOR {
+        return Ok(());
+    }
+    require!(
+        PUBLIC_VALIDATORS.contains(&validator),
+        SnatchersError::InvalidValidator
+    );
+    require_eq!(
+        u64::from(room.ms_per_slot),
+        DEVNET_MS_PER_SLOT,
+        SnatchersError::SlotDurationMismatch
+    );
+    Ok(())
 }
