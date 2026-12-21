@@ -95,6 +95,7 @@ export class ConnectionManager {
   private readonly erConnections: Connection[];
   private activeL1Index = 0;
   private activeErIndex = 0;
+  private readonly erChangeListeners = new Set<(connection: Connection) => void>();
 
   constructor(config: ConnectionManagerConfig = {}) {
     this.commitment = config.commitment ?? "confirmed";
@@ -175,7 +176,7 @@ export class ConnectionManager {
 
   /** Rotates the active ER endpoint to the next entry in the ordered fallback list. */
   rotateEr(): Connection {
-    this.activeErIndex = (this.activeErIndex + 1) % this.erConnections.length;
+    this.setActiveEr((this.activeErIndex + 1) % this.erConnections.length);
     return this.er;
   }
 
@@ -208,11 +209,24 @@ export class ConnectionManager {
       this.erConnections,
       this.erEndpoints,
       this.activeErIndex,
-      (nextIndex) => {
-        this.activeErIndex = nextIndex;
-      },
+      (nextIndex) => this.setActiveEr(nextIndex),
       fn,
     );
+  }
+
+  /**
+   * Calls `listener` whenever another ER endpoint becomes active. WebSocket subscriptions stay on
+   * the endpoint they were opened on, so `subscribeRoom` uses this to move them.
+   */
+  onErChange(listener: (connection: Connection) => void): () => void {
+    this.erChangeListeners.add(listener);
+    return () => this.erChangeListeners.delete(listener);
+  }
+
+  private setActiveEr(index: number): void {
+    if (index === this.activeErIndex) return;
+    this.activeErIndex = index;
+    for (const listener of [...this.erChangeListeners]) listener(this.er);
   }
 
   private async runWithFallback<T, E>(
