@@ -1,8 +1,8 @@
-export default function HomePage() {
+export default function Home() {
   return (
     <main>
       <h1>Snatchers</h1>
-      <p>Landing page placeholder.</p>
+      <p>If you carry it home, it&apos;s yours. Onchain.</p>
     </main>
   );
 }

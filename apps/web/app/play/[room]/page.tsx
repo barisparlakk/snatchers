@@ -1,11 +1,10 @@
-type Props = { params: Promise<{ room: string }> };
+import { PlayClient } from "./PlayClient";
 
-export default async function PlayPage({ params }: Props) {
+interface PlayPageProps {
+  params: Promise<{ room: string }>;
+}
+
+export default async function PlayPage({ params }: PlayPageProps) {
   const { room } = await params;
-  return (
-    <main>
-      <h1>Room {room}</h1>
-      <p>Game placeholder.</p>
-    </main>
-  );
+  return <PlayClient roomId={room} />;
 }

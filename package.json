@@ -2,32 +2,28 @@
   "name": "snatchers",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@12.30.1",
+  "packageManager": "pnpm@10.34.9",
   "engines": {
-    "node": ">=24"
+    "node": ">=24",
+    "pnpm": ">=10"
   },
   "scripts": {
-    "build": "pnpm build:ts && pnpm build:program:if-available",
-    "build:ts": "pnpm -r run build",
+    "build": "pnpm -r --filter \"./apps/*\" --filter \"./packages/*\" build",
+    "dev": "pnpm -F web dev",
+    "lint": "eslint apps packages",
+    "test": "vitest run --passWithNoTests",
+    "codegen": "pnpm -F shared codegen",
+    "typecheck": "pnpm -r --filter \"./apps/*\" --filter \"./packages/*\" typecheck",
     "build:program": "anchor build --tools-version v1.52 --arch v0",
-    "build:program:if-available": "if command -v anchor >/dev/null 2>&1; then pnpm build:program; else echo 'anchor not on PATH: skipped program build (run pnpm build:program)'; fi",
-    "test": "pnpm test:ts && pnpm test:program",
-    "test:ts": "pnpm -r run test",
     "test:program": "cargo test --workspace",
-    "lint": "pnpm lint:ts && pnpm lint:rust",
-    "lint:ts": "eslint . && prettier --check .",
-    "lint:rust": "cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings",
-    "format": "prettier --write . && cargo fmt --all",
-    "codegen": "pnpm --filter @snatchers/shared run codegen"
+    "lint:rust": "cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@next/eslint-plugin-next": "^16.5.3",
-    "@types/node": "^24.10.0",
+    "@types/node": "^24.19.5",
     "eslint": "^10.17.0",
-    "eslint-config-prettier": "^10.2.0",
     "globals": "^17.15.0",
-    "prettier": "^3.10.3",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.76.0",
     "vitest": "^5.1.2"

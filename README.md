@@ -45,7 +45,7 @@ Tool versions (pinned in `.nvmrc`, `package.json`, `rust-toolchain.toml` and `An
 | Tool | Version |
 |---|---|
 | Node | 24 LTS |
-| pnpm | 12.30.1 (via `corepack enable`) |
+| pnpm | 10.34.9 (via `corepack enable`) |
 | Rust | 1.89.0 (installed by `rust-toolchain.toml`) |
 | Solana CLI (Agave) | 3.1.10 |
 | Anchor CLI | 1.2.2 (`avm install 1.2.2 && avm use 1.2.2`) |
@@ -53,11 +53,16 @@ Tool versions (pinned in `.nvmrc`, `package.json`, `rust-toolchain.toml` and `An
 ```bash
 corepack enable
 pnpm install
-pnpm build          # TS packages + web; also builds the program if `anchor` is on PATH
+pnpm build          # TS packages + web
+pnpm lint           # ESLint
+pnpm test           # vitest
+pnpm codegen        # game-config.json -> packages/shared/src/constants.ts
+pnpm dev            # web app on http://localhost:3000 (game at /play/<room>)
+
+# program (needs Solana + Anchor on PATH)
 pnpm build:program  # anchor build --tools-version v1.52 --arch v0
-pnpm lint           # ESLint + Prettier, cargo fmt --check + clippy
-pnpm test           # vitest smoke tests + cargo test (no validator needed)
-pnpm codegen        # shared codegen (stub for now)
+pnpm lint:rust      # cargo fmt --check + clippy
+pnpm test:program   # cargo test (no validator needed)
 ```
 
 `pnpm build:program` pins platform-tools v1.52 and SBPF v0 (the defaults of Agave 3.1.10).

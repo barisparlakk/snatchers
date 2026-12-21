@@ -1,5 +1,6 @@
 [workspace]
 members = ["programs/*"]
+exclude = ["reference", "spikes"]
 resolver = "2"
 
 [workspace.package]
