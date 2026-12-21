@@ -1,0 +1,168 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { formatCash, type HudScoreboardRow } from "@/game/hud";
+import { bankValue, speciesName, type LiveSession, type OwnedCreature } from "@/game/net";
+import { RARITY_BY_ID, type RarityId } from "shared";
+import live from "./live.module.css";
+
+type Settlement = "settling" | "settled" | "late";
+
+type CashOut =
+  | { readonly state: "sending" }
+  | { readonly state: "done"; readonly url: string | null }
+  | { readonly state: "failed" };
+
+interface RoundOverProps {
+  readonly session: LiveSession;
+  readonly ranking: readonly HudScoreboardRow[];
+}
+
+/** Ranking after the bell, and the creatures the player can turn into NFTs. */
+export function RoundOver({ session, ranking }: RoundOverProps) {
+  const [settlement, setSettlement] = useState<Settlement>("settling");
+  const [creatures, setCreatures] = useState<readonly OwnedCreature[]>([]);
+  const [cashOuts, setCashOuts] = useState<Readonly<Record<string, CashOut>>>({});
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      session
+        .settle()
+        .then(() => session.ownedCreatures())
+        .then(
+          (owned) => {
+            if (cancelled) return;
+            setCreatures(owned);
+            setSettlement("settled");
+          },
+          (error: unknown) => {
+            console.warn("[settle]", error);
+            if (!cancelled) setSettlement("late");
+          },
+        );
+    }, 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [session, attempt]);
+
+  const cashOut = async (owned: OwnedCreature) => {
+    const id = owned.creature.id.toString();
+    const update = (next: CashOut) => setCashOuts((current) => ({ ...current, [id]: next }));
+    update({ state: "sending" });
+    try {
+      const { transactionUrl } = await session.cashOut(owned);
+      update({ state: "done", url: transactionUrl });
+    } catch (error) {
+      console.warn("[cash out]", error);
+      update({ state: "failed" });
+    }
+  };
+
+  const place = ranking.findIndex((row) => row.isLocal) + 1;
+  return (
+    <section className={live.over} aria-labelledby="round-over-title">
+      <h1 id="round-over-title" className={live.gateTitle}>
+        {place === 1 ? "You run this depot" : place > 0 ? `You came ${ordinal(place)}` : "Round over"}
+      </h1>
+      <ol className={live.ranking}>
+        {ranking.map((row) => (
+          <li key={row.baseIndex} className={row.isLocal ? live.me : undefined}>
+            <span>{row.name}</span>
+            <span>{formatCash(row.netWorthMilli)}</span>
+          </li>
+        ))}
+      </ol>
+
+      <h2 className={live.overHeading}>Your creatures</h2>
+      <div aria-live="polite">
+        {settlement === "settling" ? (
+          <p className={live.gateDetail}>Writing the round to Solana. This takes a few seconds.</p>
+        ) : null}
+        {settlement === "late" ? (
+          <p className={live.gateDetail}>
+            The round isn&apos;t on Solana yet.{" "}
+            <button
+              type="button"
+              className={live.link}
+              onClick={() => {
+                setSettlement("settling");
+                setAttempt((value) => value + 1);
+              }}
+            >
+              Check again
+            </button>
+          </p>
+        ) : null}
+        {settlement === "settled" && creatures.length === 0 ? (
+          <p className={live.gateDetail}>Nothing left on your pedestals this time.</p>
+        ) : null}
+      </div>
+      {creatures.length > 0 ? (
+        <ul className={live.creatures}>
+          {creatures.map((owned) => {
+            const { creature } = owned;
+            const id = creature.id.toString();
+            const status = cashOuts[id];
+            return (
+              <li key={id}>
+                <span>
+                  {speciesName(creature)}
+                  <small>
+                    {RARITY_BY_ID[creature.rarity as RarityId].name}, worth {bankValue(creature)}
+                    {creature.stealCount > 0 ? `, stolen ${creature.stealCount}×` : ""}
+                  </small>
+                </span>
+                {status?.state === "done" ? (
+                  status.url ? (
+                    <a className={live.link} href={status.url} target="_blank" rel="noreferrer">
+                      NFT minted. View on Solana
+                    </a>
+                  ) : (
+                    <span>NFT minted</span>
+                  )
+                ) : (
+                  <button
+                    type="button"
+                    className={live.primary}
+                    disabled={status?.state === "sending"}
+                    onClick={() => void cashOut(owned)}
+                  >
+                    {status?.state === "sending"
+                      ? "Minting…"
+                      : status?.state === "failed"
+                        ? "Try again"
+                        : "Cash out as NFT"}
+                  </button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+
+      <div className={live.actions}>
+        <button
+          type="button"
+          className={live.secondary}
+          // A full load: the router still thinks this page is the lobby it started as.
+          // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+          onClick={() => window.location.assign("/play/lobby")}
+        >
+          Play another round
+        </button>
+        <Link className={live.secondary} href="/">
+          Back to the start
+        </Link>
+      </div>
+    </section>
+  );
+}
+
+function ordinal(place: number): string {
+  return ["", "first", "second", "third", "fourth", "fifth", "sixth"][place] ?? `${place}th`;
+}

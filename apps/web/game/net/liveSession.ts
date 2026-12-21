@@ -1,0 +1,248 @@
+import type { Keypair, PublicKey } from "@solana/web3.js";
+import { playCrew, type CrewMember } from "bots";
+import {
+  SnatchersClient,
+  buildCashOutIx,
+  createKeypairSigner,
+  fetchRoom,
+  findBasePda,
+  findCreatureAssetPda,
+  getRoomStateName,
+  type ConnectionState,
+  type CreatureRec,
+} from "sdk";
+import {
+  GuestOnboardingError,
+  joinGuestRoom,
+  runGuestLobby,
+  seatPageCrew,
+  startGuestSession,
+} from "../../lib/onboarding";
+import { explorerTxUrl, type ExplorerTarget } from "../../lib/wallet/cluster";
+import type { FxBus } from "../fx/events";
+import { LiveRound } from "./liveRound";
+
+/** The round starts this long after the lobby opens, with at least the minimum seats taken. */
+const START_AFTER_MS = 6_000;
+const ROUND_START_TIMEOUT_MS = 150_000;
+const SETTLE_TIMEOUT_MS = 90_000;
+
+export interface LiveSessionStatus {
+  readonly text: string;
+  readonly detail?: string;
+}
+
+export interface LiveSessionOptions {
+  /** A room number, or anything else to open a new guest room. */
+  roomParam: string;
+  explorer: ExplorerTarget;
+  faucetUrl: string | undefined;
+  bus: FxBus;
+  signal: AbortSignal;
+  onStatus: (status: LiveSessionStatus) => void;
+  /** The room is known now, so the page can put it in the address bar. */
+  onRoom: (roomId: bigint) => void;
+  onConnectionState: (state: ConnectionState) => void;
+  onBell: () => void;
+}
+
+export interface OwnedCreature {
+  readonly pedestalIdx: number;
+  readonly creature: CreatureRec;
+}
+
+export interface CashedOut {
+  readonly transactionUrl: string | null;
+  readonly asset: string;
+}
+
+/** A guest in a room: from the first click to the cashed-out creature. */
+export class LiveSession {
+  private stopCrew: (() => void) | undefined;
+
+  private constructor(
+    readonly client: SnatchersClient,
+    readonly round: LiveRound,
+    readonly roomId: bigint,
+    readonly room: PublicKey,
+    private readonly burner: Keypair,
+    private readonly explorer: ExplorerTarget,
+    private readonly signal: AbortSignal,
+  ) {}
+
+  static async start(options: LiveSessionOptions): Promise<LiveSession> {
+    const { signal, onStatus } = options;
+    const client = new SnatchersClient({ l1RpcUrl: options.explorer.rpcUrl });
+    const { connections } = client;
+    const onboarding = {
+      connections,
+      faucetUrl: options.faucetUrl,
+      onProgress: ({ label }: { label: string }) => onStatus({ text: label }),
+    };
+    const isRoomNumber = /^\d{1,20}$/.test(options.roomParam);
+    const guest = isRoomNumber
+      ? await joinGuestRoom(BigInt(options.roomParam), onboarding)
+      : await startGuestSession(onboarding);
+    signal.throwIfAborted();
+    const { burner, roomId, room } = guest;
+    options.onRoom(roomId);
+
+    let crew: CrewMember[] = [];
+    const state = await connections.withL1Fallback((conn) => fetchRoom(conn, room));
+    if (state?.creator.equals(burner.publicKey)) {
+      const lobby = runGuestLobby({
+        connections,
+        burner,
+        roomId,
+        startShortAfterMs: START_AFTER_MS,
+        signal,
+        onProgress: ({ step, seats, maxPlayers }) =>
+          onStatus({
+            text: {
+              waiting: "Waiting for the crews",
+              delegating: "Moving the yard onto the rollup",
+              starting: "Starting the belt",
+              running: "Entering the depot",
+            }[step],
+            detail: step === "waiting" ? `${seats} of ${maxPlayers} seats taken` : undefined,
+          }),
+      });
+      [crew] = await Promise.all([
+        seatPageCrew({ client, burner, roomId, storage: window.sessionStorage, signal }),
+        lobby,
+      ]);
+    } else {
+      onStatus({ text: "Waiting for the round to start" });
+      await waitFor(
+        async () => {
+          const live = await client.fetchRoom(room).catch(() => null);
+          return live !== null && getRoomStateName(live.state) !== "lobby";
+        },
+        ROUND_START_TIMEOUT_MS,
+        "The room's creator didn't start the round",
+        signal,
+      );
+    }
+
+    const round = await LiveRound.open({
+      client,
+      room,
+      authority: burner.publicKey,
+      signer: guest.session.signer,
+      sessionToken: guest.session.sessionToken,
+      bus: options.bus,
+      explorerTxUrl: (signature) => explorerTxUrl(signature, options.explorer),
+      onConnectionState: options.onConnectionState,
+      onBell: options.onBell,
+      onError: (error) => console.warn("[round]", error),
+    });
+    const session = new LiveSession(
+      client,
+      round,
+      roomId,
+      room,
+      burner,
+      options.explorer,
+      signal,
+    );
+    if (signal.aborted) {
+      await session.close();
+      signal.throwIfAborted();
+    }
+    if (crew.length > 0) {
+      session.stopCrew = playCrew(round.feed, crew, {
+        onError: (error) => console.warn("[crew]", error),
+      });
+    }
+    return session;
+  }
+
+  /** Brings the finished round back to Solana. Any player's page can do it; one is enough. */
+  async settle(): Promise<void> {
+    this.stopCrew?.();
+    const isEnded = async () => {
+      const room = await this.client.fetchRoom(this.room, "l1").catch(() => null);
+      return room !== null && getRoomStateName(room.state) === "ended";
+    };
+    if (await isEnded()) return;
+    const creator = this.round.snapshot.room?.creator;
+    if (creator?.equals(this.burner.publicKey)) {
+      await this.client.settleRound(createKeypairSigner(this.burner), this.room);
+    }
+    await waitFor(
+      isEnded,
+      SETTLE_TIMEOUT_MS,
+      "The round hasn't reached Solana yet",
+      this.signal,
+    );
+  }
+
+  /** The creatures this player owns on Solana after settlement. */
+  async ownedCreatures(): Promise<OwnedCreature[]> {
+    const seat = this.round.localSeat;
+    if (seat === null) return [];
+    const base = await this.client.fetchBase(findBasePda(this.room, seat)[0], "l1");
+    return (base?.pedestals ?? []).flatMap((creature, pedestalIdx) =>
+      creature ? [{ pedestalIdx, creature }] : [],
+    );
+  }
+
+  /** Mints a creature from the player's pedestal as an NFT in the player's wallet. */
+  async cashOut({ pedestalIdx, creature }: OwnedCreature): Promise<CashedOut> {
+    const creatureId = BigInt(creature.id.toString());
+    const signature = await this.client.sendAndConfirmL1(
+      createKeypairSigner(this.burner),
+      buildCashOutIx({
+        owner: this.burner.publicKey,
+        room: this.room,
+        baseIdx: this.round.localSeat!,
+        pedestalIdx,
+        creatureId,
+      }),
+    );
+    return {
+      transactionUrl: explorerTxUrl(signature, this.explorer),
+      asset: findCreatureAssetPda(creatureId)[0].toBase58(),
+    };
+  }
+
+  async close(): Promise<void> {
+    this.stopCrew?.();
+    await this.round.close();
+  }
+}
+
+/** Turns any setup failure into something a player can act on. */
+export function describeFailure(error: unknown): { title: string; detail: string } {
+  if (error instanceof GuestOnboardingError) {
+    if (error.step === "funding") {
+      const wait = error.retryAfterSec;
+      return {
+        title: "No devnet SOL right now",
+        detail: wait
+          ? `The faucet is resting. Try again in ${Math.ceil(wait / 60)} min.`
+          : error.message,
+      };
+    }
+    return { title: "Couldn't get you into a room", detail: error.message };
+  }
+  return {
+    title: "The round didn't open",
+    detail: error instanceof Error ? error.message : "Something went wrong. Try again.",
+  };
+}
+
+async function waitFor(
+  check: () => Promise<boolean>,
+  timeoutMs: number,
+  message: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 750));
+    signal.throwIfAborted();
+  }
+  throw new Error(message);
+}
