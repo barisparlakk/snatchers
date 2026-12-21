@@ -139,3 +139,49 @@ fn choose_weighted(mut roll: u32, weights: impl Iterator<Item = u32>) -> u8 {
     }
     unreachable!("generated weights must sum to the configured total");
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::constants::{MUTATION_COUNT, RARITY_COUNT, SPECIES_COUNT};
+
+    const ROLLS: u32 = 20_000;
+
+    #[test]
+    fn deterministic_samples_match_game_config() {
+        let mut species = [0; SPECIES_COUNT];
+        let mut rarities = [0; RARITY_COUNT];
+        let mut mutations = [0; MUTATION_COUNT];
+        let mut seed = 0x123456789abcdef0u64;
+        for _ in 0..ROLLS {
+            let mut input = [0; 32];
+            for sample in input.chunks_exact_mut(8) {
+                // SplitMix64 provides a repeatable test input stream.
+                seed = seed.wrapping_add(0x9e3779b97f4a7c15);
+                let mixed = (seed ^ (seed >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+                let mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d049bb133111eb);
+                sample.copy_from_slice(&(mixed ^ (mixed >> 31)).to_le_bytes());
+            }
+            let roll = randomness_to_roll(input);
+            species[usize::from(roll.species)] += 1;
+            rarities[usize::from(roll.rarity)] += 1;
+            mutations[usize::from(roll.mutation)] += 1;
+        }
+        for (count, item) in species.into_iter().zip(SPECIES) {
+            assert_frequency(count, item.spawn_weight, SPECIES_TOTAL_SPAWN_WEIGHT);
+        }
+        for (count, item) in rarities.into_iter().zip(RARITIES) {
+            assert_frequency(count, item.chance_bps, u32::from(RARITY_TOTAL_CHANCE_BPS));
+        }
+        for (count, item) in mutations.into_iter().zip(MUTATIONS) {
+            assert_frequency(count, item.chance_bps, u32::from(MUTATION_TOTAL_CHANCE_BPS));
+        }
+    }
+
+    fn assert_frequency(count: u32, weight: u16, total: u32) {
+        let p = f64::from(weight) / f64::from(total);
+        let mean = f64::from(ROLLS) * p;
+        let deviation = (mean * (1.0 - p)).sqrt();
+        assert!((f64::from(count) - mean).abs() <= 6.0 * deviation);
+    }
+}
