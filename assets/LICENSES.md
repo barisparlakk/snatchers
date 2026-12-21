@@ -7,3 +7,10 @@ Every external asset used in Snatchers is listed here with its source and licens
 | Asset | File(s) in repo | Author / Source | License | Notes |
 |---|---|---|---|---|
 | Topdown Shooter Pack (`tilesheet_complete.png`) | `assets/maps/kenney_topdown_32.png` | Kenney Vleugels — [kenney.nl/assets/top-down-shooter](https://kenney.nl/assets/top-down-shooter) | [CC0 1.0 Universal (Public Domain)](https://creativecommons.org/publicdomain/zero/1.0/) | Downsampled 50% from 1728×1280 (64×64 tiles) to 864×640 (32×32 tiles, 27×20 grid) to match the 32 px arena tile size. |
+
+## Creatures & Build Tooling
+
+| Asset / Tool | File(s) in repo | Author / Source | License | Notes |
+|---|---|---|---|---|
+| 12 Original Snatchers Creature Sprites | `assets/creatures/svg/*.svg`, `assets/creatures/normalized/*.png`, `assets/creatures/creatures.png`, `assets/creatures/creatures.json`, `apps/web/public/creatures/*` | Snatchers Team (Original) | Project License (Original Work) | Hand-authored original vector sprites rasterized at 512×512 and normalized to 128×128 RGBA PNGs + 512×384 Phaser atlas. See `assets/creatures/ORIGINALITY.md`. |
+| `@resvg/resvg-js-cli` (build-time rasterizer) | Invoked by `assets/pipeline/rasterize-svg.mjs` | Yisibl / resvg (`github.com/yisibl/resvg-js`) | MIT / Apache-2.0 | Free local SVG-to-PNG rasterizer used only at build time; not bundled in runtime output. |

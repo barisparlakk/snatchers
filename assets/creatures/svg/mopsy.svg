@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bucketGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6DD5FA"/>
+      <stop offset="55%" stop-color="#3BA4DF"/>
+      <stop offset="100%" stop-color="#226FA8"/>
+    </linearGradient>
+    <linearGradient id="mopLight" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#FFF9E6"/>
+      <stop offset="100%" stop-color="#E7D8B4"/>
+    </linearGradient>
+    <linearGradient id="mopBlue" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#D2F1FF"/>
+      <stop offset="100%" stop-color="#88C8EB"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Wooden mop-handle sprout on crown -->
+  <rect x="238" y="64" width="36" height="86" rx="16" fill="#C98A55" stroke="#1C1524" stroke-width="10"/>
+  <ellipse cx="256" cy="72" rx="14" ry="7" fill="#E8B884"/>
+  <!-- Red plastic mop clamp collar -->
+  <rect x="218" y="122" width="76" height="32" rx="12" fill="#F25C69" stroke="#1C1524" stroke-width="9"/>
+
+  <!-- Squat bucket belly underneath -->
+  <path d="M148 290 L172 414 C176 426 212 434 256 434 C300 434 336 426 340 414 L364 290 Z"
+        fill="url(#bucketGrad)" stroke="#1C1524" stroke-width="11" stroke-linejoin="round"/>
+  <!-- Bucket metallic rim & sheen -->
+  <ellipse cx="256" cy="390" rx="84" ry="12" fill="none" stroke="#1C1524" stroke-width="7" opacity="0.25"/>
+  <path d="M174 328 L188 398" stroke="#FFF8E7" stroke-width="12" stroke-linecap="round" opacity="0.35"/>
+
+  <!-- Back mop yarn strands -->
+  <g stroke="#1C1524" stroke-width="10" stroke-linejoin="round">
+    <path d="M138 228 C96 250 88 326 108 378 C122 406 156 392 162 356 Z" fill="url(#mopBlue)"/>
+    <path d="M374 228 C416 250 424 326 404 378 C390 406 356 392 350 356 Z" fill="url(#mopBlue)"/>
+    <path d="M168 260 C134 294 128 364 150 404 C168 424 198 402 200 364 Z" fill="url(#mopLight)"/>
+    <path d="M344 260 C378 294 384 364 362 404 C344 424 314 402 312 364 Z" fill="url(#mopLight)"/>
+  </g>
+
+  <!-- Main domed yarn-mop head -->
+  <path d="M116 266 C116 178 176 138 256 138 C336 138 396 178 396 266 C396 312 372 344 332 344 C314 344 302 332 294 318 C282 338 268 346 256 346 C244 346 230 338 218 318 C210 332 198 344 180 344 C140 344 116 312 116 266 Z"
+        fill="url(#mopLight)" stroke="#1C1524" stroke-width="12" stroke-linejoin="round"/>
+
+  <!-- Yarn strand ribs & blue highlights -->
+  <path d="M196 154 C172 196 164 252 174 306" fill="none" stroke="#1C1524" stroke-width="8" stroke-linecap="round"/>
+  <path d="M316 154 C340 196 348 252 338 306" fill="none" stroke="#1C1524" stroke-width="8" stroke-linecap="round"/>
+  <path d="M256 144 C250 184 248 216 254 244" fill="none" stroke="#1C1524" stroke-width="8" stroke-linecap="round"/>
+  <!-- Top-left warm highlight -->
+  <path d="M158 194 C180 162 216 152 238 156" fill="none" stroke="#FFF8E7" stroke-width="16" stroke-linecap="round" opacity="0.6"/>
+
+  <!-- Shadow under mop bangs where bright eyes peek out -->
+  <ellipse cx="256" cy="296" rx="84" ry="44" fill="#231B2E"/>
+
+  <!-- Bright button eyes peeking from under mop fringe -->
+  <ellipse cx="218" cy="296" rx="22" ry="24" fill="#FFFFFF" stroke="#1C1524" stroke-width="6"/>
+  <circle cx="222" cy="296" r="14" fill="#1C1524"/>
+  <circle cx="217" cy="288" r="6" fill="#FFFFFF"/>
+
+  <ellipse cx="294" cy="296" rx="22" ry="24" fill="#FFFFFF" stroke="#1C1524" stroke-width="6"/>
+  <circle cx="290" cy="296" r="14" fill="#1C1524"/>
+  <circle cx="285" cy="288" r="6" fill="#FFFFFF"/>
+
+  <!-- Overlapping bangs fringe tips -->
+  <path d="M168 264 Q196 286 224 258 Q256 286 288 258 Q316 286 344 264"
+        fill="url(#mopLight)" stroke="#1C1524" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Happy pink pup tongue poking below fringe -->
+  <path d="M242 328 C242 354 270 354 270 328 Z" fill="#FF7C9C" stroke="#1C1524" stroke-width="7"/>
+  <!-- Sparkling suds bubbles -->
+  <circle cx="384" cy="166" r="18" fill="#D4F5FF" stroke="#1C1524" stroke-width="7"/>
+  <circle cx="378" cy="160" r="5" fill="#FFFFFF"/>
+  <circle cx="410" cy="134" r="11" fill="#D4F5FF" stroke="#1C1524" stroke-width="6"/>
+</svg>

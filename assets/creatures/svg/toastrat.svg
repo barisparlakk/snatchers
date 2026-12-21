@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="toasterBody" x1="15%" y1="10%" x2="85%" y2="95%">
+      <stop offset="0%" stop-color="#FFE6B8"/>
+      <stop offset="50%" stop-color="#E79E62"/>
+      <stop offset="100%" stop-color="#BD6B3C"/>
+    </linearGradient>
+    <linearGradient id="toastCrumb" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFF0C7"/>
+      <stop offset="100%" stop-color="#E6B26B"/>
+    </linearGradient>
+    <linearGradient id="chromeGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#F5F8FC"/>
+      <stop offset="50%" stop-color="#B8C4D6"/>
+      <stop offset="100%" stop-color="#7B889E"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Coiled power-cord tail -->
+  <path d="M388 344 C438 338 456 296 426 274 C404 258 386 286 410 302 C436 318 468 286 458 242"
+        fill="none" stroke="#1C1524" stroke-width="14" stroke-linecap="round"/>
+  <path d="M388 344 C438 338 456 296 426 274 C404 258 386 286 410 302 C436 318 468 286 458 242"
+        fill="none" stroke="#626D82" stroke-width="5" stroke-linecap="round"/>
+  <!-- Little 2-prong plug tip -->
+  <rect x="444" y="214" width="28" height="28" rx="6" fill="#465066" stroke="#1C1524" stroke-width="8"/>
+  <line x1="452" y1="214" x2="452" y2="196" stroke="#D5DFEE" stroke-width="7" stroke-linecap="round"/>
+  <line x1="464" y1="214" x2="464" y2="196" stroke="#D5DFEE" stroke-width="7" stroke-linecap="round"/>
+
+  <!-- Twin golden toast-slice ears popping out of slots -->
+  <g stroke="#1C1524" stroke-width="11" stroke-linejoin="round">
+    <path d="M138 206 L132 132 C122 106 146 80 176 82 C206 84 222 108 214 132 L212 206 Z" fill="#A95C2B"/>
+    <path d="M148 198 L144 136 C138 118 154 98 175 100 C196 102 208 118 202 136 L200 198 Z" fill="url(#toastCrumb)" stroke="none"/>
+
+    <path d="M300 206 L298 132 C290 108 306 84 336 82 C366 80 390 106 380 132 L374 206 Z" fill="#A95C2B"/>
+    <path d="M312 198 L310 136 C304 118 316 102 337 100 C358 98 374 118 368 136 L364 198 Z" fill="url(#toastCrumb)" stroke="none"/>
+  </g>
+  <!-- Butter pats on the toast ears -->
+  <rect x="160" y="126" width="24" height="20" rx="5" fill="#FFE66D" stroke="#1C1524" stroke-width="6"/>
+  <rect x="326" y="126" width="24" height="20" rx="5" fill="#FFE66D" stroke="#1C1524" stroke-width="6"/>
+
+  <!-- Stubby rubber toaster feet -->
+  <rect x="148" y="388" width="54" height="36" rx="14" fill="#3B4254" stroke="#1C1524" stroke-width="10"/>
+  <rect x="310" y="388" width="54" height="36" rx="14" fill="#3B4254" stroke="#1C1524" stroke-width="10"/>
+
+  <!-- Chrome push-lever on left side -->
+  <rect x="82" y="274" width="44" height="22" rx="11" fill="url(#chromeGrad)" stroke="#1C1524" stroke-width="9"/>
+  <circle cx="90" cy="285" r="14" fill="#FF6B7A" stroke="#1C1524" stroke-width="8"/>
+
+  <!-- Rounded retro toaster mouse body -->
+  <rect x="110" y="184" width="292" height="222" rx="82" fill="url(#toasterBody)" stroke="#1C1524" stroke-width="12"/>
+
+  <!-- Top chrome bezel rim & slots -->
+  <path d="M150 202 H362" stroke="#1C1524" stroke-width="10" stroke-linecap="round" opacity="0.25"/>
+  <path d="M142 224 C172 198 228 196 274 202" fill="none" stroke="#FFF8E7" stroke-width="16" stroke-linecap="round" opacity="0.45"/>
+
+  <!-- Lower-right cel shadow -->
+  <path d="M168 398 H332 C376 398 396 364 396 312 C374 366 322 384 168 398 Z" fill="#1C1524" opacity="0.18"/>
+
+  <!-- Chrome belly plate -->
+  <rect x="166" y="346" width="180" height="36" rx="18" fill="url(#chromeGrad)" stroke="#1C1524" stroke-width="8"/>
+  <circle cx="204" cy="364" r="7" fill="#4ADE80" stroke="#1C1524" stroke-width="4"/>
+  <line x1="228" y1="364" x2="318" y2="364" stroke="#5A667E" stroke-width="6" stroke-linecap="round"/>
+
+  <!-- Whiskers -->
+  <g stroke="#1C1524" stroke-width="7" stroke-linecap="round">
+    <line x1="126" y1="298" x2="164" y2="302"/>
+    <line x1="122" y1="318" x2="164" y2="316"/>
+    <line x1="386" y1="298" x2="348" y2="302"/>
+    <line x1="390" y1="318" x2="348" y2="316"/>
+  </g>
+
+  <!-- Glossy button eyes -->
+  <ellipse cx="206" cy="272" rx="22" ry="25" fill="#1C1524"/>
+  <circle cx="199" cy="263" r="8" fill="#FFFFFF"/>
+  <circle cx="212" cy="281" r="4" fill="#FFFFFF" opacity="0.8"/>
+
+  <ellipse cx="306" cy="272" rx="22" ry="25" fill="#1C1524"/>
+  <circle cx="299" cy="263" r="8" fill="#FFFFFF"/>
+  <circle cx="312" cy="281" r="4" fill="#FFFFFF" opacity="0.8"/>
+
+  <!-- Pink mouse nose & buck-tooth smile -->
+  <ellipse cx="256" cy="298" rx="18" ry="13" fill="#FF7B93" stroke="#1C1524" stroke-width="6"/>
+  <ellipse cx="251" cy="294" rx="5" ry="3" fill="#FFF8E7" opacity="0.8"/>
+  <rect x="245" y="314" width="22" height="18" rx="5" fill="#FFFFFF" stroke="#1C1524" stroke-width="6"/>
+  <line x1="256" y1="314" x2="256" y2="332" stroke="#1C1524" stroke-width="5"/>
+</svg>

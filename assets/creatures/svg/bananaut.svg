@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bananaGrad" x1="15%" y1="5%" x2="85%" y2="95%">
+      <stop offset="0%" stop-color="#FFF58E"/>
+      <stop offset="55%" stop-color="#FAD43B"/>
+      <stop offset="100%" stop-color="#D9981E"/>
+    </linearGradient>
+    <radialGradient id="helmetGlass" cx="42%" cy="38%" r="64%">
+      <stop offset="0%" stop-color="#E8FBFF" stop-opacity="0.06"/>
+      <stop offset="68%" stop-color="#7CD9F5" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#2F80B8" stop-opacity="0.46"/>
+    </radialGradient>
+    <linearGradient id="suitWhite" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#CBD5E6"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Peeled banana coat-tail jetpack fins behind suit -->
+  <path d="M168 278 C110 296 86 350 116 382 C138 356 164 342 192 342 Z" fill="url(#bananaGrad)" stroke="#1C1524" stroke-width="10" stroke-linejoin="round"/>
+  <path d="M344 278 C402 296 426 350 396 382 C374 356 348 342 320 342 Z" fill="url(#bananaGrad)" stroke="#1C1524" stroke-width="10" stroke-linejoin="round"/>
+
+  <!-- Chunky white moon boots -->
+  <rect x="164" y="382" width="68" height="48" rx="20" fill="url(#suitWhite)" stroke="#1C1524" stroke-width="10"/>
+  <rect x="280" y="382" width="68" height="48" rx="20" fill="url(#suitWhite)" stroke="#1C1524" stroke-width="10"/>
+  <rect x="168" y="410" width="60" height="16" rx="8" fill="#EF5350"/>
+  <rect x="284" y="410" width="60" height="16" rx="8" fill="#EF5350"/>
+
+  <!-- Spacesuit torso -->
+  <rect x="164" y="276" width="184" height="122" rx="46" fill="url(#suitWhite)" stroke="#1C1524" stroke-width="11"/>
+  <!-- Chest control panel -->
+  <rect x="210" y="314" width="92" height="48" rx="14" fill="#3B4761" stroke="#1C1524" stroke-width="8"/>
+  <circle cx="234" cy="338" r="10" fill="#4ADE80"/>
+  <circle cx="262" cy="338" r="10" fill="#FACC15"/>
+  <rect x="280" y="328" width="12" height="20" rx="5" fill="#F87171"/>
+
+  <!-- Little gloved astronaut arms -->
+  <ellipse cx="144" cy="322" rx="28" ry="22" transform="rotate(-24 144 322)" fill="url(#suitWhite)" stroke="#1C1524" stroke-width="10"/>
+  <ellipse cx="368" cy="322" rx="28" ry="22" transform="rotate(24 368 322)" fill="url(#suitWhite)" stroke="#1C1524" stroke-width="10"/>
+
+  <!-- Curved yellow banana head & stem inside helmet -->
+  <path d="M230 98 C258 84 282 96 290 120 C318 156 322 222 308 274 C290 290 222 290 202 274 C184 224 196 146 230 98 Z"
+        fill="url(#bananaGrad)" stroke="#1C1524" stroke-width="11" stroke-linejoin="round"/>
+  <!-- Brown banana tip crown -->
+  <rect x="234" y="80" width="32" height="24" rx="8" transform="rotate(-14 250 92)" fill="#6E4427" stroke="#1C1524" stroke-width="8"/>
+
+  <!-- Face on the banana -->
+  <ellipse cx="226" cy="204" rx="18" ry="22" fill="#1C1524"/>
+  <circle cx="220" cy="196" r="7" fill="#FFFFFF"/>
+  <circle cx="231" cy="212" r="3.5" fill="#FFFFFF" opacity="0.8"/>
+
+  <ellipse cx="286" cy="204" rx="18" ry="22" fill="#1C1524"/>
+  <circle cx="280" cy="196" r="7" fill="#FFFFFF"/>
+  <circle cx="291" cy="212" r="3.5" fill="#FFFFFF" opacity="0.8"/>
+
+  <path d="M238 238 Q256 254 274 238" fill="none" stroke="#1C1524" stroke-width="8" stroke-linecap="round"/>
+
+  <!-- Round glass astronaut bubble helmet -->
+  <circle cx="256" cy="196" r="118" fill="url(#helmetGlass)" stroke="#1C1524" stroke-width="11"/>
+  <!-- Crisp glass helmet rim highlight -->
+  <path d="M174 148 C192 114 228 98 264 102" fill="none" stroke="#FFFFFF" stroke-width="14" stroke-linecap="round" opacity="0.72"/>
+  <circle cx="164" cy="176" r="8" fill="#FFFFFF" opacity="0.72"/>
+
+  <!-- Red helmet neck collar ring -->
+  <rect x="160" y="274" width="192" height="30" rx="15" fill="#EF5350" stroke="#1C1524" stroke-width="10"/>
+</svg>

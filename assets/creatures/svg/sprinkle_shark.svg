@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="sharkAqua" cx="35%" cy="30%" r="72%">
+      <stop offset="0%" stop-color="#9BF5F0"/>
+      <stop offset="55%" stop-color="#48C9CE"/>
+      <stop offset="100%" stop-color="#22869A"/>
+    </radialGradient>
+    <linearGradient id="pinkIcing" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#FFB6DE"/>
+      <stop offset="60%" stop-color="#FF78BE"/>
+      <stop offset="100%" stop-color="#DE4B98"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Stubby shark tail fin curving on the right -->
+  <path d="M358 312 C414 294 446 254 436 218 C406 236 382 252 362 272 C398 286 436 312 438 352 C412 366 376 352 348 336 Z"
+        fill="url(#sharkAqua)" stroke="#1C1524" stroke-width="11" stroke-linejoin="round"/>
+
+  <!-- Left & right chubby pectoral fins -->
+  <path d="M126 306 C76 306 70 356 112 372 C136 380 156 360 158 336 Z"
+        fill="url(#sharkAqua)" stroke="#1C1524" stroke-width="10" stroke-linejoin="round"/>
+  <path d="M360 320 C406 324 412 372 370 384 C346 390 328 370 326 346 Z"
+        fill="url(#sharkAqua)" stroke="#1C1524" stroke-width="10" stroke-linejoin="round"/>
+
+  <!-- Tall rounded dorsal fin -->
+  <path d="M214 146 C228 76 286 68 312 104 C296 122 292 146 300 166 Z"
+        fill="url(#pinkIcing)" stroke="#1C1524" stroke-width="11" stroke-linejoin="round"/>
+
+  <!-- Chunky teardrop baby-shark body -->
+  <path d="M108 292 C108 184 170 132 248 132 C326 132 384 186 384 292 C384 378 330 420 248 420 C166 420 108 378 108 292 Z"
+        fill="url(#sharkAqua)" stroke="#1C1524" stroke-width="12"/>
+
+  <!-- Soft cream shark belly -->
+  <path d="M138 350 C174 334 322 334 358 350 C340 402 298 418 248 418 C198 418 156 402 138 350 Z"
+        fill="#FFF7EE" stroke="#1C1524" stroke-width="8"/>
+
+  <!-- Dripping pink donut-frosting glaze over crown -->
+  <path d="M122 232 C136 164 184 134 248 134 C312 134 360 164 374 232 C354 248 336 226 318 238 C300 250 282 222 260 240 C238 258 216 220 194 238 C172 256 146 228 122 232 Z"
+        fill="url(#pinkIcing)" stroke="#1C1524" stroke-width="10" stroke-linejoin="round"/>
+
+  <!-- Glossy frosting highlight -->
+  <path d="M170 176 C194 152 234 146 262 152" fill="none" stroke="#FFF8E7" stroke-width="14" stroke-linecap="round" opacity="0.6"/>
+
+  <!-- Colorful candy sprinkles on the glaze -->
+  <g stroke="#1C1524" stroke-width="4" stroke-linecap="round">
+    <line x1="176" y1="202" x2="196" y2="194" stroke="#FFE066" stroke-width="10"/>
+    <line x1="234" y1="178" x2="254" y2="188" stroke="#60E8FF" stroke-width="10"/>
+    <line x1="296" y1="172" x2="314" y2="162" stroke="#A7F37A" stroke-width="10"/>
+    <line x1="262" y1="212" x2="282" y2="206" stroke="#FFFFFF" stroke-width="10"/>
+    <line x1="322" y1="204" x2="340" y2="214" stroke="#FFE066" stroke-width="10"/>
+    <line x1="258" y1="112" x2="274" y2="104" stroke="#60E8FF" stroke-width="9"/>
+  </g>
+
+  <!-- Joyful button eyes -->
+  <ellipse cx="192" cy="276" rx="22" ry="25" fill="#1C1524"/>
+  <circle cx="185" cy="267" r="8" fill="#FFFFFF"/>
+  <circle cx="198" cy="285" r="4" fill="#FFFFFF" opacity="0.8"/>
+
+  <ellipse cx="304" cy="276" rx="22" ry="25" fill="#1C1524"/>
+  <circle cx="297" cy="267" r="8" fill="#FFFFFF"/>
+  <circle cx="310" cy="285" r="4" fill="#FFFFFF" opacity="0.8"/>
+
+  <!-- Big joyful toothy baby-shark grin -->
+  <path d="M180 314 Q248 386 316 314 Q248 332 180 314 Z" fill="#C93B6B" stroke="#1C1524" stroke-width="9" stroke-linejoin="round"/>
+  <!-- Cute rounded triangular teeth -->
+  <path d="M204 322 L218 340 L232 325 L248 343 L264 325 L278 340 L292 322 Z" fill="#FFFFFF" stroke="#1C1524" stroke-width="6" stroke-linejoin="round"/>
+</svg>
