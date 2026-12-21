@@ -30,6 +30,9 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
+      - name: Codegen check
+        run: pnpm codegen:check
+
       - name: Codegen
         run: pnpm codegen
 

@@ -2,15 +2,24 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import * as constants from "../src/constants.ts";
+import { generateConstantsRs } from "./generate-rs.ts";
 import { generateConstantsTs } from "./generate-ts.ts";
 import {
+  ARENA_PATH,
   CONFIG_PATH,
+  RS_OUTPUT_PATH,
   SCHEMA_PATH,
   TS_OUTPUT_PATH,
+  loadArenaAndValidate,
   loadConfigAndSchema,
+  runCodegen,
 } from "./index.ts";
-import type { JsonSchema, RawGameConfig } from "./types.ts";
-import { validateAgainstSchema, validateGameConfig } from "./validate.ts";
+import type { JsonSchema, RawArenaData, RawGameConfig } from "./types.ts";
+import {
+  validateAgainstSchema,
+  validateArenaAgainstConfig,
+  validateGameConfig,
+} from "./validate.ts";
 
 function loadFresh(): { config: RawGameConfig; schema: JsonSchema } {
   const schema = JSON.parse(readFileSync(SCHEMA_PATH, "utf8")) as JsonSchema;
@@ -128,23 +137,81 @@ describe("TS codegen determinism and staleness", () => {
   });
 });
 
+describe("Rust codegen determinism, validation, and staleness", () => {
+  it("validates arena.json against game-config.json and rejects mismatches", () => {
+    const { config } = loadConfigAndSchema();
+    const arena = JSON.parse(readFileSync(ARENA_PATH, "utf8")) as RawArenaData;
+
+    const ok = validateArenaAgainstConfig(arena, config);
+    expect(ok.errors).toEqual([]);
+    expect(ok.valid).toBe(true);
+
+    const badGrid = clone(arena);
+    badGrid.widthTiles = 42;
+    expect(validateArenaAgainstConfig(badGrid, config).valid).toBe(false);
+
+    const badEncoding = clone(arena);
+    badEncoding.wallBitmap.encoding = "packed-msb-first";
+    expect(validateArenaAgainstConfig(badEncoding, config).valid).toBe(false);
+
+    const badByteCount = clone(arena);
+    badByteCount.wallBitmap.bytes = badByteCount.wallBitmap.bytes.slice(0, 10);
+    expect(validateArenaAgainstConfig(badByteCount, config).valid).toBe(false);
+  });
+
+  it("matches committed programs/snatchers/src/constants.rs byte-for-byte", () => {
+    const { config } = loadConfigAndSchema();
+    const arena = loadArenaAndValidate(config);
+    const generated = generateConstantsRs(config, arena);
+    const committed = readFileSync(RS_OUTPUT_PATH, "utf8");
+
+    expect(committed).toBe(generated);
+  });
+
+  it("is deterministic across repeated invocations", () => {
+    const { config } = loadConfigAndSchema();
+    const arena = loadArenaAndValidate(config);
+    const first = generateConstantsRs(config, arena);
+    const second = generateConstantsRs(config, arena);
+
+    expect(first).toBe(second);
+  });
+
+  it("emits ms-based durations, slot conversion helper, tables, bases, and packed wall bitmap", () => {
+    const { config } = loadConfigAndSchema();
+    const arena = loadArenaAndValidate(config);
+    const rust = generateConstantsRs(config, arena);
+
+    expect(rust).toContain("pub const LOCAL_MS_PER_SLOT: u64 = 50;");
+    expect(rust).toContain("pub const DEVNET_MS_PER_SLOT: u64 = 10;");
+    expect(rust).toContain("pub const fn ms_to_slots(ms: u64, ms_per_slot: u64) -> u64");
+    expect(rust).toContain("pub const ROUND_DURATION_MS: u64 = 300_000;");
+    expect(rust).toContain("pub const RARITIES: [RarityDef; RARITY_COUNT]");
+    expect(rust).toContain("pub const MUTATIONS: [MutationDef; MUTATION_COUNT]");
+    expect(rust).toContain("pub const SPECIES: [SpeciesDef; SPECIES_COUNT]");
+    expect(rust).toContain("pub const BASES: [BaseDef; BASE_SLOT_COUNT]");
+    expect(rust).toContain("pub const WALL_BITMAP_WIDTH: u16 = 60;");
+    expect(rust).toContain("pub const WALL_BITMAP_HEIGHT: u16 = 40;");
+    expect(rust).toContain("pub const WALL_BITMAP: [u8; WALL_BITMAP_BYTE_COUNT]");
+    expect(rust).toContain("pub const fn is_wall_tile(tx: u16, ty: u16) -> bool");
+  });
+
+  it("passes runCodegen({ check: true }) when generated files are up to date", () => {
+    const result = runCodegen({ check: true });
+    expect(result.changed).toBe(false);
+    expect(result.outputs.map((o) => o.outputPath)).toEqual([TS_OUTPUT_PATH, RS_OUTPUT_PATH]);
+  });
+});
+
 describe("generated constants match GAME_DESIGN.md tables and formulas", () => {
   it("represents every GAME_DESIGN table with exact counts and totals", () => {
     expect(constants.RARITY_COUNT).toBe(4);
-    expect(
-      constants.RARITIES.reduce((acc, r) => acc + r.chancePct, 0),
-    ).toBe(100);
-    expect(
-      constants.RARITIES.reduce((acc, r) => acc + r.chanceBps, 0),
-    ).toBe(10000);
+    expect(constants.RARITIES.reduce((acc, r) => acc + r.chancePct, 0)).toBe(100);
+    expect(constants.RARITIES.reduce((acc, r) => acc + r.chanceBps, 0)).toBe(10000);
 
     expect(constants.MUTATION_COUNT).toBe(4);
-    expect(
-      constants.MUTATIONS.reduce((acc, m) => acc + m.chancePct, 0),
-    ).toBe(100);
-    expect(
-      constants.MUTATIONS.reduce((acc, m) => acc + m.chanceBps, 0),
-    ).toBe(10000);
+    expect(constants.MUTATIONS.reduce((acc, m) => acc + m.chancePct, 0)).toBe(100);
+    expect(constants.MUTATIONS.reduce((acc, m) => acc + m.chanceBps, 0)).toBe(10000);
 
     expect(constants.SPECIES_COUNT).toBe(12);
     expect(constants.SPECIES_TOTAL_SPAWN_WEIGHT).toBe(100);
@@ -204,10 +271,7 @@ describe("generated constants match GAME_DESIGN.md tables and formulas", () => {
   it("computes price, income, bank value, milli-cash, and slot conversions accurately", () => {
     // Toastrat (#1): basePrice 30, baseIncome 1.5/s
     expect(
-      constants.calcCreaturePrice(
-        constants.SPECIES_ID.TOASTRAT,
-        constants.RARITY_ID.COMMON,
-      ),
+      constants.calcCreaturePrice(constants.SPECIES_ID.TOASTRAT, constants.RARITY_ID.COMMON),
     ).toBe(30);
     expect(
       constants.calcCreatureIncomePerSec(
@@ -245,10 +309,7 @@ describe("generated constants match GAME_DESIGN.md tables and formulas", () => {
     // income = 28 * 25 * 10 = 7_000 /s
     // bank value = 0.5 * 600 * 25 * 10 = 75_000
     expect(
-      constants.calcCreaturePrice(
-        constants.SPECIES_ID.QUACKAZOID,
-        constants.RARITY_ID.LEGENDARY,
-      ),
+      constants.calcCreaturePrice(constants.SPECIES_ID.QUACKAZOID, constants.RARITY_ID.LEGENDARY),
     ).toBe(15_000);
     expect(
       constants.calcCreatureIncomePerSec(

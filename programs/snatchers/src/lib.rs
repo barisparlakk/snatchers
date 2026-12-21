@@ -4,6 +4,8 @@
 
 use anchor_lang::prelude::*;
 
+pub mod constants;
+
 declare_id!("DksrHYcu5MKkbMowXK4XRD5ZWLgSiEBTR2rnTnS9VQry");
 
 #[program]

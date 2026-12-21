@@ -111,13 +111,7 @@ export interface RawGameConfig {
 }
 
 export type JsonSchemaType =
-  | "object"
-  | "array"
-  | "string"
-  | "number"
-  | "integer"
-  | "boolean"
-  | "null";
+  "object" | "array" | "string" | "number" | "integer" | "boolean" | "null";
 
 export interface JsonSchema {
   $schema?: string;
@@ -149,4 +143,85 @@ export interface JsonSchema {
 export interface ValidationResult {
   valid: boolean;
   errors: string[];
+}
+
+export interface RawPoint {
+  x: number;
+  y: number;
+}
+
+export interface RawRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface RawDoorLine {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+export interface RawArenaDoor {
+  facing: "south" | "north";
+  inwardNormal: RawPoint;
+  tiles: RawPoint[];
+  tileRect: RawRect;
+  pxRect: RawRect;
+  line: RawDoorLine;
+}
+
+export interface RawArenaPedestal {
+  index: number;
+  tile: RawPoint;
+  px: RawPoint;
+}
+
+export interface RawArenaBase {
+  index: number;
+  side: "top" | "bottom";
+  tileRect: RawRect;
+  pxRect: RawRect;
+  interiorTileRect: RawRect;
+  interiorPxRect: RawRect;
+  spawn: RawPoint;
+  kiosk: RawPoint;
+  door: RawArenaDoor;
+  pedestals: RawArenaPedestal[];
+}
+
+export interface RawArenaWallBitmap {
+  encoding: string;
+  order: string;
+  bitCount: number;
+  byteCount: number;
+  bytes: number[];
+}
+
+export interface RawArenaData {
+  version: number;
+  sourceMap: string;
+  origin: string;
+  tileSize: number;
+  widthTiles: number;
+  heightTiles: number;
+  widthPx: number;
+  heightPx: number;
+  wallBitmap: RawArenaWallBitmap;
+  plaza: {
+    tileRect: RawRect;
+    pxRect: RawRect;
+  };
+  bases: RawArenaBase[];
+  belt: {
+    direction: string;
+    tileRect: RawRect;
+    pxRect: RawRect;
+    startPx: RawPoint;
+    endPx: RawPoint;
+    lengthPx: number;
+    waypointsPx: RawPoint[];
+  };
 }
