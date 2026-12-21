@@ -2,10 +2,10 @@
 
 > **If you carry it home, it's yours. Onchain.**
 
-A real-time multiplayer raiding game on Solana. Six players share one arena for five minutes.
+A real-time multiplayer raiding game on Solana. Up to six players share one arena for five minutes.
 Buy creatures off a conveyor and park them on your pedestals, where they earn cash every second.
 Then run into a rival's base, grab one of theirs and carry it home. When you cross your own door
-line, the creature is yours, and Solana shows it less than two seconds later.
+line, the creature is yours, and Solana shows it a second or two later.
 
 Built for **MagicBlock Solana Blitz v11 ("Play the Market")**. There is no game server: every step,
 purchase, tag and steal is a transaction on a MagicBlock Ephemeral Rollup.
@@ -61,24 +61,28 @@ flowchart LR
 | | |
 |---|---|
 | Game program | [`DksrHYcu5MKkbMowXK4XRD5ZWLgSiEBTR2rnTnS9VQry`](https://explorer.solana.com/address/DksrHYcu5MKkbMowXK4XRD5ZWLgSiEBTR2rnTnS9VQry?cluster=devnet) |
-| Steal committed to Solana | [`3XmWEU3h…mrE4qke`](https://explorer.solana.com/tx/3XmWEU3hSiK7uLhuH9Fy6cd5zDz9deQF6cwWVKS55YQ2C4ioz6UAQGg715kMpcLUsydH55XJ93myC8fGYmrE4qke?cluster=devnet) |
-| The deposit on the rollup | [`3NPSXFta…Lqn5v7`](https://explorer.solana.com/tx/3NPSXFta8KBW5RS4rgxE5cyumFKhWmaRNDvQcHrorm3MsYR7dud8H1F76GQvza8zmmVmgg1tbGuaoYex97Lqn5v7?cluster=custom&customUrl=https%3A%2F%2Fdevnet-eu.magicblock.app) |
-| Crank tick | [`1246ov6u…aqX9NeSi`](https://explorer.solana.com/tx/1246ov6ugsQwoC6EA9k69t1kPkqroryZEoYVABGDw4YAfm2tYDJQaHBk4hJaD1v9vMdWMvPsZjcvTPdKaqX9NeSi?cluster=custom&customUrl=https%3A%2F%2Fdevnet-eu.magicblock.app) |
-| VRF callback | [`yCckZpzZ…FkrUXU`](https://explorer.solana.com/tx/yCckZpzZ3pP4tPg1fPmsDVSAYa97J62J2sLozxteKPifnem9ZfqsrjdWNNTw7ZqxmDY8eTZDSCGhLzufaFkrUXU?cluster=custom&customUrl=https%3A%2F%2Fdevnet-eu.magicblock.app) |
-| Cash-out | @@CASHOUT@@ |
+| Steal committed to Solana | [`4B9PmQXR…AbWx5N`](https://explorer.solana.com/tx/4B9PmQXRfyR11NbUFReufA4rbXBran2BGMGr33emqMvY7tzNVj46VERRaktscodQtdu972fau4dwHQk7UjAbWx5N?cluster=devnet) |
+| A steal on the rollup | [`4eZnMM2F…GQc79Q`](https://explorer.solana.com/tx/4eZnMM2FwbSF8whwaTT69insbXRdbMFN9dBcgjhJau73vfLcznc2qq7V6bHJyYpbr2CPSgtT1vTDg34XXHGQc79Q?cluster=custom&customUrl=https%3A%2F%2Fdevnet-eu.magicblock.app) |
+| Crank tick | [`55PZ9oMY…L4SvMT`](https://explorer.solana.com/tx/55PZ9oMYL2iud6sw6NneLU6941vcZ4L9JZCz9aTuA6nhrW35GpLAfMJ7EDyAtSAuzwtxYgBKhWnyAjheT9L4SvMT?cluster=custom&customUrl=https%3A%2F%2Fdevnet-eu.magicblock.app) |
+| VRF callback | [`en7rQjKC…wPLcPF`](https://explorer.solana.com/tx/en7rQjKC5qZqdTxfxhA4DQvCgAxLACyp7PVyRritbthbu23J4hy7MytUvYnP7sZC3uvbawsfRRtpgDdnfwPLcPF?cluster=custom&customUrl=https%3A%2F%2Fdevnet-eu.magicblock.app) |
+| Cash-out as NFT | [`3VGsuVBP…pCQ4Xd`](https://explorer.solana.com/tx/3VGsuVBPV7r2Zb5RrF6XkMaDf1jyHUHA1HGQkbTdgyYyecZKpJwnNzWUAxpYpcDgN3voutpf9Zy1dPKNgPpCQ4Xd?cluster=devnet) |
 
-The [devnet log](docs/devnet-logs.md) has every transaction of a full round.
+The [devnet log](docs/devnet-logs.md) goes through one full round: 8,522 transactions on the rollup and 26 on Solana in five minutes.
 
 ## Measured on devnet
 
-@@LATENCY@@
+| From Turkey to the EU rollup | |
+|---|---|
+| Move sent until the new position arrives | 94 ms median, 112 ms at the 95th percentile |
+| Steal until its commit is visible on Solana | 1 to 2 s |
+| Bell until the room is settled on Solana | 6 s |
 
 ## Team
 
 | Person | Owns |
 |---|---|
 | **Barış Parlak** | Game client (Three.js 3D arena), real-time netcode, bots (A* + behaviour state machine), economy simulation, art pipeline, Supabase backend, infra, demo video; Anchor: bot seats + `snatchers-market` program; landing, results, my-creatures and market pages |
-| **Mehmet Selim Suna** | Game Anchor program, all MagicBlock integration (ER, VRF, crank, session keys, Magic Actions, PER), TypeScript SDK, wallet/burner onboarding, error handling, devnet deployment, security review |
+| **Mehmet Selim Suna** | Game Anchor program, all MagicBlock integration (ER, VRF, crank, session keys), TypeScript SDK, wallet/burner onboarding, error handling, devnet deployment, security review |
 
 ## Docs
 
