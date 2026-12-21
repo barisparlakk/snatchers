@@ -37,3 +37,31 @@ Built for **MagicBlock Solana Blitz v11 ("Play the Market")**.
 | Session keys | No wallet pop-ups during play |
 | Magic Actions | Commit ownership flips to Solana on every completed steal; mint Metaplex Core NFT on cash-out |
 | Private ER (PER) | Silhouettes: rivals can't see what's on your pedestals until they step inside (gated module) |
+
+## Local setup
+
+Tool versions (pinned in `.nvmrc`, `package.json`, `rust-toolchain.toml` and `Anchor.toml`):
+
+| Tool | Version |
+|---|---|
+| Node | 24 LTS |
+| pnpm | 12.30.1 (via `corepack enable`) |
+| Rust | 1.89.0 (installed by `rust-toolchain.toml`) |
+| Solana CLI (Agave) | 3.1.10 |
+| Anchor CLI | 1.2.2 (`avm install 1.2.2 && avm use 1.2.2`) |
+
+```bash
+corepack enable
+pnpm install
+pnpm build          # TS packages + web; also builds the program if `anchor` is on PATH
+pnpm build:program  # anchor build --tools-version v1.52 --arch v0
+pnpm lint           # ESLint + Prettier, cargo fmt --check + clippy
+pnpm test           # vitest smoke tests + cargo test (no validator needed)
+pnpm codegen        # shared codegen (stub for now)
+```
+
+`pnpm build:program` pins platform-tools v1.52 and SBPF v0 (the defaults of Agave 3.1.10).
+A bare `anchor build` with Anchor 1.2.2 targets platform-tools v1.57 and SBPF v3 instead.
+
+Copy `.env.example` to `.env.local` (web) or `.env` (bots, services) and fill it in.
+The program keypair lives in `target/deploy/snatchers-keypair.json` and is never committed.
