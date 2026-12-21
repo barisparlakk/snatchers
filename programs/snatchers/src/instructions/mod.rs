@@ -54,3 +54,11 @@ pub use move_player::MovePlayer;
 pub(crate) use move_player::__client_accounts_move_player;
 #[cfg(feature = "cpi")]
 pub(crate) use move_player::__cpi_client_accounts_move_player;
+
+pub mod crank_tick;
+pub use crank_tick::{CrankTick, ScheduleCrank};
+pub(crate) use crank_tick::{__client_accounts_crank_tick, __client_accounts_schedule_crank};
+#[cfg(feature = "cpi")]
+pub(crate) use crank_tick::{
+    __cpi_client_accounts_crank_tick, __cpi_client_accounts_schedule_crank,
+};

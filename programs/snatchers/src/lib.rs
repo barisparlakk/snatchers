@@ -54,7 +54,15 @@ pub mod snatchers {
         instructions::start_round::handle(ctx)
     }
 
-    pub fn end_round(ctx: Context<EndRound>) -> Result<()> {
+    pub fn crank_tick<'info>(ctx: Context<'info, CrankTick<'info>>) -> Result<()> {
+        instructions::crank_tick::handle(ctx)
+    }
+
+    pub fn schedule_crank(ctx: Context<ScheduleCrank>) -> Result<()> {
+        instructions::crank_tick::schedule(ctx)
+    }
+
+    pub fn end_round<'info>(ctx: Context<'info, EndRound<'info>>) -> Result<()> {
         instructions::end_round::handle(ctx)
     }
 

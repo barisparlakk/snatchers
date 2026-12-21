@@ -1,0 +1,314 @@
+use std::collections::BTreeSet;
+
+use anchor_lang::{prelude::*, InstructionData};
+use ephemeral_rollups_sdk::{
+    consts::{MAGIC_ACCOUNT_VAULT_ID, MAGIC_PROGRAM_ID},
+    crank::hydra::{ephemeral as hydra_cpi, find_ephemeral_crank_pda, CreateArgs},
+};
+use hydra_api::instruction::{SchedMeta, ScheduledIx};
+
+use crate::{
+    constants::{
+        calc_creature_income_milli_per_sec, calc_creature_price, ms_to_slots,
+        CONVEYOR_MAX_VISIBLE_ITEMS, CONVEYOR_RIDE_DURATION_MS, CONVEYOR_SPAWN_INTERVAL_MS,
+        CRANK_INTERVAL_MS,
+    },
+    errors::SnatchersError,
+    instructions::end_round::{seat_account_keys, validate_seat_keys},
+    state::{Base, BeltItem, CreatureRec, PlayerState, Room, RoomState, ROOM_SEED},
+};
+
+const CRANK_SEED: [u8; 32] = [0; 32];
+
+#[derive(Accounts)]
+pub struct CrankTick<'info> {
+    #[account(mut, seeds = [ROOM_SEED, &room.id.to_le_bytes()], bump)]
+    pub room: Box<Account<'info, Room>>,
+}
+
+#[derive(Accounts)]
+pub struct ScheduleCrank<'info> {
+    pub creator: Signer<'info>,
+    #[account(
+        mut,
+        seeds = [ROOM_SEED, &room.id.to_le_bytes()],
+        bump,
+        has_one = creator @ SnatchersError::NotOwner,
+        constraint = room.state == RoomState::Running @ SnatchersError::RoundNotRunning
+    )]
+    pub room: Box<Account<'info, Room>>,
+    pub hydra: HydraAccounts<'info>,
+}
+
+#[derive(Accounts)]
+pub struct HydraAccounts<'info> {
+    /// CHECK: The handler checks the Hydra PDA derived from the room sponsor.
+    #[account(mut)]
+    pub crank: UncheckedAccount<'info>,
+    /// CHECK: Hydra's ephemeral rent vault.
+    #[account(mut, address = MAGIC_ACCOUNT_VAULT_ID)]
+    pub vault: UncheckedAccount<'info>,
+    /// CHECK: Used by Hydra to allocate or close the crank.
+    #[account(address = MAGIC_PROGRAM_ID, executable)]
+    pub magic_program: UncheckedAccount<'info>,
+    /// CHECK: The exact Hydra program for the ER.
+    #[account(address = hydra_api::ephemeral::ID, executable)]
+    pub hydra_program: UncheckedAccount<'info>,
+}
+
+impl HydraAccounts<'_> {
+    fn validate_crank(&self, room: Pubkey) -> Result<()> {
+        let crank = find_ephemeral_crank_pda(&room.to_bytes(), &CRANK_SEED).0;
+        require_keys_eq!(self.crank.key(), crank, SnatchersError::InvalidRoomAccounts);
+        Ok(())
+    }
+
+    fn scheduled_metas(&self) -> [SchedMeta; 4] {
+        [
+            SchedMeta::writable(self.crank.key().to_bytes()),
+            SchedMeta::writable(self.vault.key().to_bytes()),
+            SchedMeta::readonly(self.magic_program.key().to_bytes()),
+            SchedMeta::readonly(self.hydra_program.key().to_bytes()),
+        ]
+    }
+}
+
+pub fn schedule(ctx: Context<ScheduleCrank>) -> Result<()> {
+    let room = &mut ctx.accounts.room;
+    let hydra = &ctx.accounts.hydra;
+    require!(!room.crank_scheduled, SnatchersError::CrankAlreadyScheduled);
+    let now = Clock::get()?.slot;
+    require!(now < room.end_slot, SnatchersError::RoundNotRunning);
+
+    let room_key = room.key();
+    hydra.validate_crank(room_key)?;
+    let seats = room.occupied_seats();
+    let mut metas = vec![SchedMeta::writable(room_key.to_bytes())];
+    metas.extend(
+        seat_account_keys(room, room_key, seats, seats)
+            .into_iter()
+            .map(|key| SchedMeta::writable(key.to_bytes())),
+    );
+    // Trigger already marks the crank writable. Match that flag in the scheduled tick
+    // so the final tick can cancel the crank and return the sponsor's rent.
+    metas.extend(hydra.scheduled_metas());
+
+    let interval = ms_to_slots(CRANK_INTERVAL_MS, u64::from(room.ms_per_slot));
+    let id = room.id.to_le_bytes();
+    let bump = [ctx.bumps.room];
+    hydra_cpi::create(
+        &room.to_account_info(),
+        &hydra.crank.to_account_info(),
+        &hydra.vault.to_account_info(),
+        &hydra.magic_program.to_account_info(),
+        &CreateArgs {
+            seed: CRANK_SEED,
+            authority: room_key.to_bytes(),
+            start_slot: now.saturating_add(interval).min(room.end_slot),
+            interval_slots: interval,
+            remaining: 0,
+            priority_tip: 0,
+            cu_limit: 200_000,
+            scheduled: &[ScheduledIx {
+                program_id: crate::ID.to_bytes(),
+                metas: &metas,
+                data: crate::instruction::CrankTick {}.data().as_slice(),
+            }],
+        },
+        &[&[ROOM_SEED, &id, &bump]],
+    )?;
+    room.crank_scheduled = true;
+    Ok(())
+}
+
+pub fn handle<'info>(ctx: Context<'info, CrankTick<'info>>) -> Result<()> {
+    let room = &mut ctx.accounts.room;
+    if matches!(
+        room.state,
+        RoomState::Settling | RoomState::Ended | RoomState::Settled
+    ) {
+        return Ok(());
+    }
+    require!(
+        room.state == RoomState::Running,
+        SnatchersError::RoundNotRunning
+    );
+    let slot = Clock::get()?.slot.min(room.end_slot);
+    advance(room, ctx.bumps.room, slot, ctx.remaining_accounts)
+}
+
+pub(super) fn advance<'info>(
+    room: &mut Account<'info, Room>,
+    bump: u8,
+    slot: u64,
+    accounts: &'info [AccountInfo<'info>],
+) -> Result<()> {
+    let seats = room.occupied_seats();
+    let (seat_accounts, extras) = accounts
+        .split_at_checked(2 * seats.count_ones() as usize)
+        .ok_or(SnatchersError::InvalidRoomAccounts)?;
+    require!(
+        extras.is_empty() || (room.crank_scheduled && extras.len() == 4),
+        SnatchersError::InvalidRoomAccounts
+    );
+    validate_seat_keys(room, room.key(), seats, seats, seat_accounts)?;
+    settle_income(room, slot, seat_accounts)?;
+
+    let ms_per_slot = u64::from(room.ms_per_slot);
+    let ride_slots = ms_to_slots(CONVEYOR_RIDE_DURATION_MS, ms_per_slot);
+    for item in room.conveyor.iter_mut() {
+        if item.is_some_and(|item| slot.saturating_sub(item.spawn_slot) >= ride_slots) {
+            *item = None;
+        }
+    }
+
+    if slot == room.end_slot {
+        if room.crank_scheduled {
+            cancel(room, bump, extras)?;
+        }
+        room.pending_roll = None;
+        room.state = RoomState::Settling;
+    } else {
+        spawn(room, slot)?;
+    }
+    Ok(())
+}
+
+fn settle_income<'info>(
+    room: &mut Account<'info, Room>,
+    slot: u64,
+    accounts: &'info [AccountInfo<'info>],
+) -> Result<()> {
+    let room_key = room.key();
+    let elapsed = slot.saturating_sub(room.last_income_slot.max(room.start_slot));
+    let ms_per_slot = u64::from(room.ms_per_slot);
+    let elapsed_ms = elapsed.saturating_mul(ms_per_slot);
+
+    for (player_info, base_info) in accounts.chunks_exact(2).map(|pair| (&pair[0], &pair[1])) {
+        require!(
+            player_info.is_writable && base_info.is_writable,
+            SnatchersError::InvalidRoomAccounts
+        );
+        let mut player = Account::<PlayerState>::try_from(player_info)?;
+        let mut base = Account::<Base>::try_from(base_info)?;
+        let index = usize::from(player.base_idx);
+        require!(
+            player.room == room_key
+                && base.room == room_key
+                && base.owner == player.authority
+                && room.players.get(index) == Some(&player.authority),
+            SnatchersError::InvalidRoomAccounts
+        );
+
+        if elapsed > 0 {
+            let rate: u64 = base
+                .pedestals
+                .iter()
+                .flatten()
+                .map(|creature| u64::from(creature.income_milli))
+                .sum();
+            let accrued = rate
+                .saturating_mul(elapsed_ms)
+                .saturating_add(u64::from(room.income_remainders[index]));
+            room.income_remainders[index] = (accrued % 1000) as u16;
+            if accrued >= 1000 {
+                player.cash = player.cash.saturating_add(accrued / 1000);
+                player.exit(&crate::ID)?;
+            }
+        }
+
+        let mut expired = expire_timer(&mut base.lock_until_slot, slot);
+        for timer in &mut base.insured_until_slot {
+            expired |= expire_timer(timer, slot);
+        }
+        if expired {
+            base.exit(&crate::ID)?;
+        }
+    }
+    if elapsed > 0 {
+        room.last_income_slot = slot;
+        room.tick =
+            slot.saturating_sub(room.start_slot) / ms_to_slots(CRANK_INTERVAL_MS, ms_per_slot);
+    }
+    Ok(())
+}
+
+fn expire_timer(timer: &mut u64, slot: u64) -> bool {
+    if *timer > 0 && *timer <= slot {
+        *timer = 0;
+        return true;
+    }
+    false
+}
+
+fn spawn(room: &mut Account<Room>, slot: u64) -> Result<()> {
+    if slot < room.next_spawn_slot {
+        return Ok(());
+    }
+    let Some(roll) = room.pending_roll else {
+        return Ok(());
+    };
+    // Rooms created before these trailing fields were added have room for one fewer
+    // belt item. Their previously unused conveyor bytes accommodate the new fields.
+    let capacity =
+        if room.to_account_info().data_len() < Room::DISCRIMINATOR.len() + Room::INIT_SPACE {
+            CONVEYOR_MAX_VISIBLE_ITEMS - 1
+        } else {
+            CONVEYOR_MAX_VISIBLE_ITEMS
+        };
+    let Some(index) = room.conveyor[..capacity].iter().position(Option::is_none) else {
+        return Ok(());
+    };
+
+    room.conveyor[index] = Some(BeltItem {
+        spawn_slot: slot,
+        position: 0,
+        creature: CreatureRec {
+            id: room.allocate_creature_id()?,
+            species: roll.species,
+            rarity: roll.rarity,
+            mutation: roll.mutation,
+            price: calc_creature_price(roll.species, roll.rarity),
+            income_milli: calc_creature_income_milli_per_sec(
+                roll.species,
+                roll.rarity,
+                roll.mutation,
+            ),
+            original_buyer: Pubkey::default(),
+            steal_count: 0,
+        },
+    });
+    room.pending_roll = None;
+    room.next_spawn_slot = slot.saturating_add(ms_to_slots(
+        CONVEYOR_SPAWN_INTERVAL_MS,
+        u64::from(room.ms_per_slot),
+    ));
+    Ok(())
+}
+
+fn cancel<'info>(
+    room: &mut Account<'info, Room>,
+    bump: u8,
+    mut accounts: &'info [AccountInfo<'info>],
+) -> Result<()> {
+    let hydra = HydraAccounts::try_accounts(
+        &crate::ID,
+        &mut accounts,
+        &[],
+        &mut HydraAccountsBumps::default(),
+        &mut BTreeSet::new(),
+    )?;
+    require!(accounts.is_empty(), SnatchersError::InvalidRoomAccounts);
+    hydra.validate_crank(room.key())?;
+    let sponsor = room.to_account_info();
+    hydra_cpi::cancel(
+        &sponsor,
+        &hydra.crank.to_account_info(),
+        &sponsor,
+        &hydra.vault.to_account_info(),
+        &hydra.magic_program.to_account_info(),
+        &[&[ROOM_SEED, &room.id.to_le_bytes(), &[bump]]],
+    )?;
+    room.crank_scheduled = false;
+    Ok(())
+}

@@ -488,12 +488,18 @@ fn settlement_batches_can_retry_until_all_l1_owners_return() {
     state.end_slot = 10;
     game.write(room, &state);
 
-    let end = build(
+    let mut end = build(
         accounts::EndRound {
             payer: caller.pubkey(),
             room,
         },
         instruction::EndRound {},
+    );
+    end.accounts.extend(
+        seats
+            .iter()
+            .flat_map(|&(_, player, base)| [player, base])
+            .map(|key| AccountMeta::new(key, false)),
     );
     game.svm.warp_to_slot(9);
     rejects(

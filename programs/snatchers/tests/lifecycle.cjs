@@ -153,7 +153,9 @@ test("Snatchers round lifecycle with real Ephemeral Rollup delegation", {
 
   await waitFor("round deadline", async () => (await er.getSlot()) >= started.endSlot.toNumber(), 350_000);
   const endSignature = await send(er, await erProgram.methods.endRound()
-    .accountsStrict({ payer: creator.publicKey, room }).instruction());
+    .accountsStrict({ payer: creator.publicKey, room })
+    .remainingAccounts(seatAccounts.map((pubkey) => ({ pubkey, isSigner: false, isWritable: true })))
+    .instruction());
   t.diagnostic("ER end_round transaction " + endSignature);
   assert.deepEqual((await erProgram.account.room.fetch(room)).state, { settling: {} });
 

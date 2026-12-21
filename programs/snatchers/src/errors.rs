@@ -65,4 +65,6 @@ pub enum SnatchersError {
     InvalidSettlementBatch,
     #[msg("The room and all delegated seat accounts must be back on the base layer")]
     SettlementPending,
+    #[msg("The room already has a Hydra crank")]
+    CrankAlreadyScheduled,
 }

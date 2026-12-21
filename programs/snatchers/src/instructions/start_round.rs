@@ -39,6 +39,7 @@ pub fn handle(ctx: Context<StartRound>) -> Result<()> {
     let now = clock.slot;
     let ms_per_slot = u64::from(room.ms_per_slot);
     room.start_slot = now;
+    room.last_income_slot = now;
     room.end_slot = now.saturating_add(ms_to_slots(ROUND_DURATION_MS, ms_per_slot));
     room.next_spawn_slot = now.saturating_add(ms_to_slots(CONVEYOR_SPAWN_INTERVAL_MS, ms_per_slot));
     room.state = RoomState::Running;
