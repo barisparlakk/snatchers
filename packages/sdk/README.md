@@ -238,3 +238,28 @@ pnpm -F sdk build
 pnpm test
 pnpm lint
 ```
+
+## Session keys (S-08)
+
+Gameplay instructions on the ER accept a MagicBlock session key in place of the player's wallet. `createSession` creates a `session_token_v2` on L1 with **one** signature from the authority, tops up the session signer for fees, and stores the key in `localStorage`. Storage errors are caught, so private browsing still works for the current page. A burner authority signs locally, so the guest flow never opens a wallet prompt.
+
+```ts
+import { ensureSession, isSessionExpired } from "sdk";
+
+// Reuses a stored, unexpired session that still exists on L1, or creates one.
+const session = await ensureSession({ connections, authority: walletOrBurnerSigner });
+
+await client.sendMove(session.signer, {
+  room: roomId,
+  x,
+  y,
+  playerAuthority: session.authority,
+  sessionToken: session.sessionToken,
+});
+
+if (isSessionExpired(session)) {
+  // Call ensureSession again; expired entries are dropped from storage automatically.
+}
+```
+
+The default validity is 4 hours; the session program caps it at 7 days. `revokeSession` closes the token and returns its rent.
