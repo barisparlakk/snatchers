@@ -5,6 +5,8 @@ and are tuned by the economy simulation (task B-13) before launch. The Rust prog
 the same values through a generated `constants.rs` (task S-03), so client, bots and program
 never disagree.
 
+Numbers below were tuned by the economy simulation (B-13, see `sim/report.md`).
+
 ## 1. One-line pitch
 
 Steal-a-Brainrot-style base raiding, onchain: the creatures on your pedestals really belong
@@ -37,7 +39,7 @@ to you, and someone can really steal them.
 | Property | Value |
 |---|---|
 | Base speed | 200 px/s |
-| Carrying speed | 120 px/s (60%) |
+| Carrying speed | 150 px/s (75%) |
 | Client send rate | 10 Hz (only when the position changed) |
 | Max step per `move` tx | 32 px (program rejects larger steps; tolerance for jitter) |
 | Collision | Program rejects endpoints inside wall tiles or inside a **locked** rival base |
@@ -48,8 +50,8 @@ Controls: WASD / arrows to move, **E** = interact (buy / grab / place), **Space*
 
 ## 5. Conveyor and buying
 
-- A new creature spawns on the belt every **4 s**; it rides the belt for **12 s** then falls off.
-- Up to **3** creatures visible on the belt at once.
+- A new creature spawns on the belt every **3 s**; it rides the belt for **15 s** then falls off.
+- Up to **5** creatures visible on the belt at once.
 - Each spawn's **species** is weighted random; **rarity** and **mutation** come from VRF.
 - Price tag shown above the creature. Walk up, press **E** → if cash ≥ price, you're now
   carrying it (carry speed applies). Carry it home and press **E** at a free pedestal, or
@@ -61,9 +63,9 @@ Controls: WASD / arrows to move, **E** = interact (buy / grab / place), **Space*
 | Rarity | Chance | Price × | Income × | Visual |
 |---|---|---|---|---|
 | Common | 60% | 1 | 1 | plain |
-| Rare | 25% | 3 | 3 | blue glow |
-| Epic | 12% | 8 | 8 | purple glow + particles |
-| Legendary | 3% | 25 | 25 | gold beam, screen-wide announcement |
+| Rare | 25% | 2 | 2 | blue glow |
+| Epic | 12% | 4 | 4 | purple glow + particles |
+| Legendary | 3% | 8 | 7 | gold beam, screen-wide announcement |
 
 ### Mutation (VRF, independent roll)
 
@@ -71,8 +73,8 @@ Controls: WASD / arrows to move, **E** = interact (buy / grab / place), **Space*
 |---|---|---|---|
 | None | 85% | 1 | — |
 | Gold | 10% | 2 | gold tint |
-| Diamond | 4% | 5 | crystalline shader |
-| Rainbow | 1% | 10 | hue-cycling shader |
+| Diamond | 4% | 3 | crystalline shader |
+| Rainbow | 1% | 5 | hue-cycling shader |
 
 ## 6. Creatures (12 original species)
 
@@ -80,29 +82,29 @@ No Brainrot characters. All art is original (see ARCHITECTURE §9).
 
 | # | Species | Base price | Base income /s | Spawn weight |
 |---|---|---|---|---|
-| 0 | Pebblehog | 20 | 1 | 18 |
-| 1 | Toastrat | 30 | 1.5 | 16 |
-| 2 | Mopsy | 45 | 2 | 14 |
-| 3 | Snorklet | 60 | 3 | 12 |
-| 4 | Cactopus | 80 | 4 | 10 |
-| 5 | Wobblin | 110 | 5 | 8 |
-| 6 | Couchbear | 150 | 7 | 7 |
-| 7 | Glimp | 200 | 9 | 5 |
-| 8 | Bananaut | 260 | 12 | 4 |
-| 9 | Frogsworth | 340 | 15 | 3 |
-| 10 | Sprinkle Shark | 450 | 20 | 2 |
-| 11 | Quackazoid | 600 | 28 | 1 |
+| 0 | Pebblehog | 20 | 0.6 | 18 |
+| 1 | Toastrat | 30 | 0.9 | 16 |
+| 2 | Mopsy | 45 | 1.2 | 14 |
+| 3 | Snorklet | 60 | 1.8 | 12 |
+| 4 | Cactopus | 80 | 2.4 | 10 |
+| 5 | Wobblin | 110 | 3 | 8 |
+| 6 | Couchbear | 150 | 4.2 | 7 |
+| 7 | Glimp | 200 | 5.4 | 5 |
+| 8 | Bananaut | 260 | 7.2 | 4 |
+| 9 | Frogsworth | 340 | 9 | 3 |
+| 10 | Sprinkle Shark | 450 | 12 | 2 |
+| 11 | Quackazoid | 600 | 16.8 | 1 |
 
 `price = base_price × rarity_price_mult` (mutation does not raise conveyor price — it's a
 lucky bonus). `income = base_income × rarity_income_mult × mutation_income_mult`.
 
-**Bank value** (sell-to-bank floor) = `50% × base_price × rarity_price_mult × mutation_income_mult`.
+**Bank value** (sell-to-bank floor) = `70% × base_price × rarity_price_mult × mutation_income_mult`.
 
 ## 7. Income
 
 - Every creature on a pedestal pays its `income` per second to the base owner.
 - Settled by the crank every **1 s** (see ARCHITECTURE §5). Creatures being carried earn nothing.
-- Starting cash: **100**.
+- Starting cash: **120**.
 
 ## 8. Stealing
 
@@ -123,8 +125,8 @@ lucky bonus). `income = base_income × rarity_income_mult × mutation_income_mul
 
 | Property | Value |
 |---|---|
-| Lock duration | 45 s |
-| Recharge after lock ends | 60 s |
+| Lock duration | 30 s |
+| Recharge after lock ends | 70 s |
 | Effect | Rival players cannot cross your door line inward |
 | Activation | Press **Q** while anywhere (remote-lock) |
 | Intruders inside when lock activates | Not expelled; they can still leave (and carry out) |
@@ -134,8 +136,8 @@ moment one drops.
 
 ## 10. Insurance
 
-- Buy at your bank kiosk: **50 cash**, covers **one pedestal for 60 s**.
-- If an insured creature is stolen, you get **100% of its bank value** paid instantly.
+- Buy at your bank kiosk: **70 cash**, covers **one pedestal for 75 s**.
+- If an insured creature is stolen, you get **80% of its bank value** paid instantly.
 - Softens the "I got robbed" feeling without stopping the steal.
 
 ## 11. End of round
