@@ -15,17 +15,13 @@ pub struct CancelListing<'info> {
     #[account(mut)]
     pub seller: Signer<'info>,
 
-    /// CHECK: Verified to be an mpl-core Collection matching the escrowed asset.
-    #[account(
-        owner = mpl_core::ID @ MarketError::InvalidCollection,
-    )]
+    /// CHECK: Verified against mpl_core::ID and the asset's collection when the asset is still in escrow.
     pub collection: UncheckedAccount<'info>,
 
-    /// CHECK: Verified against listing.asset and owned by mpl-core.
+    /// CHECK: Verified against listing.asset; may no longer be owned by mpl-core if burned or reassigned.
     #[account(
         mut,
         address = listing.asset @ MarketError::InvalidAsset,
-        owner = mpl_core::ID @ MarketError::InvalidAsset,
     )]
     pub asset: UncheckedAccount<'info>,
 
@@ -48,42 +44,53 @@ pub struct CancelListing<'info> {
 
 pub fn handle(ctx: Context<CancelListing>) -> Result<()> {
     let asset_info = ctx.accounts.asset.to_account_info();
-    let asset_data =
-        BaseAssetV1::try_from(&asset_info).map_err(|_| error!(MarketError::InvalidAsset))?;
-    require!(
-        asset_data.key == CoreKey::AssetV1,
-        MarketError::InvalidAsset
-    );
-    require_keys_eq!(
-        asset_data.owner,
-        ctx.accounts.listing.key(),
-        MarketError::AssetNotEscrowed
-    );
-    require!(
-        asset_data.update_authority == UpdateAuthority::Collection(ctx.accounts.collection.key()),
-        MarketError::InvalidCollection
-    );
-
+    let listing_key = ctx.accounts.listing.key();
     let asset_key = ctx.accounts.asset.key();
-    let signer_seeds: &[&[&[u8]]] = &[&[
-        LISTING_SEED,
-        asset_key.as_ref(),
-        &[ctx.accounts.listing.bump],
-    ]];
 
-    TransferV1CpiBuilder::new(&ctx.accounts.mpl_core_program.to_account_info())
-        .asset(&asset_info)
-        .collection(Some(&ctx.accounts.collection.to_account_info()))
-        .payer(&ctx.accounts.seller.to_account_info())
-        .authority(Some(&ctx.accounts.listing.to_account_info()))
-        .new_owner(&ctx.accounts.seller.to_account_info())
-        .system_program(Some(&ctx.accounts.system_program.to_account_info()))
-        .invoke_signed(signer_seeds)?;
+    let escrowed_asset = if asset_info.owner == &mpl_core::ID {
+        BaseAssetV1::try_from(&asset_info)
+            .ok()
+            .filter(|asset| asset.key == CoreKey::AssetV1 && asset.owner == listing_key)
+    } else {
+        None
+    };
+
+    let stale = if let Some(asset_data) = escrowed_asset {
+        require_keys_eq!(
+            *ctx.accounts.collection.owner,
+            mpl_core::ID,
+            MarketError::InvalidCollection
+        );
+        require!(
+            asset_data.update_authority
+                == UpdateAuthority::Collection(ctx.accounts.collection.key()),
+            MarketError::InvalidCollection
+        );
+
+        let signer_seeds: &[&[&[u8]]] = &[&[
+            LISTING_SEED,
+            asset_key.as_ref(),
+            &[ctx.accounts.listing.bump],
+        ]];
+
+        TransferV1CpiBuilder::new(&ctx.accounts.mpl_core_program.to_account_info())
+            .asset(&asset_info)
+            .collection(Some(&ctx.accounts.collection.to_account_info()))
+            .payer(&ctx.accounts.seller.to_account_info())
+            .authority(Some(&ctx.accounts.listing.to_account_info()))
+            .new_owner(&ctx.accounts.seller.to_account_info())
+            .system_program(Some(&ctx.accounts.system_program.to_account_info()))
+            .invoke_signed(signer_seeds)?;
+        false
+    } else {
+        true
+    };
 
     emit!(ListingCancelled {
-        listing: ctx.accounts.listing.key(),
+        listing: listing_key,
         seller: ctx.accounts.seller.key(),
         asset: asset_key,
+        stale,
     });
 
     Ok(())

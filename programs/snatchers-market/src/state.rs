@@ -35,4 +35,5 @@ pub struct ListingCancelled {
     pub listing: Pubkey,
     pub seller: Pubkey,
     pub asset: Pubkey,
+    pub stale: bool,
 }

@@ -20,4 +20,6 @@ pub enum MarketError {
     InvalidSeller,
     #[msg("The asset is not held in the listing escrow")]
     AssetNotEscrowed,
+    #[msg("The listing price does not match the buyer's expected price")]
+    PriceMismatch,
 }

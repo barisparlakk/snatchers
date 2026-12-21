@@ -56,11 +56,16 @@ pub struct BuyListing<'info> {
     pub system_program: Program<'info, System>,
 }
 
-pub fn handle(ctx: Context<BuyListing>) -> Result<()> {
+pub fn handle(ctx: Context<BuyListing>, expected_price_lamports: u64) -> Result<()> {
     require_keys_neq!(
         ctx.accounts.buyer.key(),
         ctx.accounts.seller.key(),
         MarketError::BuyerIsSeller
+    );
+    require_eq!(
+        ctx.accounts.listing.price_lamports,
+        expected_price_lamports,
+        MarketError::PriceMismatch
     );
 
     let asset_info = ctx.accounts.asset.to_account_info();
