@@ -121,13 +121,6 @@ pub fn base(ctx: Context<DelegateBase>, base_idx: u8) -> Result<()> {
     Ok(())
 }
 
-pub fn record_room_return(account: &AccountInfo) -> Result<()> {
-    let mut data = account.try_borrow_mut_data()?;
-    let mut room = Room::try_deserialize(&mut data.as_ref())?;
-    room.delegation_complete = false;
-    room.try_serialize(&mut &mut data[..])
-}
-
 fn occupied_seat(room: &Room, base_idx: u8) -> Result<Pubkey> {
     let authority = room
         .players

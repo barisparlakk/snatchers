@@ -84,6 +84,14 @@ fn release_batch<'info>(
             room.key(),
             SnatchersError::InvalidRoomAccounts
         );
+        require!(targets[0].is_writable, SnatchersError::InvalidRoomAccounts);
+        // The delegation program requires the L1 callback to restore the committed bytes
+        // unchanged, so clear the flag here and let the commit carry it to L1. Once the
+        // intent is queued the ER hands the room to the delegation program, which keeps
+        // finalize_room from running against the ER copy.
+        let mut returning: Room = (***room).clone();
+        returning.delegation_complete = false;
+        returning.try_serialize(&mut &mut targets[0].try_borrow_mut_data()?[..])?;
     } else {
         require!(
             targets.len() <= MAX_SEAT_ACCOUNTS_PER_BATCH
@@ -137,7 +145,7 @@ pub fn finalize(ctx: Context<FinalizeRoom>) -> Result<()> {
             SnatchersError::RoundNotSettling
         );
     }
-    // The L1 delegation callback clears this flag when the room returns. A partially
+    // The room-only release batch clears this flag in the committed data. A partially
     // delegated lobby already lives on L1 and stays read-only on the ER.
     require!(!room.delegation_complete, SnatchersError::SettlementPending);
     validate_seat_keys(
