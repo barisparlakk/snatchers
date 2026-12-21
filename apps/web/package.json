@@ -18,10 +18,12 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "sdk": "workspace:*",
-    "shared": "workspace:*"
+    "shared": "workspace:*",
+    "three": "^0.188.0"
   },
   "devDependencies": {
     "@types/react": "^19.3.4",
-    "@types/react-dom": "^19.3.0"
+    "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.187.0"
   }
 }
