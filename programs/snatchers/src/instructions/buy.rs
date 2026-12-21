@@ -30,7 +30,7 @@ pub struct Buy<'info> {
     pub session_token: Option<Account<'info, SessionTokenV2>>,
 }
 
-pub fn handle(ctx: Context<Buy>, belt_slot: u8) -> Result<()> {
+pub fn handle(ctx: Context<Buy>, belt_slot: u8, expected_creature_id: u64) -> Result<()> {
     let accounts = ctx.accounts;
     if accounts.payer.key() != accounts.player.authority {
         let valid = accounts.is_valid().map_err(|_| SnatchersError::NotOwner)?;
@@ -48,6 +48,8 @@ pub fn handle(ctx: Context<Buy>, belt_slot: u8) -> Result<()> {
         .get(index)
         .copied()
         .flatten()
+        // An expired or purchased creature can be replaced in the same slot.
+        .filter(|item| item.creature.id == expected_creature_id)
         .ok_or(SnatchersError::EmptyBeltSlot)?;
     let position =
         belt_position(&item, now, room.ms_per_slot).ok_or(SnatchersError::EmptyBeltSlot)?;

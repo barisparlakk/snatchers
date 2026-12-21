@@ -142,7 +142,7 @@ moment one drops.
 
 ## 11. End of round
 
-- Bell at 5:00 (crank). Movement freezes, any carried creature returns to its owner.
+- Bell at 5:00 (crank). Movement freezes, any carried creature returns to its owner. Bought carries go to the first free, unreserved pedestal. If none is available, the buyer receives bank value in cash.
 - Results screen: ranking by net worth, biggest steal, most stolen-from, MVP creature.
 - Each player then chooses per creature:
   - **Cash out** → minted as a **Metaplex Core NFT** to their wallet (Magic Action on commit).

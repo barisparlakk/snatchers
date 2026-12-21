@@ -1152,6 +1152,10 @@ impl Gameplay {
     }
 
     fn buy(&mut self, belt_slot: u8) -> TxResult {
+        self.buy_expected(belt_slot, economy_creature().id)
+    }
+
+    fn buy_expected(&mut self, belt_slot: u8, expected_creature_id: u64) -> TxResult {
         let ix = build(
             accounts::Buy {
                 payer: self.players[0].pubkey(),
@@ -1159,7 +1163,10 @@ impl Gameplay {
                 player: self.seats[0].1,
                 session_token: None,
             },
-            instruction::Buy { belt_slot },
+            instruction::Buy {
+                belt_slot,
+                expected_creature_id,
+            },
         );
         self.send(0, ix)
     }
@@ -1212,7 +1219,10 @@ fn buy_checks_session_range_stun_cash_slot_and_carry() {
             player: test.seats[0].1,
             session_token: None,
         },
-        instruction::Buy { belt_slot: 0 },
+        instruction::Buy {
+            belt_slot: 0,
+            expected_creature_id: creature.id,
+        },
     );
     rejects(test.send(1, unauthorized), SnatchersError::NotOwner);
     rejects(test.buy(5), SnatchersError::EmptyBeltSlot);
@@ -1234,6 +1244,11 @@ fn buy_checks_session_range_stun_cash_slot_and_carry() {
     });
     rejects(test.buy(0), SnatchersError::InsufficientCash);
     test.update_player(0, |player| player.cash = 60_000);
+    rejects(
+        test.buy_expected(0, creature.id - 1),
+        SnatchersError::EmptyBeltSlot,
+    );
+    assert_eq!(test.game.read::<PlayerState>(test.seats[0].1).cash, 60_000);
     test.buy(0).unwrap();
     let player = test.game.read::<PlayerState>(test.seats[0].1);
     let carry = player.carrying.unwrap();
@@ -1708,13 +1723,28 @@ fn drop_outside_a_base_restores_stolen_creatures_and_returns_bought_ones_to_the_
 }
 
 #[test]
-fn bell_returns_stolen_carries_and_clears_bought_carries() {
+fn bell_restores_stolen_and_bought_carries() {
     for crank in [true, false] {
         let mut test = Gameplay::new();
-        let creature = economy_creature();
-        test.set_pedestal(1, 0, creature);
+        let stolen = economy_creature();
+        test.set_pedestal(1, 0, stolen);
         test.position(0, game::BASES[1].pedestals[0].px);
         test.grab(1, 0).unwrap();
+        let creature = CreatureRec { id: 74, ..stolen };
+        let before = test.game.read::<PlayerState>(test.seats[2].1).cash;
+        if !crank {
+            for index in 0..game::PEDESTALS_PER_BASE {
+                test.set_pedestal(
+                    2,
+                    index,
+                    CreatureRec {
+                        id: 100 + index as u64,
+                        income_milli: 0,
+                        ..creature
+                    },
+                );
+            }
+        }
         test.update_player(2, |player| {
             player.carrying = Some(Carried {
                 creature,
@@ -1743,12 +1773,28 @@ fn bell_returns_stolen_carries_and_clears_bought_carries() {
         assert_eq!(test.game.read::<Room>(test.room).state, RoomState::Settling);
         let victim = test.game.read::<Base>(test.seats[1].2);
         assert_eq!(victim.reserved_pedestals, 0);
-        assert_eq!(victim.pedestals[0], Some(creature));
+        assert_eq!(victim.pedestals[0], Some(stolen));
         assert_eq!(
             test.game.read::<PlayerState>(test.seats[0].1).carrying,
             None
         );
         let buyer = test.game.read::<PlayerState>(test.seats[2].1);
+        let base = test.game.read::<Base>(test.seats[2].2);
+        if crank {
+            assert_eq!(base.pedestals[0], Some(creature));
+            assert_eq!(buyer.cash, before);
+        } else {
+            assert_eq!(base.pedestals[0].unwrap().id, 100);
+            assert_eq!(
+                buyer.cash,
+                before
+                    + game::calc_creature_bank_value_milli(
+                        creature.species,
+                        creature.rarity,
+                        creature.mutation
+                    )
+            );
+        }
         assert_eq!(buyer.carrying, None);
         assert_eq!(buyer.deposit_crossing_creature_id, None);
     }

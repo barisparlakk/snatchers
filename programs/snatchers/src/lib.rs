@@ -111,8 +111,8 @@ pub mod snatchers {
         instructions::move_player::handle(ctx, x, y, client_sequence)
     }
 
-    pub fn buy(ctx: Context<Buy>, belt_slot: u8) -> Result<()> {
-        instructions::buy::handle(ctx, belt_slot)
+    pub fn buy(ctx: Context<Buy>, belt_slot: u8, expected_creature_id: u64) -> Result<()> {
+        instructions::buy::handle(ctx, belt_slot, expected_creature_id)
     }
 
     pub fn place<'info>(ctx: Context<'info, OwnPedestal<'info>>, pedestal_idx: u8) -> Result<()> {

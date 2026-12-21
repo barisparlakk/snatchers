@@ -207,8 +207,29 @@ fn return_carries<'info>(seats: u8, accounts: &'info [AccountInfo<'info>]) -> Re
             let mut victim = Account::<Base>::try_from(&accounts[victim_position * 2 + 1])?;
             restore_stolen(&mut victim, carry)?;
             victim.exit(&crate::ID)?;
+        } else if let Some(carry) = player.carrying {
+            // Income is already settled. Preserve the carry's bank value without
+            // occupying a pedestal reserved for another player's return.
+            let mut base = Account::<Base>::try_from(&pair[1])?;
+            if let Some(index) = base
+                .pedestals
+                .iter()
+                .enumerate()
+                .position(|(i, slot)| slot.is_none() && base.reserved_pedestals & (1 << i) == 0)
+            {
+                base.pedestals[index] = Some(carry.creature);
+                base.exit(&crate::ID)?;
+            } else {
+                let c = carry.creature;
+                let value = crate::constants::calc_creature_bank_value_milli(
+                    c.species, c.rarity, c.mutation,
+                );
+                player.cash = player
+                    .cash
+                    .checked_add(value)
+                    .ok_or(SnatchersError::CounterOverflow)?;
+            }
         }
-        // Bought carries are discarded at the bell. Only pedestals persist.
         player.carrying = None;
         player.deposit_crossing_creature_id = None;
         player.exit(&crate::ID)?;
