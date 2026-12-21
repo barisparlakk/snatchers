@@ -22,7 +22,11 @@ import {
   type CreatureSharedAssets3D,
   type CreatureVisual3DHandle,
 } from "./creatureVisual3d";
-import { computeBeltScheduleAtTime, worldPxToScene } from "./math";
+import {
+  computeBeltCreatureMotion,
+  computeBeltScheduleAtTime,
+  worldPxToScene,
+} from "./math";
 import {
   detectReducedMotion,
   resolveDemoBeltMutation,
@@ -397,12 +401,17 @@ export class Creature3DManager {
         this.beltVisuals.set(item.id, active);
       }
 
+      const ageMs = elapsedMs - item.spawnTimeMs;
+      const motion = computeBeltCreatureMotion(ageMs, item.position.progress, this.reducedMotion);
       const scenePos = worldPxToScene(
         { x: item.position.x, y: item.position.y },
-        BELT_TOP_Y,
+        BELT_TOP_Y + motion.offsetY,
         this.arena.tileSize,
       );
       active.visual.object3d.position.set(scenePos.x, scenePos.y, scenePos.z);
+      active.visual.object3d.scale.set(motion.scaleX, motion.scaleY, motion.scaleX);
+      active.tagObject.element.style.opacity =
+        motion.tagOpacity >= 0.999 ? "" : motion.tagOpacity.toFixed(3);
       active.visual.object3d.updateMatrixWorld(true);
       active.visual.update(dtMs);
     }

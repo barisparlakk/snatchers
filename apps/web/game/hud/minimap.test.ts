@@ -4,6 +4,7 @@ import { ARENA_CONTRACT, isWallTile } from "../render/arenaData";
 import { BASE_PALETTE, DEPOT_COLORS, contrastRatio } from "../render/palette";
 import {
   buildMinimapAriaLabel,
+  computeMinimapBeltMarks,
   computeMinimapLayout,
   extractWallRects,
   projectRectToMinimap,
@@ -76,6 +77,50 @@ describe("minimap layout and projection math", () => {
     expect(mapped.y).toBeCloseTo(tl.y, 6);
     expect(mapped.x + mapped.w).toBeCloseTo(br.x, 6);
     expect(mapped.y + mapped.h).toBeCloseTo(br.y, 6);
+  });
+
+  it("orients belt chevrons outward from belt.spawnPx and centers the spawn mark on desktop and mobile", () => {
+    for (const [vw, vh] of [
+      [1280, 800],
+      [375, 667],
+    ] as const) {
+      const layout = computeMinimapLayout(vw, vh, WORLD_WIDTH_PX, WORLD_HEIGHT_PX);
+      const marks = computeMinimapBeltMarks(ARENA_CONTRACT.belt, layout);
+      const expectedSpawn = projectToMinimap(ARENA_CONTRACT.belt.spawnPx, layout);
+
+      expect(marks.spawnPoint.x).toBeCloseTo(expectedSpawn.x, 6);
+      expect(marks.spawnPoint.y).toBeCloseTo(expectedSpawn.y, 6);
+
+      // Spawn hatch box and inner core are centered on the projected spawn point
+      expect(marks.spawnBox.x + marks.spawnBox.w / 2).toBeCloseTo(expectedSpawn.x, 6);
+      expect(marks.spawnCore.x + marks.spawnCore.w / 2).toBeCloseTo(expectedSpawn.x, 6);
+
+      const leftChevrons = marks.chevrons.filter((c) => c.direction === "left");
+      const rightChevrons = marks.chevrons.filter((c) => c.direction === "right");
+      expect(leftChevrons.length).toBeGreaterThanOrEqual(2);
+      expect(rightChevrons.length).toBe(leftChevrons.length);
+
+      for (const left of leftChevrons) {
+        expect(left.cx).toBeLessThan(expectedSpawn.x);
+        expect(left.cx).toBeGreaterThan(marks.beltRect.x);
+        // Left-pointing chevron has its tip strictly left of its tail
+        expect(left.tipX).toBeLessThan(left.tailX);
+      }
+
+      for (const right of rightChevrons) {
+        expect(right.cx).toBeGreaterThan(expectedSpawn.x);
+        expect(right.cx).toBeLessThan(marks.beltRect.x + marks.beltRect.w);
+        // Right-pointing chevron has its tip strictly right of its tail
+        expect(right.tipX).toBeGreaterThan(right.tailX);
+      }
+
+      // Left and right chevrons are symmetric around spawnPoint.x
+      for (let i = 0; i < leftChevrons.length; i += 1) {
+        const leftOffset = expectedSpawn.x - leftChevrons[i].cx;
+        const rightOffset = rightChevrons[i].cx - expectedSpawn.x;
+        expect(leftOffset).toBeCloseTo(rightOffset, 6);
+      }
+    }
   });
 });
 

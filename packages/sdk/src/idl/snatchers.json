@@ -1,0 +1,1815 @@
+{
+  "address": "DksrHYcu5MKkbMowXK4XRD5ZWLgSiEBTR2rnTnS9VQry",
+  "metadata": {
+    "name": "snatchers",
+    "version": "0.1.0",
+    "spec": "0.1.0",
+    "description": "Snatchers game program"
+  },
+  "instructions": [
+    {
+      "name": "abort_room",
+      "discriminator": [100, 86, 24, 122, 94, 11, 32, 84],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "room",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [114, 111, 111, 109]
+              },
+              {
+                "kind": "account",
+                "path": "room.id",
+                "account": "Room"
+              }
+            ]
+          }
+        },
+        {
+          "name": "magic_program",
+          "address": "Magic11111111111111111111111111111111111111"
+        },
+        {
+          "name": "magic_context",
+          "writable": true,
+          "address": "MagicContext1111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "player_mask",
+          "type": "u8"
+        },
+        {
+          "name": "base_mask",
+          "type": "u8"
+        }
+      ]
+    },
+    {
+      "name": "add_bot_authority",
+      "discriminator": [89, 187, 119, 186, 177, 33, 186, 191],
+      "accounts": [
+        {
+          "name": "admin",
+          "writable": true,
+          "signer": true,
+          "relations": ["config"]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [99, 111, 110, 102, 105, 103]
+              }
+            ]
+          }
+        },
+        {
+          "name": "bot_authority",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [98, 111, 116, 95, 97, 117, 116, 104, 111, 114, 105, 116, 121]
+              },
+              {
+                "kind": "arg",
+                "path": "authority"
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "authority",
+          "type": "pubkey"
+        }
+      ]
+    },
+    {
+      "name": "assign_bot",
+      "discriminator": [108, 234, 79, 67, 82, 175, 64, 12],
+      "accounts": [
+        {
+          "name": "authority",
+          "writable": true,
+          "signer": true,
+          "relations": ["bot_authority"]
+        },
+        {
+          "name": "bot_authority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [98, 111, 116, 95, 97, 117, 116, 104, 111, 114, 105, 116, 121]
+              },
+              {
+                "kind": "account",
+                "path": "authority"
+              }
+            ]
+          }
+        },
+        {
+          "name": "room",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [114, 111, 111, 109]
+              },
+              {
+                "kind": "account",
+                "path": "room.id",
+                "account": "Room"
+              }
+            ]
+          }
+        },
+        {
+          "name": "player",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [112, 108, 97, 121, 101, 114]
+              },
+              {
+                "kind": "account",
+                "path": "room"
+              },
+              {
+                "kind": "account",
+                "path": "authority"
+              }
+            ]
+          }
+        },
+        {
+          "name": "base",
+          "writable": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "base_idx",
+          "type": "u8"
+        }
+      ]
+    },
+    {
+      "name": "crank_tick",
+      "discriminator": [150, 187, 23, 252, 153, 201, 51, 133],
+      "accounts": [
+        {
+          "name": "room",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [114, 111, 111, 109]
+              },
+              {
+                "kind": "account",
+                "path": "room.id",
+                "account": "Room"
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "create_room",
+      "discriminator": [130, 166, 32, 2, 247, 120, 178, 53],
+      "accounts": [
+        {
+          "name": "creator",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [99, 111, 110, 102, 105, 103]
+              }
+            ]
+          }
+        },
+        {
+          "name": "room",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [114, 111, 111, 109]
+              },
+              {
+                "kind": "account",
+                "path": "config.next_room_id",
+                "account": "Config"
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "max_players",
+          "type": "u8"
+        },
+        {
+          "name": "fill_with_bots",
+          "type": "bool"
+        },
+        {
+          "name": "ms_per_slot",
+          "type": "u16"
+        }
+      ]
+    },
+    {
+      "name": "delegate_base",
+      "discriminator": [71, 158, 85, 114, 1, 70, 90, 43],
+      "accounts": [
+        {
+          "name": "creator",
+          "writable": true,
+          "signer": true,
+          "relations": ["room"]
+        },
+        {
+          "name": "room",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [114, 111, 111, 109]
+              },
+              {
+                "kind": "account",
+                "path": "room.id",
+                "account": "Room"
+              }
+            ]
+          }
+        },
+        {
+          "name": "buffer_base",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [98, 117, 102, 102, 101, 114]
+              },
+              {
+                "kind": "account",
+                "path": "base"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                189, 137, 182, 193, 251, 83, 225, 72, 134, 238, 24, 147, 174, 252, 41, 199, 70, 116,
+                215, 234, 2, 235, 59, 3, 205, 194, 26, 5, 126, 131, 240, 78
+              ]
+            }
+          }
+        },
+        {
+          "name": "delegation_record_base",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [100, 101, 108, 101, 103, 97, 116, 105, 111, 110]
+              },
+              {
+                "kind": "account",
+                "path": "base"
+              }
+            ],
+            "program": {
+              "kind": "account",
+              "path": "delegation_program"
+            }
+          }
+        },
+        {
+          "name": "delegation_metadata_base",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  100, 101, 108, 101, 103, 97, 116, 105, 111, 110, 45, 109, 101, 116, 97, 100, 97,
+                  116, 97
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "base"
+              }
+            ],
+            "program": {
+              "kind": "account",
+              "path": "delegation_program"
+            }
+          }
+        },
+        {
+          "name": "base",
+          "writable": true
+        },
+        {
+          "name": "validator"
+        },
+        {
+          "name": "owner_program",
+          "address": "DksrHYcu5MKkbMowXK4XRD5ZWLgSiEBTR2rnTnS9VQry"
+        },
+        {
+          "name": "delegation_program",
+          "address": "DELeGGvXpWV2fqJUhqcF5ZSYMS4JTLjteaAMARRSaeSh"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "base_idx",
+          "type": "u8"
+        }
+      ]
+    },
+    {
+      "name": "delegate_player",
+      "discriminator": [235, 159, 245, 102, 161, 199, 254, 89],
+      "accounts": [
+        {
+          "name": "creator",
+          "writable": true,
+          "signer": true,
+          "relations": ["room"]
+        },
+        {
+          "name": "room",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [114, 111, 111, 109]
+              },
+              {
+                "kind": "account",
+                "path": "room.id",
+                "account": "Room"
+              }
+            ]
+          }
+        },
+        {
+          "name": "buffer_player",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [98, 117, 102, 102, 101, 114]
+              },
+              {
+                "kind": "account",
+                "path": "player"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                189, 137, 182, 193, 251, 83, 225, 72, 134, 238, 24, 147, 174, 252, 41, 199, 70, 116,
+                215, 234, 2, 235, 59, 3, 205, 194, 26, 5, 126, 131, 240, 78
+              ]
+            }
+          }
+        },
+        {
+          "name": "delegation_record_player",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [100, 101, 108, 101, 103, 97, 116, 105, 111, 110]
+              },
+              {
+                "kind": "account",
+                "path": "player"
+              }
+            ],
+            "program": {
+              "kind": "account",
+              "path": "delegation_program"
+            }
+          }
+        },
+        {
+          "name": "delegation_metadata_player",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  100, 101, 108, 101, 103, 97, 116, 105, 111, 110, 45, 109, 101, 116, 97, 100, 97,
+                  116, 97
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "player"
+              }
+            ],
+            "program": {
+              "kind": "account",
+              "path": "delegation_program"
+            }
+          }
+        },
+        {
+          "name": "player",
+          "writable": true
+        },
+        {
+          "name": "validator"
+        },
+        {
+          "name": "owner_program",
+          "address": "DksrHYcu5MKkbMowXK4XRD5ZWLgSiEBTR2rnTnS9VQry"
+        },
+        {
+          "name": "delegation_program",
+          "address": "DELeGGvXpWV2fqJUhqcF5ZSYMS4JTLjteaAMARRSaeSh"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "base_idx",
+          "type": "u8"
+        }
+      ]
+    },
+    {
+      "name": "delegate_room",
+      "discriminator": [39, 6, 122, 70, 65, 76, 166, 26],
+      "accounts": [
+        {
+          "name": "creator",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "buffer_room",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [98, 117, 102, 102, 101, 114]
+              },
+              {
+                "kind": "account",
+                "path": "room"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                189, 137, 182, 193, 251, 83, 225, 72, 134, 238, 24, 147, 174, 252, 41, 199, 70, 116,
+                215, 234, 2, 235, 59, 3, 205, 194, 26, 5, 126, 131, 240, 78
+              ]
+            }
+          }
+        },
+        {
+          "name": "delegation_record_room",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [100, 101, 108, 101, 103, 97, 116, 105, 111, 110]
+              },
+              {
+                "kind": "account",
+                "path": "room"
+              }
+            ],
+            "program": {
+              "kind": "account",
+              "path": "delegation_program"
+            }
+          }
+        },
+        {
+          "name": "delegation_metadata_room",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  100, 101, 108, 101, 103, 97, 116, 105, 111, 110, 45, 109, 101, 116, 97, 100, 97,
+                  116, 97
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "room"
+              }
+            ],
+            "program": {
+              "kind": "account",
+              "path": "delegation_program"
+            }
+          }
+        },
+        {
+          "name": "room",
+          "writable": true
+        },
+        {
+          "name": "validator"
+        },
+        {
+          "name": "owner_program",
+          "address": "DksrHYcu5MKkbMowXK4XRD5ZWLgSiEBTR2rnTnS9VQry"
+        },
+        {
+          "name": "delegation_program",
+          "address": "DELeGGvXpWV2fqJUhqcF5ZSYMS4JTLjteaAMARRSaeSh"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "end_round",
+      "discriminator": [54, 47, 1, 200, 250, 6, 144, 63],
+      "accounts": [
+        {
+          "name": "payer",
+          "signer": true
+        },
+        {
+          "name": "room",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [114, 111, 111, 109]
+              },
+              {
+                "kind": "account",
+                "path": "room.id",
+                "account": "Room"
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "finalize_room",
+      "discriminator": [138, 6, 78, 73, 213, 216, 51, 199],
+      "accounts": [
+        {
+          "name": "creator",
+          "writable": true,
+          "relations": ["room"]
+        },
+        {
+          "name": "room",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [114, 111, 111, 109]
+              },
+              {
+                "kind": "account",
+                "path": "room.id",
+                "account": "Room"
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "init_config",
+      "discriminator": [23, 235, 115, 232, 168, 96, 1, 231],
+      "accounts": [
+        {
+          "name": "admin",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "program_data",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  189, 137, 182, 193, 251, 83, 225, 72, 134, 238, 24, 147, 174, 252, 41, 199, 70,
+                  116, 215, 234, 2, 235, 59, 3, 205, 194, 26, 5, 126, 131, 240, 78
+                ]
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                2, 168, 246, 145, 78, 136, 161, 176, 226, 16, 21, 62, 247, 99, 174, 43, 0, 194, 185,
+                61, 22, 193, 36, 210, 192, 83, 122, 16, 4, 128, 0, 0
+              ]
+            }
+          }
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [99, 111, 110, 102, 105, 103]
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "treasury",
+          "type": "pubkey"
+        },
+        {
+          "name": "core_collection",
+          "type": "pubkey"
+        }
+      ]
+    },
+    {
+      "name": "join_room",
+      "discriminator": [95, 232, 188, 81, 124, 130, 78, 139],
+      "accounts": [
+        {
+          "name": "authority",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "room",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [114, 111, 111, 109]
+              },
+              {
+                "kind": "account",
+                "path": "room.id",
+                "account": "Room"
+              }
+            ]
+          }
+        },
+        {
+          "name": "player",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [112, 108, 97, 121, 101, 114]
+              },
+              {
+                "kind": "account",
+                "path": "room"
+              },
+              {
+                "kind": "account",
+                "path": "authority"
+              }
+            ]
+          }
+        },
+        {
+          "name": "base",
+          "writable": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "base_idx",
+          "type": "u8"
+        }
+      ]
+    },
+    {
+      "name": "move_player",
+      "discriminator": [17, 58, 68, 221, 186, 117, 140, 231],
+      "accounts": [
+        {
+          "name": "payer",
+          "signer": true
+        },
+        {
+          "name": "room",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [114, 111, 111, 109]
+              },
+              {
+                "kind": "account",
+                "path": "room.id",
+                "account": "Room"
+              }
+            ]
+          },
+          "relations": ["player"]
+        },
+        {
+          "name": "player",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [112, 108, 97, 121, 101, 114]
+              },
+              {
+                "kind": "account",
+                "path": "room"
+              },
+              {
+                "kind": "account",
+                "path": "player.authority",
+                "account": "PlayerState"
+              }
+            ]
+          }
+        },
+        {
+          "name": "session_token",
+          "optional": true
+        },
+        {
+          "name": "rival_base",
+          "docs": ["Required when entering an occupied rival base."],
+          "optional": true
+        }
+      ],
+      "args": [
+        {
+          "name": "x",
+          "type": "u16"
+        },
+        {
+          "name": "y",
+          "type": "u16"
+        },
+        {
+          "name": "client_sequence",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "process_undelegation",
+      "discriminator": [196, 28, 41, 206, 48, 37, 51, 167],
+      "accounts": [
+        {
+          "name": "base_account",
+          "writable": true
+        },
+        {
+          "name": "buffer",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  117, 110, 100, 101, 108, 101, 103, 97, 116, 101, 45, 98, 117, 102, 102, 101, 114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "base_account"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                181, 183, 0, 225, 242, 87, 58, 192, 204, 6, 34, 1, 52, 74, 207, 151, 184, 53, 6,
+                235, 140, 229, 25, 152, 204, 98, 126, 24, 147, 128, 167, 62
+              ]
+            }
+          }
+        },
+        {
+          "name": "payer",
+          "writable": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "account_seeds",
+          "type": {
+            "vec": "bytes"
+          }
+        }
+      ]
+    },
+    {
+      "name": "remove_bot_authority",
+      "discriminator": [27, 197, 27, 230, 23, 86, 186, 125],
+      "accounts": [
+        {
+          "name": "admin",
+          "writable": true,
+          "signer": true,
+          "relations": ["config"]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [99, 111, 110, 102, 105, 103]
+              }
+            ]
+          }
+        },
+        {
+          "name": "bot_authority",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [98, 111, 116, 95, 97, 117, 116, 104, 111, 114, 105, 116, 121]
+              },
+              {
+                "kind": "account",
+                "path": "bot_authority.authority",
+                "account": "BotAuthority"
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "schedule_crank",
+      "discriminator": [208, 58, 243, 213, 129, 18, 68, 59],
+      "accounts": [
+        {
+          "name": "creator",
+          "signer": true,
+          "relations": ["room"]
+        },
+        {
+          "name": "room",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [114, 111, 111, 109]
+              },
+              {
+                "kind": "account",
+                "path": "room.id",
+                "account": "Room"
+              }
+            ]
+          }
+        },
+        {
+          "name": "hydra",
+          "accounts": [
+            {
+              "name": "crank",
+              "writable": true
+            },
+            {
+              "name": "vault",
+              "writable": true,
+              "address": "MagicVau1t999999999999999999999999999999999"
+            },
+            {
+              "name": "magic_program",
+              "address": "Magic11111111111111111111111111111111111111"
+            },
+            {
+              "name": "hydra_program",
+              "address": "eHyd5BU8QffvHi4GnXwxrK4WpS7pM2x9UGKHBWii7mf"
+            }
+          ]
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "settle_round",
+      "discriminator": [40, 101, 18, 1, 31, 129, 52, 77],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "room",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [114, 111, 111, 109]
+              },
+              {
+                "kind": "account",
+                "path": "room.id",
+                "account": "Room"
+              }
+            ]
+          }
+        },
+        {
+          "name": "magic_program",
+          "address": "Magic11111111111111111111111111111111111111"
+        },
+        {
+          "name": "magic_context",
+          "writable": true,
+          "address": "MagicContext1111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "player_mask",
+          "type": "u8"
+        },
+        {
+          "name": "base_mask",
+          "type": "u8"
+        }
+      ]
+    },
+    {
+      "name": "start_round",
+      "discriminator": [144, 144, 43, 7, 193, 42, 217, 215],
+      "accounts": [
+        {
+          "name": "creator",
+          "signer": true,
+          "relations": ["room"]
+        },
+        {
+          "name": "room",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [114, 111, 111, 109]
+              },
+              {
+                "kind": "account",
+                "path": "room.id",
+                "account": "Room"
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "vrf_callback",
+      "discriminator": [248, 224, 55, 227, 56, 10, 108, 36],
+      "accounts": [
+        {
+          "name": "vrf_program_identity",
+          "docs": [
+            "Scoped VRF identity PDA, bound to this program. Its presence as a signer proves",
+            "the callback was issued by the VRF program for this program."
+          ],
+          "signer": true,
+          "address": "hfwmJRuG82ahpStDsuzmHvo4zTWv4EVnRfJG6hKVcWh"
+        },
+        {
+          "name": "room",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [114, 111, 111, 109]
+              },
+              {
+                "kind": "account",
+                "path": "room.id",
+                "account": "Room"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "randomness",
+          "type": {
+            "array": ["u8", 32]
+          }
+        }
+      ]
+    }
+  ],
+  "accounts": [
+    {
+      "name": "Base",
+      "discriminator": [115, 34, 25, 56, 75, 86, 69, 229]
+    },
+    {
+      "name": "BotAuthority",
+      "discriminator": [140, 84, 253, 120, 149, 237, 212, 28]
+    },
+    {
+      "name": "Config",
+      "discriminator": [155, 12, 170, 224, 30, 250, 204, 130]
+    },
+    {
+      "name": "PlayerState",
+      "discriminator": [56, 3, 60, 86, 174, 16, 244, 195]
+    },
+    {
+      "name": "Room",
+      "discriminator": [156, 199, 67, 27, 222, 23, 185, 94]
+    }
+  ],
+  "errors": [
+    {
+      "code": 6000,
+      "name": "TooFast",
+      "msg": "Movement exceeds the step or rolling speed limit"
+    },
+    {
+      "code": 6001,
+      "name": "InWall",
+      "msg": "Movement crosses a wall or leaves the arena"
+    },
+    {
+      "code": 6002,
+      "name": "DoorLocked",
+      "msg": "The rival base door is locked"
+    },
+    {
+      "code": 6003,
+      "name": "NotInRange",
+      "msg": "The target is out of range"
+    },
+    {
+      "code": 6004,
+      "name": "AlreadyCarrying",
+      "msg": "The player is already carrying a creature"
+    },
+    {
+      "code": 6005,
+      "name": "NotOwner",
+      "msg": "The signer is not the authorized owner"
+    },
+    {
+      "code": 6006,
+      "name": "Stunned",
+      "msg": "The player is stunned"
+    },
+    {
+      "code": 6007,
+      "name": "NoFreePedestal",
+      "msg": "There is no free pedestal"
+    },
+    {
+      "code": 6008,
+      "name": "InsufficientCash",
+      "msg": "The player has insufficient cash"
+    },
+    {
+      "code": 6009,
+      "name": "InvalidCapacity",
+      "msg": "Room capacity is outside the supported range"
+    },
+    {
+      "code": 6010,
+      "name": "InvalidSlotDuration",
+      "msg": "Milliseconds per slot must be positive"
+    },
+    {
+      "code": 6011,
+      "name": "NotInLobby",
+      "msg": "The room is not in the lobby"
+    },
+    {
+      "code": 6012,
+      "name": "RoomFull",
+      "msg": "The room is full"
+    },
+    {
+      "code": 6013,
+      "name": "InvalidBase",
+      "msg": "The base index is outside the arena"
+    },
+    {
+      "code": 6014,
+      "name": "BaseOccupied",
+      "msg": "The base is already occupied"
+    },
+    {
+      "code": 6015,
+      "name": "AlreadyJoined",
+      "msg": "The player has already joined this room"
+    },
+    {
+      "code": 6016,
+      "name": "CounterOverflow",
+      "msg": "An account counter reached its maximum"
+    },
+    {
+      "code": 6017,
+      "name": "IncompleteDelegation",
+      "msg": "Delegate every occupied player and base before delegating the room"
+    },
+    {
+      "code": 6018,
+      "name": "EmptySeat",
+      "msg": "The selected base has no player"
+    },
+    {
+      "code": 6019,
+      "name": "InvalidValidator",
+      "msg": "The validator must match the room's selected validator"
+    },
+    {
+      "code": 6020,
+      "name": "NotEnoughPlayers",
+      "msg": "Too few players have joined the room"
+    },
+    {
+      "code": 6021,
+      "name": "RoundNotRunning",
+      "msg": "The round is not running"
+    },
+    {
+      "code": 6022,
+      "name": "RoundStillRunning",
+      "msg": "The round has not reached its end slot"
+    },
+    {
+      "code": 6023,
+      "name": "InvalidRoomAccounts",
+      "msg": "Supply the expected room, player or base accounts"
+    },
+    {
+      "code": 6024,
+      "name": "StaleMove",
+      "msg": "Movement sequence is older than or equal to the last accepted sequence"
+    },
+    {
+      "code": 6025,
+      "name": "SlotDurationOutOfRange",
+      "msg": "Milliseconds per slot must be between 5 and 100 inclusive"
+    },
+    {
+      "code": 6026,
+      "name": "LobbyDelegationExpired",
+      "msg": "The lobby delegation deadline has passed"
+    },
+    {
+      "code": 6027,
+      "name": "LobbyAbortNotReady",
+      "msg": "The room is not a sealed lobby past its delegation deadline"
+    },
+    {
+      "code": 6028,
+      "name": "RoundNotSettling",
+      "msg": "The round is not settling"
+    },
+    {
+      "code": 6029,
+      "name": "InvalidSettlementBatch",
+      "msg": "The batch must contain at most two delegated seat accounts or the room alone"
+    },
+    {
+      "code": 6030,
+      "name": "SettlementPending",
+      "msg": "The room and all delegated seat accounts must be back on the base layer"
+    },
+    {
+      "code": 6031,
+      "name": "BotsDisabled",
+      "msg": "Bots are not enabled for this room"
+    },
+    {
+      "code": 6032,
+      "name": "InvalidBotAuthority",
+      "msg": "The bot authority pubkey is invalid"
+    },
+    {
+      "code": 6033,
+      "name": "CrankAlreadyScheduled",
+      "msg": "The room already has a Hydra crank"
+    }
+  ],
+  "types": [
+    {
+      "name": "Base",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "room",
+            "type": "pubkey"
+          },
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "pedestals",
+            "type": {
+              "array": [
+                {
+                  "option": {
+                    "defined": {
+                      "name": "CreatureRec"
+                    }
+                  }
+                },
+                6
+              ]
+            }
+          },
+          {
+            "name": "insured_until_slot",
+            "type": {
+              "array": ["u64", 6]
+            }
+          },
+          {
+            "name": "lock_until_slot",
+            "type": "u64"
+          },
+          {
+            "name": "lock_ready_slot",
+            "type": "u64"
+          },
+          {
+            "name": "reserved_pedestals",
+            "docs": ["Bit per pedestal kept for its owner while a grabbed creature is carried."],
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "BeltItem",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "creature",
+            "type": {
+              "defined": {
+                "name": "CreatureRec"
+              }
+            }
+          },
+          {
+            "name": "spawn_slot",
+            "type": "u64"
+          },
+          {
+            "name": "position",
+            "type": "u16"
+          }
+        ]
+      }
+    },
+    {
+      "name": "BotAuthority",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "authority",
+            "type": "pubkey"
+          },
+          {
+            "name": "added_by",
+            "type": "pubkey"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Carried",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "creature",
+            "type": {
+              "defined": {
+                "name": "CreatureRec"
+              }
+            }
+          },
+          {
+            "name": "from_base",
+            "type": "u8"
+          },
+          {
+            "name": "from_pedestal",
+            "type": "u8"
+          },
+          {
+            "name": "kind",
+            "type": {
+              "defined": {
+                "name": "CarryKind"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "CarryKind",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Bought"
+          },
+          {
+            "name": "Stolen"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Config",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "admin",
+            "type": "pubkey"
+          },
+          {
+            "name": "treasury",
+            "type": "pubkey"
+          },
+          {
+            "name": "core_collection",
+            "type": "pubkey"
+          },
+          {
+            "name": "next_room_id",
+            "type": "u64"
+          },
+          {
+            "name": "next_creature_id",
+            "docs": [
+              "Legacy slot retained for deployed Config accounts. Creature IDs are allocated by Room."
+            ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "CreatureRec",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "id",
+            "type": "u64"
+          },
+          {
+            "name": "species",
+            "type": "u8"
+          },
+          {
+            "name": "rarity",
+            "type": "u8"
+          },
+          {
+            "name": "mutation",
+            "type": "u8"
+          },
+          {
+            "name": "price",
+            "type": "u32"
+          },
+          {
+            "name": "income_milli",
+            "type": "u32"
+          },
+          {
+            "name": "original_buyer",
+            "type": "pubkey"
+          },
+          {
+            "name": "steal_count",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "MoveSample",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "slot",
+            "type": "u64"
+          },
+          {
+            "name": "distance_px",
+            "type": "u16"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PendingRoll",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "species",
+            "type": "u8"
+          },
+          {
+            "name": "rarity",
+            "type": "u8"
+          },
+          {
+            "name": "mutation",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PlayerState",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "room",
+            "type": "pubkey"
+          },
+          {
+            "name": "authority",
+            "type": "pubkey"
+          },
+          {
+            "name": "base_idx",
+            "type": "u8"
+          },
+          {
+            "name": "x",
+            "type": "u16"
+          },
+          {
+            "name": "y",
+            "type": "u16"
+          },
+          {
+            "name": "last_move_slot",
+            "type": "u64"
+          },
+          {
+            "name": "moves_in_window",
+            "type": "u8"
+          },
+          {
+            "name": "carrying",
+            "type": {
+              "option": {
+                "defined": {
+                  "name": "Carried"
+                }
+              }
+            }
+          },
+          {
+            "name": "cash",
+            "type": "u64"
+          },
+          {
+            "name": "stunned_until_slot",
+            "type": "u64"
+          },
+          {
+            "name": "is_bot",
+            "type": "bool"
+          },
+          {
+            "name": "last_move_sequence",
+            "type": "u64"
+          },
+          {
+            "name": "move_history",
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "MoveSample"
+                  }
+                },
+                12
+              ]
+            }
+          },
+          {
+            "name": "deposit_crossing_creature_id",
+            "docs": [
+              "One-use inward door crossing for this creature ID. Clear when the carry changes,",
+              "when the player exits the base, or when deposit consumes it."
+            ],
+            "type": {
+              "option": "u64"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "Room",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "id",
+            "type": "u64"
+          },
+          {
+            "name": "state",
+            "type": {
+              "defined": {
+                "name": "RoomState"
+              }
+            }
+          },
+          {
+            "name": "max_players",
+            "type": "u8"
+          },
+          {
+            "name": "players",
+            "type": {
+              "array": ["pubkey", 6]
+            }
+          },
+          {
+            "name": "start_slot",
+            "type": "u64"
+          },
+          {
+            "name": "end_slot",
+            "type": "u64"
+          },
+          {
+            "name": "conveyor",
+            "type": {
+              "array": [
+                {
+                  "option": {
+                    "defined": {
+                      "name": "BeltItem"
+                    }
+                  }
+                },
+                5
+              ]
+            }
+          },
+          {
+            "name": "next_spawn_slot",
+            "type": "u64"
+          },
+          {
+            "name": "pending_roll",
+            "type": {
+              "option": {
+                "defined": {
+                  "name": "PendingRoll"
+                }
+              }
+            }
+          },
+          {
+            "name": "tick",
+            "type": "u64"
+          },
+          {
+            "name": "creator",
+            "type": "pubkey"
+          },
+          {
+            "name": "fill_with_bots",
+            "type": "bool"
+          },
+          {
+            "name": "ms_per_slot",
+            "type": "u16"
+          },
+          {
+            "name": "validator",
+            "type": "pubkey"
+          },
+          {
+            "name": "delegated_players",
+            "type": "u8"
+          },
+          {
+            "name": "delegated_bases",
+            "type": "u8"
+          },
+          {
+            "name": "delegation_complete",
+            "docs": ["True while the room is delegated. The L1 undelegation callback clears it."],
+            "type": "bool"
+          },
+          {
+            "name": "next_creature_seq",
+            "type": "u32"
+          },
+          {
+            "name": "delegation_deadline_unix_ts",
+            "docs": ["Shared wall-clock deadline for starting the round from either chain."],
+            "type": "i64"
+          },
+          {
+            "name": "last_income_slot",
+            "type": "u64"
+          },
+          {
+            "name": "income_remainders",
+            "docs": ["Fractional milli-cash carried forward per seat, with a denominator of 1000."],
+            "type": {
+              "array": ["u16", 6]
+            }
+          },
+          {
+            "name": "crank_scheduled",
+            "type": "bool"
+          },
+          {
+            "name": "vrf_request_pending",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "RoomState",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Lobby"
+          },
+          {
+            "name": "Running"
+          },
+          {
+            "name": "Ended"
+          },
+          {
+            "name": "Settled"
+          },
+          {
+            "name": "Settling"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SessionTokenV2",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "authority",
+            "type": "pubkey"
+          },
+          {
+            "name": "target_program",
+            "type": "pubkey"
+          },
+          {
+            "name": "session_signer",
+            "type": "pubkey"
+          },
+          {
+            "name": "fee_payer",
+            "type": "pubkey"
+          },
+          {
+            "name": "valid_until",
+            "type": "i64"
+          }
+        ]
+      }
+    }
+  ]
+}

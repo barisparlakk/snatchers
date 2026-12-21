@@ -1,0 +1,21 @@
+[toolchain]
+anchor_version = "1.2.2"
+solana_version = "3.1.10"
+package_manager = "pnpm"
+
+[features]
+resolution = true
+skip-lint = false
+
+[programs.localnet]
+sp3_crank = "7H3LrhKEGmskEqXvDZy7CSMw4LHr6RjkX8KcSXmyWDZK"
+
+[programs.devnet]
+sp3_crank = "7H3LrhKEGmskEqXvDZy7CSMw4LHr6RjkX8KcSXmyWDZK"
+
+[provider]
+cluster = "localnet"
+wallet = "~/.config/solana/id.json"
+
+[scripts]
+test = "cargo test --workspace"
