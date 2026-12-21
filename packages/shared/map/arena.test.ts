@@ -91,8 +91,10 @@ describe("arena map export contract", () => {
     }
   });
 
-  it("places a walkable left-to-right conveyor belt centered vertically in the plaza", () => {
-    expect(arena.belt.direction).toBe("left-to-right");
+  it("places a walkable center-out conveyor belt centered vertically in the plaza", () => {
+    expect(arena.belt.direction).toBe("center-out");
+    expect(arena.belt.spawnPx).toEqual({ x: 960, y: 640 });
+    expect(arena.belt.spawnPx.x - arena.belt.startPx.x).toBe(arena.belt.lengthPx / 2);
     expect(arena.belt.startPx.y).toBe(640);
     expect(arena.belt.endPx.y).toBe(640);
     expect(arena.belt.endPx.x).toBeGreaterThan(arena.belt.startPx.x);

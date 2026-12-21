@@ -221,6 +221,7 @@ export interface RawArenaData {
     pxRect: RawRect;
     startPx: RawPoint;
     endPx: RawPoint;
+    spawnPx: RawPoint;
     lengthPx: number;
     waypointsPx: RawPoint[];
   };

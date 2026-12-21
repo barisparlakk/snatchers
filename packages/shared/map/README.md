@@ -42,7 +42,7 @@ The exporter validates all `docs/GAME_DESIGN.md` §3 geometry invariants, checks
 | `wallBitmap` | `object` | Packed static wall collision bitmap (see below). |
 | `plaza` | `{ tileRect, pxRect }` | Central open plaza bounds (`x=6..53, y=9..30`, `48×22` tiles). |
 | `bases` | `Base[6]` | Six base slots ordered by `index` `0..5` (0–2 top left→right, 3–5 bottom left→right). |
-| `belt` | `object` | Conveyor belt bounds and left→right polyline path. |
+| `belt` | `object` | Conveyor belt bounds, path and center spawn point. |
 
 ### `wallBitmap` Encoding
 
@@ -100,13 +100,14 @@ pub fn is_wall_tile(tx: u16, ty: u16) -> bool {
 
 | Field | Units | Description |
 |---|---|---|
-| `direction` | `"left-to-right"` | Travel direction of creatures on the conveyor. |
+| `direction` | `"center-out"` | Creatures spawn at `spawnPx` and ride toward alternating ends: even spawns right, odd spawns left. |
 | `tileRect`, `pxRect` | tiles / px | Visual belt track (`x=12..47, y=19..20`, `36×2` tiles = `1152×64` px). |
-| `startPx`, `endPx` | px `{ x, y }` | Spawn end `(400, 640)` and fall-off end `(1520, 640)` along the vertical world centerline. |
-| `lengthPx` | px (`1120`) | Total travel distance along the path (`endPx.x - startPx.x`). |
+| `startPx`, `endPx` | px `{ x, y }` | Left end `(400, 640)` and right end `(1520, 640)`. Creatures fall off at either end. |
+| `spawnPx` | px `{ x, y }` | Spawn point `(960, 640)`, the midpoint of the path. |
+| `lengthPx` | px (`1120`) | Full length of the path (`endPx.x - startPx.x`). A new creature rides half of it. |
 | `waypointsPx` | `Px[]` | Ordered polyline waypoints `[{ x: 400, y: 640 }, { x: 1520, y: 640 }]`. |
 
-At normalized progress `t ∈ [0, 1]`, a belt creature sits at `(startPx.x + t * lengthPx, startPx.y)`.
+The belt moves at `lengthPx / rideDurationMs`. A creature placed at offset `o` px from `startPx.x` is at `startPx.x + o + speed * elapsed` when moving right and `startPx.x + o - speed * elapsed` when moving left, and falls off when it passes either end. New spawns use `o = lengthPx / 2`, so they ride for `rideDurationMs / 2`.
 
 ## Layout Summary
 

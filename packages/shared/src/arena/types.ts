@@ -51,11 +51,13 @@ export interface ArenaBase {
 }
 
 export interface ArenaBelt {
-  readonly direction: "left-to-right";
+  /** Creatures spawn at `spawnPx` and ride toward alternating ends of the belt. */
+  readonly direction: "center-out";
   readonly tileRect: ArenaRect;
   readonly pxRect: ArenaRect;
   readonly startPx: ArenaPx;
   readonly endPx: ArenaPx;
+  readonly spawnPx: ArenaPx;
   readonly lengthPx: number;
   readonly waypointsPx: readonly ArenaPx[];
 }

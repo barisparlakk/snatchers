@@ -1170,7 +1170,7 @@
     }
   ],
   "belt": {
-    "direction": "left-to-right",
+    "direction": "center-out",
     "tileRect": {
       "x": 12,
       "y": 19,
@@ -1189,6 +1189,10 @@
     },
     "endPx": {
       "x": 1520,
+      "y": 640
+    },
+    "spawnPx": {
+      "x": 960,
       "y": 640
     },
     "lengthPx": 1120,

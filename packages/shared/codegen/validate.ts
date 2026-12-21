@@ -452,6 +452,7 @@ export function validateArenaAgainstConfig(
   assertRectU16("$.arena.belt.pxRect", arena.belt?.pxRect, errors);
   assertPointU16("$.arena.belt.startPx", arena.belt?.startPx, errors);
   assertPointU16("$.arena.belt.endPx", arena.belt?.endPx, errors);
+  assertPointU16("$.arena.belt.spawnPx", arena.belt?.spawnPx, errors);
   assertU16("$.arena.belt.lengthPx", arena.belt?.lengthPx, errors);
 
   if (!Array.isArray(arena.bases)) {
