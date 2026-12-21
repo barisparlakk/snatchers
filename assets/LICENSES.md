@@ -8,6 +8,13 @@ Every external asset used in Snatchers is listed here with its source and licens
 |---|---|---|---|---|
 | Topdown Shooter Pack (`tilesheet_complete.png`) | `assets/maps/kenney_topdown_32.png` | Kenney Vleugels — [kenney.nl/assets/top-down-shooter](https://kenney.nl/assets/top-down-shooter) | [CC0 1.0 Universal (Public Domain)](https://creativecommons.org/publicdomain/zero/1.0/) | Downsampled 50% from 1728×1280 (64×64 tiles) to 864×640 (32×32 tiles, 27×20 grid) to match the 32 px arena tile size. |
 
+## Fonts
+
+| Font | Package | Author / Source | License | Notes |
+|---|---|---|---|---|
+| Big Shoulders (variable) | `@fontsource-variable/big-shoulders` | Patric King / [Google Fonts](https://fonts.google.com/specimen/Big+Shoulders) via Fontsource | [SIL Open Font License 1.1](https://openfontlicense.org) | Display face: headings, numbers, tag prices. Self-hosted, bundled at build. |
+| Atkinson Hyperlegible Next (variable) | `@fontsource-variable/atkinson-hyperlegible-next` | Braille Institute / [Google Fonts](https://fonts.google.com/specimen/Atkinson+Hyperlegible+Next) via Fontsource | [SIL Open Font License 1.1](https://openfontlicense.org) | UI and body text. Self-hosted, bundled at build. |
+
 ## Creatures & Build Tooling
 
 | Asset / Tool | File(s) in repo | Author / Source | License | Notes |

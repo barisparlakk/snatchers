@@ -31,6 +31,7 @@ import { MockPlayerSimulation, isMockModeEnabled } from "./mockSimulation";
 import {
   ARENA_COLORS,
   BASE_PALETTE,
+  DEPOT_COLORS,
   contrastRatio,
   getBaseColorTheme,
 } from "./palette";
@@ -206,6 +207,31 @@ describe("public map assets sync", () => {
         .update(readFileSync(path.join(repoRoot, "apps/web/public/game", filename)))
         .digest("hex");
       expect(dstHash).toBe(srcHash);
+    }
+  });
+});
+
+describe("depot design tokens", () => {
+  const AA_TEXT = 4.5;
+  const pairs: Array<[string, string, string]> = [
+    ["chalk on ink", DEPOT_COLORS.chalkHex, DEPOT_COLORS.inkHex],
+    ["chalk on panel", DEPOT_COLORS.chalkHex, DEPOT_COLORS.panelHex],
+    ["chalk on asphalt", DEPOT_COLORS.chalkHex, DEPOT_COLORS.asphaltHex],
+    ["muted on ink", DEPOT_COLORS.chalkMutedHex, DEPOT_COLORS.inkHex],
+    ["muted on panel", DEPOT_COLORS.chalkMutedHex, DEPOT_COLORS.panelHex],
+    ["ink on sodium", DEPOT_COLORS.inkHex, DEPOT_COLORS.sodiumHex],
+    ["tag ink on tag paper", DEPOT_COLORS.tagInkHex, DEPOT_COLORS.tagPaperHex],
+    ["stamp on tag paper", DEPOT_COLORS.tagStampHex, DEPOT_COLORS.tagPaperHex],
+    ["alarm on ink", DEPOT_COLORS.alarmHex, DEPOT_COLORS.inkHex],
+  ];
+
+  it.each(pairs)("%s meets WCAG AA for text", (_name, fg, bg) => {
+    expect(contrastRatio(fg, bg)).toBeGreaterThanOrEqual(AA_TEXT);
+  });
+
+  it("crew rim colours stay visible (3:1) on the asphalt floor", () => {
+    for (const crew of BASE_PALETTE) {
+      expect(contrastRatio(crew.rimHex, DEPOT_COLORS.asphaltHex)).toBeGreaterThanOrEqual(3);
     }
   });
 });
