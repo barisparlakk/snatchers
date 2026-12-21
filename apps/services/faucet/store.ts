@@ -9,8 +9,8 @@ export type FaucetLogStatus = "pending" | "confirmed" | "rejected" | "failed";
  * - pending / confirmed claims
  * - failed transfer attempts (rpc_transfer_error or null reject_reason),
  *   so an ambiguous transfer that may have landed onchain cannot be replayed
- *   for a double pay. Only pre-send failures (insufficient_treasury_balance
- *   and rpc_balance_error) free quota.
+ *   for a double pay. Failures where nothing moved (QUOTA_FREEING_FAIL_REASONS)
+ *   free quota. Keep this filter in sync with doesRowCountTowardQuota.
  */
 export const QUOTA_COUNTING_OR_FILTER =
   "status.in.(pending,confirmed),and(status.eq.failed,reject_reason.eq.rpc_transfer_error),and(status.eq.failed,reject_reason.is.null)";
