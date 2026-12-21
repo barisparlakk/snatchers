@@ -1,0 +1,29 @@
+[package]
+name = "sp3-crank"
+version = "0.1.0"
+description = "S-SP3 Ephemeral Rollup Hydra crank reliability, cancellation, and CU budget spike program"
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "sp3_crank"
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build"]
+anchor-debug = []
+custom-heap = []
+custom-panic = []
+
+[dependencies]
+anchor-lang = { version = "1.2.2", features = ["init-if-needed"] }
+ephemeral-rollups-sdk = { version = "0.20.1", features = ["anchor", "crank"] }
+hydra-api = "0.2"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }
