@@ -9,6 +9,10 @@ use crate::{
     state::{Room, RoomState, BASE_SEED, PLAYER_SEED, ROOM_SEED},
 };
 
+// Bound each L1 settlement transaction's account list. The full room does not
+// fit in one MagicBlock intent, even though the ER instruction fits in one tx.
+const ACCOUNTS_PER_INTENT: usize = 4;
+
 #[commit]
 #[derive(Accounts)]
 pub struct EndRound<'info> {
@@ -60,15 +64,17 @@ pub fn handle<'info>(ctx: Context<'info, EndRound<'info>>) -> Result<()> {
     room.state = RoomState::Ended;
     room.exit(&crate::ID)?;
     let mut accounts = Vec::with_capacity(1 + remaining.len());
-    accounts.push(room.to_account_info());
     accounts.extend_from_slice(remaining);
-    MagicIntentBundleBuilder::new(
-        ctx.accounts.payer.to_account_info(),
-        ctx.accounts.magic_context.to_account_info(),
-        ctx.accounts.magic_program.to_account_info(),
-    )
-    .commit_and_undelegate(&accounts)
-    .build_and_invoke()?;
+    accounts.push(room.to_account_info());
+    for batch in accounts.chunks(ACCOUNTS_PER_INTENT) {
+        MagicIntentBundleBuilder::new(
+            ctx.accounts.payer.to_account_info(),
+            ctx.accounts.magic_context.to_account_info(),
+            ctx.accounts.magic_program.to_account_info(),
+        )
+        .commit_and_undelegate(batch)
+        .build_and_invoke()?;
+    }
     Ok(())
 }
 
