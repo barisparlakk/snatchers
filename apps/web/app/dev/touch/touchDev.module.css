@@ -1,0 +1,175 @@
+/* Dev harness for touch controls + mock depot HUD layout check */
+
+.viewport {
+  position: relative;
+  width: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--ink);
+  color: var(--chalk);
+}
+
+/* Freight yard asphalt floor with painted yard-line grid */
+.yardBackdrop {
+  position: absolute;
+  inset: 0;
+  background-color: var(--asphalt);
+  background-image:
+    linear-gradient(to right, rgba(58, 56, 88, 0.35) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(58, 56, 88, 0.35) 1px, transparent 1px);
+  background-size: 40px 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.runnerPad {
+  position: relative;
+  width: 140px;
+  height: 140px;
+  border: 2px solid var(--yard-line);
+  border-radius: 3px;
+  background: rgba(23, 22, 43, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.runnerCrosshairH,
+.runnerCrosshairV {
+  position: absolute;
+  background: var(--yard-line);
+}
+
+.runnerCrosshairH {
+  width: 100%;
+  height: 1px;
+}
+
+.runnerCrosshairV {
+  width: 1px;
+  height: 100%;
+}
+
+.runnerDot {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--sodium);
+  border: 2px solid var(--chalk);
+  box-sizing: border-box;
+  will-change: transform;
+}
+
+/* Live readout card positioned clear of all HUD elements and touch zones */
+.readoutPanel {
+  position: fixed;
+  top: 100px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 15;
+  width: 248px;
+  max-width: calc(100vw - 24px);
+  padding: 10px 12px;
+  background: var(--panel);
+  border: 1px solid var(--yard-line);
+  border-top: 3px solid var(--sodium);
+  border-radius: 2px;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+.readoutHeader {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.readoutTitle {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--chalk);
+}
+
+.readoutMode {
+  font-size: var(--text-caption);
+  font-weight: 700;
+  color: var(--sodium);
+}
+
+.readoutGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 6px 0;
+  border-top: 1px solid var(--yard-line);
+  border-bottom: 1px solid var(--yard-line);
+}
+
+.readoutCell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.readoutCell dt {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--chalk-muted);
+}
+
+.readoutCell dd {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--chalk);
+}
+
+.actionRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: var(--text-small);
+}
+
+.actionRowLabel {
+  color: var(--chalk-muted);
+  font-weight: 700;
+}
+
+.actionRowValue {
+  color: var(--sodium);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 640px) {
+  .readoutPanel {
+    top: 148px;
+    width: 232px;
+    padding: 8px 10px;
+  }
+
+  .readoutCell dd {
+    font-size: 21px;
+  }
+
+  .runnerPad {
+    width: 116px;
+    height: 116px;
+    transform: translateY(34px);
+  }
+}
