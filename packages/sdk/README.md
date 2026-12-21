@@ -260,6 +260,74 @@ Optional environment variables:
 - `WATCH_LAYER`: `"er"` (default) or `"l1"` (for watching an undelegated lobby).
 - `JOIN_BASE_IDX` + `KEYPAIR_PATH`: optionally join the room on L1 at seat `0..5` using a local keypair JSON file before watching snapshots.
 
+## Marketplace
+
+The SDK also includes the typed L1 client for the `snatchers-market` Metaplex Core NFT marketplace program (`6zYuE4cn78CebrK7JYd3nuXL5oornweJQqzF8sfRD867`):
+
+- **IDL & coder**: `SNATCHERS_MARKET_IDL`, `SnatchersMarket`, `getMarketCoder`, `createMarketCoder`.
+- **PDAs**: `findListingPda(asset)` (`["listing", asset]`) and `findMarketConfigPda()` (`["config"]` under `snatchers`).
+- **Instruction builders** (`bigint` lamports only, never `number`): `buildListIx`, `buildBuyListingIx` (requires `expectedPriceLamports: bigint` to protect buyers from relists at a higher price), and `buildCancelListingIx`.
+- **Decoders & fetchers**: `decodeListing`, `encodeListing`, `fetchListing`, `fetchListingByAddress`, and `fetchListings(connection, { seller?, commitment? })` (filters via `getProgramAccounts` `memcmp` on discriminator and optional seller, skipping malformed accounts).
+- **Typed errors**: `MarketErrorCode`, `MarketProgramError`, `isMarketError`, and `parseMarketError`, which checks the program ID in execution logs so overlapping 6000-range codes from `snatchers` or CPI targets are never mislabeled.
+
+```ts
+import {
+  SnatchersClient,
+  buildBuyListingIx,
+  buildCancelListingIx,
+  buildListIx,
+  fetchListing,
+  fetchListings,
+  isMarketError,
+  parseMarketError,
+} from "sdk";
+
+const client = new SnatchersClient();
+const l1 = client.connections.l1;
+
+// List a Metaplex Core creature asset for 1.25 SOL
+await client.sendAndConfirmL1(
+  sellerSigner,
+  buildListIx({
+    seller: sellerSigner.publicKey,
+    collection,
+    asset,
+    priceLamports: 1_250_000_000n,
+  }),
+);
+
+// Query active listings (optionally filtered by seller)
+const listings = await fetchListings(l1, { seller: sellerSigner.publicKey, commitment: "confirmed" });
+const active = await fetchListing(l1, asset);
+
+// Buy at the exact expected price (checked onchain to prevent relist front-running)
+if (active) {
+  try {
+    await client.sendAndConfirmL1(
+      buyerSigner,
+      buildBuyListingIx({
+        buyer: buyerSigner.publicKey,
+        seller: active.seller,
+        collection,
+        asset: active.asset,
+        expectedPriceLamports: active.priceLamports,
+      }),
+    );
+  } catch (err) {
+    const marketErr = parseMarketError(err);
+    if (isMarketError(marketErr, "PriceMismatch")) {
+      // Price changed before the purchase landed; re-fetch and prompt again.
+    }
+  }
+}
+
+// Cancel an active (or stale) listing and reclaim rent
+await client.sendAndConfirmL1(
+  sellerSigner,
+  buildCancelListingIx({ seller: sellerSigner.publicKey, collection, asset }),
+);
+```
+
 ## Testing & building
 
 ```bash
