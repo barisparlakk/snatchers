@@ -1,0 +1,489 @@
+/* First-round tutorial: one shipping tag plus a pointer in the arena. Above the HUD (20),
+   below the minimap (25). Only the Skip button takes pointer events. */
+
+.layer {
+  --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1);
+  position: fixed;
+  inset: 0;
+  z-index: 24;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  font-family: var(--font-ui);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---------------- Card ---------------- */
+
+.card {
+  position: absolute;
+  transform: rotate(var(--tutorial-tilt, 0deg));
+  transform-origin: 12px 50%;
+  transition:
+    opacity 200ms var(--ease-out-strong),
+    transform 200ms var(--ease-out-strong),
+    visibility 0s;
+  animation: hangTag 240ms var(--ease-out-strong);
+}
+
+/* Out of the way of the robbery alert, and out of the tab order. */
+.card[data-sidelined="true"] {
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-10px);
+  transition:
+    opacity 140ms var(--ease-out-strong),
+    transform 140ms var(--ease-out-strong),
+    visibility 0s 140ms;
+}
+
+@keyframes hangTag {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) rotate(-2deg);
+  }
+}
+
+.tag {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    "control heading skip"
+    "control text skip";
+  grid-template-rows: auto 1fr;
+  align-items: center;
+  column-gap: 14px;
+  padding: 9px 10px 14px 28px;
+  background: var(--tag-paper);
+  color: var(--tag-ink);
+  border-radius: 0 3px 3px 0;
+  clip-path: polygon(10px 0, 100% 0, 100% 100%, 10px 100%, 0 calc(100% - 10px), 0 10px);
+}
+
+.eyelet {
+  position: absolute;
+  left: 9px;
+  top: calc(50% - 5px);
+  width: 9px;
+  height: 9px;
+  border: 2px solid var(--tag-ink);
+  border-radius: 50%;
+  background: var(--ink);
+  box-sizing: border-box;
+}
+
+.control {
+  grid-area: control;
+  display: flex;
+  justify-content: center;
+}
+
+.heading {
+  grid-area: heading;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
+.title {
+  font-family: var(--font-display);
+  font-size: 25px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.stamp {
+  padding: 2px 5px 1px;
+  border: 2px solid var(--tag-stamp);
+  border-radius: 2px;
+  color: var(--tag-stamp);
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  transform: rotate(-4deg);
+  /* Stamped down each time a step is finished. */
+  animation: stampDown 220ms var(--ease-out-strong);
+}
+
+@keyframes stampDown {
+  from {
+    opacity: 0;
+    transform: rotate(-10deg) scale(1.5);
+  }
+}
+
+.text {
+  grid-area: text;
+  align-self: start;
+}
+
+.line,
+.detail {
+  margin: 0;
+  text-wrap: pretty;
+}
+
+.line {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.detail {
+  margin-top: 3px;
+  font-size: 13px;
+  line-height: 1.25;
+}
+
+/* ---------------- Controls ---------------- */
+
+.keyCap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 23px;
+  height: 25px;
+  border-radius: 3px;
+  background: var(--ink);
+  box-shadow: inset 0 -3px 0 var(--yard-line);
+  color: var(--chalk);
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1;
+  padding-bottom: 3px;
+  box-sizing: border-box;
+}
+
+.moveKeys {
+  display: grid;
+  grid-template-columns: repeat(3, 23px);
+  gap: 3px;
+}
+
+.keyUp {
+  grid-column: 2;
+}
+
+.keyUp + .keyCap {
+  grid-column: 1;
+}
+
+.actionKey {
+  width: 48px;
+  height: 48px;
+  border-radius: 4px;
+  box-shadow: inset 0 -5px 0 var(--yard-line);
+  font-size: 30px;
+  padding-bottom: 5px;
+}
+
+/* Small copies of the real touch controls, so the player can match them by eye. */
+.stick,
+.actionButton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+
+.stick {
+  border: 2px dashed var(--chalk);
+  background: var(--panel);
+}
+
+.stickKnob {
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+  background: var(--sodium);
+  box-sizing: border-box;
+}
+
+.actionButton {
+  border: 2px solid var(--ink);
+  background: var(--sodium);
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+/* ---------------- Skip ---------------- */
+
+.skip {
+  grid-area: skip;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 52px;
+  min-height: var(--touch-target);
+  padding: 0 8px;
+  border: 1.5px solid var(--tag-ink);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--tag-ink);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.1;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  transition:
+    transform 140ms var(--ease-out-strong),
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.card[data-sidelined="true"] .skip {
+  pointer-events: none;
+}
+
+.skipKey {
+  font-size: 12px;
+  font-weight: 400;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .skip:hover {
+    background: var(--tag-ink);
+    color: var(--tag-paper);
+  }
+}
+
+.skip:active {
+  transform: scale(0.97);
+}
+
+/* The tag is clipped and light, so the ring is drawn inside the button in dark ink. */
+.skip:focus-visible {
+  outline: none;
+  box-shadow:
+    inset 0 0 0 3px var(--tag-ink),
+    inset 0 0 0 5px var(--sodium);
+}
+
+/* ---------------- Progress along the bottom edge ---------------- */
+
+.progress {
+  position: absolute;
+  inset: auto 0 0 10px;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 3px;
+}
+
+.segment {
+  height: 5px;
+  background: rgba(42, 30, 18, 0.2);
+  transition: background-color 200ms ease;
+}
+
+.segment[data-reached="true"] {
+  background: var(--tag-stamp);
+}
+
+/* ---------------- Slim: one row for short landscape phones ---------------- */
+
+.card[data-arrangement="slim"] .tag {
+  grid-template-areas: "control text skip";
+  grid-template-rows: minmax(44px, auto);
+  column-gap: 9px;
+  padding: 3px 6px 6px 21px;
+}
+
+.card[data-arrangement="slim"] .heading {
+  display: none;
+}
+
+.card[data-arrangement="slim"] .text {
+  align-self: center;
+}
+
+.card[data-arrangement="slim"] .line {
+  font-size: 13px;
+  line-height: 1.14;
+}
+
+.card[data-arrangement="slim"] .detail {
+  margin-top: 1px;
+  font-size: 12px;
+  line-height: 1.12;
+}
+
+.card:is([data-arrangement="slim"], [data-arrangement="stacked"]) .skip {
+  min-width: var(--touch-target);
+  padding: 0 5px;
+}
+
+.card[data-arrangement="slim"] .progress .segment {
+  height: 3px;
+}
+
+/* ---------------- Stacked: narrow gaps on phones and tablets ---------------- */
+
+.card[data-arrangement="stacked"] .tag {
+  grid-template-areas:
+    "control heading skip"
+    "text text text";
+  grid-template-rows: auto auto;
+  column-gap: 7px;
+  padding: 3px 5px 6px 20px;
+}
+
+.card[data-arrangement="stacked"] .title {
+  font-size: 22px;
+}
+
+.card[data-arrangement="stacked"] .line {
+  font-size: 14px;
+  line-height: 1.1;
+}
+
+.card[data-arrangement="stacked"] .detail {
+  margin-top: 1px;
+  font-size: 12px;
+  line-height: 1.1;
+}
+
+.card[data-arrangement="stacked"] .stamp {
+  padding-inline: 4px;
+}
+
+.card[data-arrangement="stacked"] .progress .segment {
+  height: 3px;
+}
+
+.card:is([data-arrangement="slim"], [data-arrangement="stacked"]) .eyelet {
+  left: 6px;
+}
+
+.card:is([data-arrangement="slim"], [data-arrangement="stacked"]) :is(.actionKey, .stick, .actionButton) {
+  width: 42px;
+  height: 42px;
+}
+
+.card:is([data-arrangement="slim"], [data-arrangement="stacked"], [data-compact="true"]) .moveKeys {
+  grid-template-columns: repeat(3, 17px);
+  gap: 2px;
+}
+
+.card:is([data-arrangement="slim"], [data-arrangement="stacked"], [data-compact="true"])
+  .moveKeys
+  .keyCap {
+  width: 17px;
+  height: 20px;
+  font-size: 14px;
+}
+
+/* ---------------- Shrunken one-line hint ---------------- */
+
+.card[data-compact="true"] .tag {
+  grid-template-areas: "control line skip";
+  grid-template-rows: auto;
+  width: fit-content;
+  margin-inline: auto;
+  padding-block: 4px;
+}
+
+.card[data-arrangement="stacked"][data-compact="true"] .tag {
+  margin-inline: 0;
+}
+
+.card[data-compact="true"] .line {
+  grid-area: line;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.card[data-compact="true"] :is(.actionKey, .stick, .actionButton) {
+  width: 40px;
+  height: 40px;
+}
+
+.card[data-compact="true"] .actionKey {
+  font-size: 25px;
+}
+
+.card[data-compact="true"] .actionButton {
+  font-size: 15px;
+}
+
+.card[data-compact="true"] .progress {
+  display: none;
+}
+
+/* ---------------- Pointer in the arena ---------------- */
+
+.pointer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  will-change: transform;
+}
+
+.pointerLabel {
+  padding: 3px 7px 2px;
+  border: 2px solid var(--sodium);
+  border-radius: 2px;
+  background: var(--ink);
+  color: var(--chalk);
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.pointerArrow {
+  width: 24px;
+  height: 24px;
+  overflow: visible;
+  fill: var(--sodium);
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card,
+  .card[data-sidelined="true"] {
+    transform: none;
+    animation: none;
+    transition: opacity 160ms ease;
+  }
+
+  .stamp {
+    transform: none;
+    animation: none;
+  }
+
+  .skip:active {
+    transform: none;
+  }
+}

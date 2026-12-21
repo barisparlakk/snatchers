@@ -1,0 +1,395 @@
+/* Dev harness for /dev/tutorial — depot palette, zero horizontal overflow at 375px. */
+
+.stage {
+  position: relative;
+  width: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--ink);
+  color: var(--chalk);
+  font-family: var(--font-ui);
+}
+
+.arenaBackdrop {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ink);
+  pointer-events: none;
+}
+
+.arenaSvg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* Simulated robbery alarm banner shown when beingRobbed is toggled ON */
+.robberyBanner {
+  position: fixed;
+  top: 96px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 23;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 24px);
+  padding: 8px 14px;
+  background: var(--ink);
+  color: var(--chalk);
+  border: 2px solid var(--alarm);
+  border-radius: 2px;
+  font-size: var(--text-small);
+  font-weight: 700;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+.robberyStamp {
+  flex-shrink: 0;
+  padding: 2px 6px;
+  background: var(--alarm);
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: var(--text-body);
+  line-height: 1;
+  border-radius: 2px;
+}
+
+/* Collapsed dock opener button */
+.dockOpenButton {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 30;
+  min-width: var(--touch-target);
+  min-height: var(--touch-target);
+  padding: 0 14px;
+  border-radius: 2px;
+  border: 2px solid var(--sodium);
+  background: var(--panel);
+  color: var(--chalk);
+  font-family: var(--font-ui);
+  font-size: var(--text-small);
+  font-weight: 700;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1), background-color 140ms ease;
+}
+
+.dockOpenButton:active {
+  transform: scale(0.97);
+}
+
+/* Control dock — bottom-right on desktop, compact bottom drawer on narrow viewports */
+.dock {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 30;
+  width: 320px;
+  max-width: calc(100vw - 20px);
+  max-height: calc(100dvh - 180px);
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1.5px solid var(--yard-line);
+  border-top: 3px solid var(--sodium);
+  border-radius: 2px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.dockHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--ink);
+  border-bottom: 1px solid var(--yard-line);
+}
+
+.dockTitleRow {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.dockTitle {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 20px;
+  line-height: 1;
+  color: var(--chalk);
+}
+
+.statusChip {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--sodium);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dockHeaderActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.actionButton,
+.actionButtonPrimary {
+  min-width: var(--touch-target);
+  min-height: var(--touch-target);
+  padding: 0 10px;
+  border-radius: 2px;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1), background-color 140ms ease;
+}
+
+.actionButton {
+  background: var(--asphalt);
+  color: var(--chalk);
+  border: 1.5px solid var(--yard-line);
+}
+
+.actionButtonPrimary {
+  background: var(--sodium);
+  color: var(--ink);
+  border: 1.5px solid var(--ink);
+}
+
+.actionButton:active,
+.actionButtonPrimary:active,
+.segmentBtn:active,
+.toggleBtn:active,
+.miniBtn:active {
+  transform: scale(0.97);
+}
+
+.dockBody {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.controlGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.fieldLabel,
+.sliderLabel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--chalk-muted);
+}
+
+.numericReadout {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 16px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--chalk);
+}
+
+.sliderRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.slider {
+  flex: 1 1 auto;
+  min-width: 0;
+  accent-color: var(--sodium);
+  height: 28px;
+  margin: 0;
+}
+
+.segmentRow {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 6px;
+}
+
+.segmentBtn {
+  min-height: var(--touch-target);
+  padding: 0 8px;
+  border-radius: 2px;
+  border: 1.5px solid var(--yard-line);
+  background: var(--asphalt);
+  color: var(--chalk);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+.segmentBtnActive {
+  background: var(--sodium);
+  color: var(--ink);
+  border-color: var(--ink);
+}
+
+.dualRow {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.toggleGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.toggleBtn {
+  min-height: var(--touch-target);
+  padding: 0 8px;
+  border-radius: 2px;
+  border: 1.5px solid var(--yard-line);
+  background: var(--asphalt);
+  color: var(--chalk);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: center;
+  box-sizing: border-box;
+}
+
+.toggleBtnActive {
+  border-color: var(--sodium);
+  color: var(--sodium);
+}
+
+.toggleBtnAlarm {
+  border-color: var(--alarm);
+  color: var(--alarm);
+}
+
+.footerActions {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.miniBtn {
+  min-height: var(--touch-target);
+  padding: 0 8px;
+  border-radius: 2px;
+  border: 1.5px solid var(--yard-line);
+  background: var(--ink);
+  color: var(--chalk);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  box-sizing: border-box;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .dockOpenButton:hover,
+  .actionButton:hover,
+  .segmentBtn:hover,
+  .toggleBtn:hover,
+  .miniBtn:hover {
+    border-color: var(--sodium);
+  }
+
+  .actionButtonPrimary:hover,
+  .segmentBtnActive:hover {
+    background: var(--chalk);
+    color: var(--ink);
+  }
+}
+
+/* Portrait phone (<= 640px, verified at 375x667) */
+@media (max-width: 640px) {
+  .dockOpenButton {
+    right: 10px;
+    top: 204px;
+    bottom: auto;
+  }
+
+  .dock {
+    left: 10px;
+    right: 10px;
+    bottom: 10px;
+    width: auto;
+    max-width: none;
+    max-height: 46dvh;
+  }
+
+  .robberyBanner {
+    top: 150px;
+    left: 10px;
+    transform: none;
+    max-width: 224px;
+    font-size: 12px;
+    padding: 6px 8px;
+  }
+}
+
+/* Landscape phone (short viewport, e.g. 844x390) */
+@media (max-height: 480px) and (min-width: 641px) {
+  .dock {
+    right: 12px;
+    bottom: 10px;
+    width: 300px;
+    max-height: 54dvh;
+  }
+
+  .robberyBanner {
+    top: 90px;
+    padding: 5px 10px;
+    font-size: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dockOpenButton,
+  .actionButton,
+  .actionButtonPrimary,
+  .segmentBtn,
+  .toggleBtn,
+  .miniBtn {
+    transition: none;
+  }
+
+  .dockOpenButton:active,
+  .actionButton:active,
+  .actionButtonPrimary:active,
+  .segmentBtn:active,
+  .toggleBtn:active,
+  .miniBtn:active {
+    transform: none;
+  }
+}
