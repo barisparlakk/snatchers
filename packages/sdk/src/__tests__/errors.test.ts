@@ -49,4 +49,20 @@ describe("Typed Snatchers program errors", () => {
 
     expect(parseSnatchersError(new Error("ECONNRESET"))).toBeNull();
   });
+
+  it("does not attribute another program's custom error to Snatchers", () => {
+    const other = "Other111111111111111111111111111111111111111";
+    const logs = [
+      "Program DksrHYcu5MKkbMowXK4XRD5ZWLgSiEBTR2rnTnS9VQry invoke [1]",
+      `Program ${other} invoke [2]`,
+      "Program log: AnchorError occurred. Error Code: Foo. Error Number: 6000. Error Message: Foo.",
+      `Program ${other} failed: custom program error: 0x1770`,
+      "Program DksrHYcu5MKkbMowXK4XRD5ZWLgSiEBTR2rnTnS9VQry failed: custom program error: 0x1770",
+    ];
+    expect(parseSnatchersError({ InstructionError: [0, { Custom: 6000 }] }, { logs })).toBeNull();
+    const own = logs.filter((line) => !line.includes(other));
+    expect(
+      parseSnatchersError({ InstructionError: [0, { Custom: 6000 }] }, { logs: own })?.errorName,
+    ).toBe("TooFast");
+  });
 });

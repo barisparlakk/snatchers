@@ -103,10 +103,7 @@ describe("Settlement batch building and orchestration", () => {
     // First batch packs seat 1 player + seat 2 base (2 accounts max).
     expect(batches[0]!.playerMask).toBe(1 << 1);
     expect(batches[0]!.baseMask).toBe(1 << 2);
-    expect(batches[0]!.targets.map((k) => k.toBase58())).toEqual([
-      p1.toBase58(),
-      b2.toBase58(),
-    ]);
+    expect(batches[0]!.targets.map((k) => k.toBase58())).toEqual([p1.toBase58(), b2.toBase58()]);
 
     // Second batch holds seat 3 player alone.
     expect(batches[1]!.playerMask).toBe(1 << 3);
@@ -216,9 +213,12 @@ describe("Settlement batch building and orchestration", () => {
       timeoutMs: 5_000,
     });
 
-    expect(result.seatSignatures).toEqual(["er-sig-1", "er-sig-2"]);
-    expect(result.roomSignatures).toEqual(["er-sig-3"]);
-    expect(result.finalizeSignature).toBe("l1-finalize-sig");
+    // Signatures come from the signed bytes, not the RPC reply, so a rebroadcast keeps them.
+    expect(result.seatSignatures).toHaveLength(2);
+    expect(result.roomSignatures).toHaveLength(1);
+    const all = [...result.seatSignatures, ...result.roomSignatures, result.finalizeSignature];
+    for (const sig of all) expect(sig).toMatch(/^[1-9A-HJ-NP-Za-km-z]{64,88}$/);
+    expect(new Set(all).size).toBe(4);
     expect(erSendMock).toHaveBeenCalledTimes(3);
     expect(l1SendMock).toHaveBeenCalledTimes(1);
   });

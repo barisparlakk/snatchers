@@ -1,3 +1,4 @@
+import { Buffer } from "buffer";
 import type { IdlAccounts, IdlTypes } from "@coral-xyz/anchor";
 import { PublicKey, type Commitment, type Connection } from "@solana/web3.js";
 import { SNATCHERS_PROGRAM_ID } from "./constants.js";

@@ -14,12 +14,9 @@ import {
   SNATCHERS_PROGRAM_ID,
 } from "./constants.js";
 import type { ConnectionManager } from "./connections.js";
-import {
-  buildAbortRoomIx,
-  buildFinalizeRoomIx,
-  buildSettleRoundIx,
-} from "./instructions.js";
+import { buildAbortRoomIx, buildFinalizeRoomIx, buildSettleRoundIx } from "./instructions.js";
 import { findBasePda, findPlayerPda, resolveRoomAddress, type U64Input } from "./pda.js";
+import { parseSnatchersError, SnatchersErrorCode } from "./errors.js";
 import { sendAndConfirm } from "./sender.js";
 import type { TransactionSigner } from "./signer.js";
 
@@ -107,7 +104,11 @@ export function buildSettlementBatches(
 ): SettlementBatch[] {
   const programId = options.programId ?? SNATCHERS_PROGRAM_ID;
   const maxPerBatch = options.maxSeatAccountsPerBatch ?? MAX_SEAT_ACCOUNTS_PER_BATCH;
-  if (!Number.isInteger(maxPerBatch) || maxPerBatch < 1 || maxPerBatch > MAX_SEAT_ACCOUNTS_PER_BATCH) {
+  if (
+    !Number.isInteger(maxPerBatch) ||
+    maxPerBatch < 1 ||
+    maxPerBatch > MAX_SEAT_ACCOUNTS_PER_BATCH
+  ) {
     throw new RangeError(
       `maxSeatAccountsPerBatch must be between 1 and ${MAX_SEAT_ACCOUNTS_PER_BATCH}, got ${String(maxPerBatch)}`,
     );
@@ -299,6 +300,21 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// Retrying cannot fix these: the room is in the wrong phase, or the user cancelled signing.
+// Other failures, such as a duplicate intent the ER rejects while an earlier one is in flight,
+// are retried after rechecking L1 ownership.
+const DETERMINISTIC_RELEASE_CODES: ReadonlySet<number> = new Set([
+  SnatchersErrorCode.LobbyAbortNotReady,
+  SnatchersErrorCode.RoundNotSettling,
+]);
+
+function isDeterministicReleaseFailure(err: unknown): boolean {
+  const parsed = parseSnatchersError(err);
+  if (parsed && DETERMINISTIC_RELEASE_CODES.has(parsed.code)) return true;
+  const message = err instanceof Error ? err.message : String(err);
+  return /user rejected|rejected the request|denied|cancell?ed/i.test(message);
+}
+
 async function runReleaseFlow(
   mode: "settle" | "abort",
   params: SettleRoundParams,
@@ -348,7 +364,7 @@ async function runReleaseFlow(
         });
         signaturesOut.push(sig);
       } catch (err) {
-        if (!ignoreErrors) {
+        if (!ignoreErrors || isDeterministicReleaseFailure(err)) {
           throw err;
         }
       }

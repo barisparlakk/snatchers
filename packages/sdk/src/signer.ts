@@ -25,7 +25,9 @@ export function createKeypairSigner(keypair: Keypair): TransactionSigner {
       }
       return tx;
     },
-    async signAllTransactions<T extends Transaction | VersionedTransaction>(txs: T[]): Promise<T[]> {
+    async signAllTransactions<T extends Transaction | VersionedTransaction>(
+      txs: T[],
+    ): Promise<T[]> {
       for (const tx of txs) {
         if (tx instanceof VersionedTransaction) {
           tx.sign([keypair]);

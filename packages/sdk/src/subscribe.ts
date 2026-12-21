@@ -14,14 +14,12 @@ import {
   type PlayerStateAccount,
   type RoomAccount,
 } from "./accounts.js";
-import {
-  DEFAULT_ER_RPC_URL,
-  DEFAULT_ER_WS_URL,
-  SNATCHERS_PROGRAM_ID,
-} from "./constants.js";
+import { DEFAULT_ER_RPC_URL, DEFAULT_ER_WS_URL, SNATCHERS_PROGRAM_ID } from "./constants.js";
 import type { ConnectionManager } from "./connections.js";
 import { resolveRoomAddress, toU64BigInt, type U64Input } from "./pda.js";
 
+const HYDRATE_RETRIES = 5;
+const HYDRATE_RETRY_MS = 1_000;
 export interface PlayerSnapshot {
   readonly seatIndex: number;
   readonly address: PublicKey;
@@ -76,8 +74,7 @@ export async function fetchRoomSnapshot(
   const programId = options.programId ?? SNATCHERS_PROGRAM_ID;
   const commitment = options.commitment ?? "confirmed";
   const roomAddress = resolveRoomAddress(roomIdOrAddress, programId);
-  const initialRoomId =
-    roomIdOrAddress instanceof PublicKey ? null : toU64BigInt(roomIdOrAddress);
+  const initialRoomId = roomIdOrAddress instanceof PublicKey ? null : toU64BigInt(roomIdOrAddress);
 
   const roomResp = await connection.getAccountInfoAndContext(roomAddress, commitment);
   const room = roomResp.value ? decodeRoom(roomResp.value.data) : null;
@@ -186,6 +183,15 @@ export function subscribeRoom(
     }
   };
 
+  // Last slot applied per account. A late HTTP read must never overwrite a newer WebSocket update.
+  const appliedSlot = new Map<string, number>();
+  const isNewer = (address: PublicKey, slot: number): boolean => {
+    const key = address.toBase58();
+    if ((appliedSlot.get(key) ?? -1) > slot) return false;
+    appliedSlot.set(key, slot);
+    return true;
+  };
+
   const subscribeAccount = (
     address: PublicKey,
     handler: (info: AccountInfo<Buffer>, context: Context) => void,
@@ -199,7 +205,9 @@ export function subscribeRoom(
     return true;
   };
 
-  const ensureSeatSubscriptions = (room: RoomAccount): {
+  const ensureSeatSubscriptions = (
+    room: RoomAccount,
+  ): {
     newSeats: ReturnType<typeof getOccupiedSeats>;
   } => {
     const occupied = getOccupiedSeats(roomAddress, room, programId);
@@ -208,6 +216,7 @@ export function subscribeRoom(
     for (const seat of occupied) {
       const addedPlayer = subscribeAccount(seat.playerAddress, (info, ctx) => {
         try {
+          if (!isNewer(seat.playerAddress, ctx.slot)) return;
           players.set(seat.seatIndex, {
             seatIndex: seat.seatIndex,
             address: seat.playerAddress,
@@ -222,6 +231,7 @@ export function subscribeRoom(
 
       const addedBase = subscribeAccount(seat.baseAddress, (info, ctx) => {
         try {
+          if (!isNewer(seat.baseAddress, ctx.slot)) return;
           bases.set(seat.seatIndex, {
             seatIndex: seat.seatIndex,
             address: seat.baseAddress,
@@ -243,17 +253,21 @@ export function subscribeRoom(
 
   const hydrateSeats = async (
     seats: ReturnType<typeof getOccupiedSeats>,
+    attempt = 0,
   ): Promise<number> => {
     if (closed || seats.length === 0) return latestSlot;
     const pubkeys = seats.flatMap((seat) => [seat.playerAddress, seat.baseAddress]);
     const multi = await connection.getMultipleAccountsInfoAndContext(pubkeys, commitment);
     if (closed) return latestSlot;
+    const readSlot = multi.context.slot;
+    const missing: typeof seats = [];
 
     for (let i = 0; i < seats.length; i++) {
       const seat = seats[i]!;
       const playerInfo = multi.value[i * 2];
       const baseInfo = multi.value[i * 2 + 1];
-      if (playerInfo && !players.has(seat.seatIndex)) {
+      if (!playerInfo || !baseInfo) missing.push(seat);
+      if (playerInfo && isNewer(seat.playerAddress, readSlot)) {
         players.set(seat.seatIndex, {
           seatIndex: seat.seatIndex,
           address: seat.playerAddress,
@@ -261,7 +275,7 @@ export function subscribeRoom(
           state: decodePlayerState(playerInfo.data),
         });
       }
-      if (baseInfo && !bases.has(seat.seatIndex)) {
+      if (baseInfo && isNewer(seat.baseAddress, readSlot)) {
         bases.set(seat.seatIndex, {
           seatIndex: seat.seatIndex,
           address: seat.baseAddress,
@@ -269,11 +283,23 @@ export function subscribeRoom(
         });
       }
     }
-    return multi.context.slot;
+    // A seat account created just before its WebSocket subscription became active can stay
+    // quiet. Re-read missing accounts a few times instead of waiting for their next change.
+    if (missing.length > 0 && attempt < HYDRATE_RETRIES) {
+      setTimeout(() => {
+        void hydrateSeats(missing, attempt + 1)
+          .then((slot) => {
+            if (!closed) emit("room", roomAddress, slot);
+          })
+          .catch(reportError);
+      }, HYDRATE_RETRY_MS);
+    }
+    return readSlot;
   };
 
   subscribeAccount(roomAddress, (info, ctx) => {
     try {
+      if (!isNewer(roomAddress, ctx.slot)) return;
       const decoded = decodeRoom(info.data);
       roomState = decoded;
       roomId = BigInt(decoded.id.toString(10));
@@ -299,7 +325,7 @@ export function subscribeRoom(
       if (closed) return;
 
       let slot = roomResp.context.slot;
-      if (roomResp.value) {
+      if (roomResp.value && isNewer(roomAddress, slot)) {
         const decoded = decodeRoom(roomResp.value.data);
         roomState = decoded;
         roomId = BigInt(decoded.id.toString(10));

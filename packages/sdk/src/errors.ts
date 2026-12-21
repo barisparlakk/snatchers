@@ -1,3 +1,5 @@
+import type { PublicKey } from "@solana/web3.js";
+import { SNATCHERS_PROGRAM_ID } from "./constants.js";
 import { SNATCHERS_IDL } from "./idl/index.js";
 
 export const SnatchersErrorCode = {
@@ -219,13 +221,21 @@ function matchTextForMeta(text: string): SnatchersErrorMeta | null {
  */
 export function parseSnatchersError(
   err: unknown,
-  context: { signature?: string; logs?: string[] } = {},
+  context: { signature?: string; logs?: string[]; programId?: PublicKey } = {},
 ): SnatchersProgramError | null {
   if (err instanceof SnatchersProgramError) {
     return err;
   }
 
   const logs = extractLogs(err, context.logs);
+  if (logs) {
+    // Another program (for example a CPI target) can use the same Anchor code range. The first
+    // "failed" line names the program where the error originated.
+    const origin = originatingFailedProgram(logs);
+    if (origin && origin !== (context.programId ?? SNATCHERS_PROGRAM_ID).toBase58()) {
+      return null;
+    }
+  }
   const fullContext: SnatchersErrorContext = {
     signature: context.signature,
     logs,
@@ -263,5 +273,15 @@ export function parseSnatchersError(
     }
   }
 
+  return null;
+}
+
+const FAILED_PROGRAM_RE = /^Program (\w{32,44}) failed: /;
+
+function originatingFailedProgram(logs: readonly string[]): string | null {
+  for (const line of logs) {
+    const match = FAILED_PROGRAM_RE.exec(line);
+    if (match?.[1]) return match[1];
+  }
   return null;
 }

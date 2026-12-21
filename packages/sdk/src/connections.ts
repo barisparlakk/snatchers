@@ -1,9 +1,5 @@
 import { Connection, type Commitment, type ConnectionConfig } from "@solana/web3.js";
-import {
-  DEFAULT_ER_RPC_URL,
-  DEFAULT_ER_WS_URL,
-  DEFAULT_L1_RPC_URL,
-} from "./constants.js";
+import { DEFAULT_ER_RPC_URL, DEFAULT_ER_WS_URL, DEFAULT_L1_RPC_URL } from "./constants.js";
 import { parseSnatchersError } from "./errors.js";
 
 export interface ErEndpoint {
@@ -187,7 +183,9 @@ export class ConnectionManager {
    * Executes an operation against L1, trying each configured endpoint in order
    * on retriable RPC/network errors. Promotes the first healthy endpoint to active.
    */
-  async withL1Fallback<T>(fn: (connection: Connection, endpoint: string) => Promise<T>): Promise<T> {
+  async withL1Fallback<T>(
+    fn: (connection: Connection, endpoint: string) => Promise<T>,
+  ): Promise<T> {
     return this.runWithFallback(
       this.l1Connections,
       this.l1Endpoints,

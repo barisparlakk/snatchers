@@ -43,9 +43,6 @@ export function createSnatchersCoder(idl?: Idl): BorshCoder {
   if (!idl) {
     return new BorshCoder(getCamelCaseIdl() as unknown as Idl);
   }
-  const program = new Program(
-    idl,
-    { connection: null as unknown as Connection } as Provider,
-  );
+  const program = new Program(idl, { connection: null as unknown as Connection } as Provider);
   return new BorshCoder(program.idl);
 }

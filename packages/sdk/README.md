@@ -95,24 +95,23 @@ const unsubscribe = client.subscribeRoom(
   { onError: (err) => console.error("ER subscription error:", err) },
 );
 
-// Fire-and-forget 10 Hz movement with skipPreflight + monotonic u64 client_sequence
+// Fire-and-forget 10 Hz movement with skipPreflight + monotonic u64 client_sequence.
+// With preflight skipped, the RPC returns a signature even for a move that later fails on
+// the ER with TooFast, InWall or DoorLocked. A catch here only sees transport failures, so
+// reconcile prediction from PlayerState snapshots: when a snapshot's lastMoveSequence reaches
+// a sequence you sent, snap to its x/y if they differ from what you predicted.
+const pendingMoves = new Map<bigint, { x: number; y: number; signature: string }>();
+
 async function stepPlayer(signer: TransactionSigner, x: number, y: number) {
-  try {
-    const { signature, clientSequence } = await client.sendMove(signer, {
-      room: roomId,
-      x,
-      y,
-      // When using a session key, also pass playerAuthority and sessionToken
-      // When entering an occupied rival base, pass rivalBase: findBasePda(roomAddr, rivalIdx)[0]
-    });
-    return { signature, clientSequence };
-  } catch (err) {
-    if (isSnatchersError(err, "TooFast") || isSnatchersError(err, "InWall") || isSnatchersError(err, "DoorLocked")) {
-      // Reconcile local prediction back to the last confirmed PlayerState snapshot
-      return null;
-    }
-    throw err;
-  }
+  const { signature, clientSequence } = await client.sendMove(signer, {
+    room: roomId,
+    x,
+    y,
+    // When using a session key, also pass playerAuthority and sessionToken
+    // When entering an occupied rival base, pass rivalBase: findBasePda(roomAddr, rivalIdx)[0]
+  });
+  pendingMoves.set(clientSequence, { x, y, signature });
+  return clientSequence;
 }
 
 // Clean up on scene exit

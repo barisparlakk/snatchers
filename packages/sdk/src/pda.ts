@@ -60,9 +60,7 @@ function assertU8(value: number, label: string): number {
 }
 
 /** Derives the global Config PDA (`["config"]`). */
-export function findConfigPda(
-  programId: PublicKey = SNATCHERS_PROGRAM_ID,
-): [PublicKey, number] {
+export function findConfigPda(programId: PublicKey = SNATCHERS_PROGRAM_ID): [PublicKey, number] {
   return PublicKey.findProgramAddressSync([CONFIG_SEED], programId);
 }
 

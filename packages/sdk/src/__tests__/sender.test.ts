@@ -97,7 +97,11 @@ describe("MoveSequenceTracker and sendMove", () => {
       expect(tx.instructions).toHaveLength(1);
       const decoded = coder.instruction.decode(tx.instructions[0]!.data);
       expect(decoded?.name).toBe("movePlayer");
-      const data = decoded?.data as { x: number; y: number; clientSequence: { toString(): string } };
+      const data = decoded?.data as {
+        x: number;
+        y: number;
+        clientSequence: { toString(): string };
+      };
       expect(data.clientSequence.toString()).toBe(String(i + 1));
     }
   });
@@ -167,5 +171,62 @@ describe("MoveSequenceTracker and sendMove", () => {
         sequenceTracker: new MoveSequenceTracker(),
       }),
     ).rejects.toBeInstanceOf(SnatchersProgramError);
+  });
+
+  it("rejects an explicit client_sequence at or below the last issued one before signing", async () => {
+    const kp = Keypair.generate();
+    const signer = createKeypairSigner(kp);
+    const signSpy = vi.spyOn(signer, "signTransaction");
+    const [room] = findRoomPda(43);
+    const tracker = new MoveSequenceTracker();
+    const mockConn = {
+      getLatestBlockhash: vi.fn(async () => ({
+        blockhash: makeFakeBlockhash(),
+        lastValidBlockHeight: 1,
+      })),
+      sendRawTransaction: vi.fn(async () => "sig"),
+    } as unknown as Connection;
+    await sendMove({
+      connection: mockConn,
+      signer,
+      room,
+      x: 1,
+      y: 1,
+      sequenceTracker: tracker,
+      clientSequence: 10,
+    });
+    signSpy.mockClear();
+    await expect(
+      sendMove({
+        connection: mockConn,
+        signer,
+        room,
+        x: 1,
+        y: 1,
+        sequenceTracker: tracker,
+        clientSequence: 9,
+      }),
+    ).rejects.toThrow(RangeError);
+    await expect(
+      sendMove({
+        connection: mockConn,
+        signer,
+        room,
+        x: 1,
+        y: 1,
+        sequenceTracker: tracker,
+        clientSequence: 10,
+      }),
+    ).rejects.toThrow(RangeError);
+    expect(signSpy).not.toHaveBeenCalled();
+    const next = await sendMove({
+      connection: mockConn,
+      signer,
+      room,
+      x: 1,
+      y: 1,
+      sequenceTracker: tracker,
+    });
+    expect(next.clientSequence).toBe(11n);
   });
 });

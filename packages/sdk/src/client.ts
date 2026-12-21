@@ -14,12 +14,7 @@ import {
 import { SNATCHERS_PROGRAM_ID } from "./constants.js";
 import { ConnectionManager, type ConnectionManagerConfig } from "./connections.js";
 import type { U64Input } from "./pda.js";
-import {
-  MoveSequenceTracker,
-  sendAndConfirm,
-  sendMove,
-  type SendMoveResult,
-} from "./sender.js";
+import { MoveSequenceTracker, sendAndConfirm, sendMove, type SendMoveResult } from "./sender.js";
 import {
   abortRoom,
   settleRound,

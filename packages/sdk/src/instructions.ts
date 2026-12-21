@@ -1,3 +1,4 @@
+import { Buffer } from "buffer";
 import { BN } from "@coral-xyz/anchor";
 import {
   PublicKey,
@@ -322,8 +323,7 @@ export function buildMovePlayerIx(params: MovePlayerParams): TransactionInstruct
   const programId = params.programId ?? SNATCHERS_PROGRAM_ID;
   const room = resolveRoomAddress(params.room, programId);
   const player =
-    params.player ??
-    findPlayerPda(room, params.playerAuthority ?? params.payer, programId)[0];
+    params.player ?? findPlayerPda(room, params.playerAuthority ?? params.payer, programId)[0];
 
   const keys: AccountMeta[] = [
     { pubkey: params.payer, isSigner: true, isWritable: false },
@@ -452,8 +452,7 @@ export function buildProcessUndelegationIx(
   const programId = params.programId ?? SNATCHERS_PROGRAM_ID;
   const delegationProgram = params.delegationProgram ?? DELEGATION_PROGRAM_ID;
   const systemProgram = params.systemProgram ?? SystemProgram.programId;
-  const buffer =
-    params.buffer ?? findUndelegateBufferPda(params.baseAccount, delegationProgram)[0];
+  const buffer = params.buffer ?? findUndelegateBufferPda(params.baseAccount, delegationProgram)[0];
 
   const keys: AccountMeta[] = [
     { pubkey: params.baseAccount, isSigner: false, isWritable: true },

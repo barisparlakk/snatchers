@@ -7,6 +7,7 @@ import {
   type Signer,
   type TransactionInstruction,
 } from "@solana/web3.js";
+import { utils } from "@coral-xyz/anchor";
 import { SNATCHERS_PROGRAM_ID } from "./constants.js";
 import type { ConnectionManager } from "./connections.js";
 import { parseSnatchersError } from "./errors.js";
@@ -70,7 +71,10 @@ export class MoveSequenceTracker {
 /** Shared default tracker used by standalone `sendMove` when no custom tracker is supplied. */
 export const defaultMoveSequenceTracker = new MoveSequenceTracker();
 
-async function extractErrorLogs(err: unknown, connection: Connection): Promise<string[] | undefined> {
+async function extractErrorLogs(
+  err: unknown,
+  connection: Connection,
+): Promise<string[] | undefined> {
   if (err instanceof SendTransactionError) {
     if (err.logs && err.logs.length > 0) {
       return err.logs;
@@ -102,16 +106,21 @@ export interface SendAndConfirmParams {
   maxRetries?: number;
 }
 
-async function sendAndConfirmOnConnection(
-  connection: Connection,
-  params: SendAndConfirmParams,
-): Promise<string> {
-  const commitment = params.commitment ?? "confirmed";
-  const ixList = Array.isArray(params.instructions)
-    ? params.instructions
-    : [params.instructions];
+interface PreparedTransaction {
+  raw: Buffer | Uint8Array;
+  signature: string;
+  blockhash: string;
+  lastValidBlockHeight: number;
+}
 
-  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash(commitment);
+/** Fetches a blockhash and signs once. The signed bytes are reused for every endpoint. */
+async function prepareTransaction(
+  latest: { blockhash: string; lastValidBlockHeight: number },
+  params: SendAndConfirmParams,
+): Promise<PreparedTransaction> {
+  const ixList = Array.isArray(params.instructions) ? params.instructions : [params.instructions];
+
+  const { blockhash, lastValidBlockHeight } = latest;
   const tx = new Transaction({
     feePayer: params.signer.publicKey,
     blockhash,
@@ -122,10 +131,30 @@ async function sendAndConfirmOnConnection(
     tx.partialSign(...params.additionalSigners);
   }
   const signed = await params.signer.signTransaction(tx);
+  if (!signed.signature) {
+    throw new Error("Signer returned an unsigned transaction");
+  }
+  return {
+    raw: signed.serialize(),
+    signature: utils.bytes.bs58.encode(signed.signature),
+    blockhash,
+    lastValidBlockHeight,
+  };
+}
 
-  let signature: string;
+/**
+ * Broadcasts already-signed bytes and confirms their signature. Rebroadcasting the same bytes
+ * on another endpoint can never execute the action twice: the network deduplicates by signature.
+ */
+async function submitAndConfirm(
+  connection: Connection,
+  prepared: PreparedTransaction,
+  params: SendAndConfirmParams,
+): Promise<string> {
+  const commitment = params.commitment ?? "confirmed";
+  const { signature, blockhash, lastValidBlockHeight } = prepared;
   try {
-    signature = await connection.sendRawTransaction(signed.serialize(), {
+    await connection.sendRawTransaction(prepared.raw, {
       skipPreflight: params.skipPreflight ?? false,
       preflightCommitment: commitment,
       maxRetries: params.maxRetries,
@@ -136,7 +165,10 @@ async function sendAndConfirmOnConnection(
     if (parsed) {
       throw parsed;
     }
-    throw err;
+    // A fallback endpoint may report the copy the primary already forwarded.
+    if (!/already been processed|AlreadyProcessed/i.test(String((err as Error)?.message))) {
+      throw err;
+    }
   }
 
   const confirmation = await connection.confirmTransaction(
@@ -159,29 +191,38 @@ async function sendAndConfirmOnConnection(
     if (parsed) {
       throw parsed;
     }
-    throw new Error(
-      `Transaction ${signature} failed: ${JSON.stringify(confirmation.value.err)}`,
-    );
+    throw new Error(`Transaction ${signature} failed: ${JSON.stringify(confirmation.value.err)}`);
   }
 
   return signature;
 }
 
 /**
- * Signs, submits, and confirms a transaction for exact onchain actions.
+ * Signs once, submits, and confirms a transaction for exact onchain actions.
+ * With a `ConnectionManager`, RPC failures move to the next endpoint with the same signed
+ * bytes, so a dropped response never causes a second, differently signed submission.
  * Decodes program failures into `SnatchersProgramError`.
  */
 export async function sendAndConfirm(params: SendAndConfirmParams): Promise<string> {
   if (params.connections) {
     const layer = params.layer ?? "l1";
-    return layer === "er"
-      ? params.connections.withErFallback((conn) => sendAndConfirmOnConnection(conn, params))
-      : params.connections.withL1Fallback((conn) => sendAndConfirmOnConnection(conn, params));
+    const connections = params.connections;
+    const withFallback = <T>(fn: (conn: Connection) => Promise<T>): Promise<T> =>
+      layer === "er" ? connections.withErFallback(fn) : connections.withL1Fallback(fn);
+    // Fetch the blockhash with fallback, then sign exactly once outside any retry loop so a
+    // wallet rejection is never re-prompted.
+    const latest = await withFallback((conn) =>
+      conn.getLatestBlockhash(params.commitment ?? "confirmed"),
+    );
+    const prepared = await prepareTransaction(latest, params);
+    return withFallback((conn) => submitAndConfirm(conn, prepared, params));
   }
   if (!params.connection) {
     throw new Error("sendAndConfirm requires either `connection` or `connections`");
   }
-  return sendAndConfirmOnConnection(params.connection, params);
+  const latest = await params.connection.getLatestBlockhash(params.commitment ?? "confirmed");
+  const prepared = await prepareTransaction(latest, params);
+  return submitAndConfirm(params.connection, prepared, params);
 }
 
 export interface SendMoveParams {
@@ -204,7 +245,7 @@ export interface SendMoveParams {
   rivalBase?: PublicKey | null;
   /** Custom sequence tracker. Defaults to `defaultMoveSequenceTracker`. */
   sequenceTracker?: MoveSequenceTracker;
-  /** Explicit sequence override (still advances tracker so future calls remain monotonic). */
+  /** Explicit sequence override. Must exceed the tracker's last issued value; advances the tracker. */
   clientSequence?: U64Input;
   /** Optional pre-fetched blockhash to skip an extra RPC call during 10 Hz movement. */
   recentBlockhash?: string;
@@ -239,6 +280,13 @@ export async function sendMove(params: SendMoveParams): Promise<SendMoveResult> 
   let clientSequence: bigint;
   if (params.clientSequence !== undefined) {
     clientSequence = toU64BigInt(params.clientSequence);
+    const issued = tracker.peek(room, player);
+    if (clientSequence <= issued) {
+      // The program rejects it with StaleMove once a higher sequence lands. Fail before signing.
+      throw new RangeError(
+        `client_sequence ${clientSequence} must be greater than the last issued ${issued}`,
+      );
+    }
     tracker.syncFromOnchain(room, player, clientSequence);
   } else {
     clientSequence = tracker.next(room, player);

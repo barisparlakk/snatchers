@@ -46,7 +46,12 @@ function makeRoomData(id: number, players: PublicKey[]): RoomAccount {
   };
 }
 
-function makePlayerData(room: PublicKey, authority: PublicKey, baseIdx: number, x: number): PlayerStateAccount {
+function makePlayerData(
+  room: PublicKey,
+  authority: PublicKey,
+  baseIdx: number,
+  x: number,
+): PlayerStateAccount {
   return {
     room,
     authority,
@@ -98,9 +103,15 @@ describe("subscribeRoom", () => {
 
     const store = new Map<string, Buffer>();
     store.set(roomAddress.toBase58(), await encodeRoom(makeRoomData(55, [p0Auth])));
-    store.set(p0Pda.toBase58(), await encodePlayerState(makePlayerData(roomAddress, p0Auth, 0, 120)));
+    store.set(
+      p0Pda.toBase58(),
+      await encodePlayerState(makePlayerData(roomAddress, p0Auth, 0, 120)),
+    );
     store.set(b0Pda.toBase58(), await encodeBase(makeBaseData(roomAddress, p0Auth)));
-    store.set(p1Pda.toBase58(), await encodePlayerState(makePlayerData(roomAddress, p1Auth, 1, 300)));
+    store.set(
+      p1Pda.toBase58(),
+      await encodePlayerState(makePlayerData(roomAddress, p1Auth, 1, 300)),
+    );
     store.set(b1Pda.toBase58(), await encodeBase(makeBaseData(roomAddress, p1Auth)));
 
     let nextSubId = 1;

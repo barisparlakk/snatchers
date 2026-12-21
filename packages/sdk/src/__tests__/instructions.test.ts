@@ -1,5 +1,10 @@
 import { BN, Program, type Provider } from "@coral-xyz/anchor";
-import { Keypair, SystemProgram, type Connection, type TransactionInstruction } from "@solana/web3.js";
+import {
+  Keypair,
+  SystemProgram,
+  type Connection,
+  type TransactionInstruction,
+} from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_DEVNET_ER_VALIDATOR,

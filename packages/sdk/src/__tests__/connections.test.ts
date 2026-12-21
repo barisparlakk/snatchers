@@ -27,7 +27,10 @@ describe("ConnectionManager", () => {
     });
     expect(created).toEqual([
       { endpoint: "https://api.devnet.solana.com", wsEndpoint: undefined },
-      { endpoint: "https://devnet-eu.magicblock.app", wsEndpoint: "wss://devnet-eu.magicblock.app" },
+      {
+        endpoint: "https://devnet-eu.magicblock.app",
+        wsEndpoint: "wss://devnet-eu.magicblock.app",
+      },
     ]);
     expect(deriveWsUrl("https://example.com/rpc")).toBe("wss://example.com/rpc");
     expect(deriveWsUrl("http://127.0.0.1:7799")).toBe("ws://127.0.0.1:7799");
