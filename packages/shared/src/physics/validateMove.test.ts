@@ -1,11 +1,11 @@
+import { describe, expect, it } from "vitest";
+import { ARENA_CONTRACT, isWallPx } from "../arena/arenaData.js";
 import {
   BASE_SPEED_PX_PER_SEC,
   CARRYING_SPEED_PX_PER_SEC,
   CARRYING_SPEED_RATIO,
   MAX_STEP_PX,
-} from "shared";
-import { describe, expect, it } from "vitest";
-import { ARENA_CONTRACT, isWallPx } from "../render/arenaData";
+} from "../constants.js";
 import {
   DEVNET_ER_SLOT_TIME_MS,
   LOCAL_ER_SLOT_TIME_MS,
@@ -29,7 +29,7 @@ import {
   type MoveValidationResult,
   type MoveWindowEntry,
   type PointPx,
-} from "./index";
+} from "./index.js";
 
 const CARRY_DIAG_DX = Math.floor(MAX_STEP_CARRYING_PX * 0.6);
 const CARRY_DIAG_DY = isqrt(
@@ -693,7 +693,7 @@ describe("LocalMovementController speed, diagonal normalization, and wall/door s
   });
 
   it("slides along the valid axis at a door corner instead of cutting the wall or sticking", () => {
-    const door = ARENA_CONTRACT.bases[0].door.pxRect;
+    const door = ARENA_CONTRACT.bases[0]!.door.pxRect;
     // Outer-left corner: (351, 288) -> 1 px diagonal candidate (352, 287) is rejected by crossesWall
     const startOuter = createLocalMovementState(door.x - 1, door.y + door.h);
     const singleStep = stepLocalMovement(startOuter, { x: 1, y: -1 }, 6);
@@ -751,7 +751,7 @@ describe("LocalMovementController speed, diagonal normalization, and wall/door s
 
 describe("crossesWall and program-order parity", () => {
   it("matches program.rs movement_cannot_cut_through_a_wall_at_a_door_corner", () => {
-    const door = ARENA_CONTRACT.bases[0].door.pxRect;
+    const door = ARENA_CONTRACT.bases[0]!.door.pxRect;
     const from: PointPx = { x: door.x - 1, y: door.y + door.h };
     const to: PointPx = { x: door.x, y: door.y + door.h - 1 };
 

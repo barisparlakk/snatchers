@@ -15,9 +15,9 @@
     "./game-config.schema.json": "./game-config.schema.json",
     "./map/arena.json": "./map/arena.json"
   },
-  "files": ["dist", "game-config.json", "game-config.schema.json"],
+  "files": ["dist", "game-config.json", "game-config.schema.json", "map/arena.json"],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.codegen.json --noEmit",
     "codegen": "node codegen/index.ts",
     "codegen:check": "node codegen/index.ts --check"

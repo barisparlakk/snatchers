@@ -185,7 +185,102 @@ Running the simulator on the exact [`packages/shared/map/arena.json`](../package
 
 ---
 
-## 6. Model Fidelity & Simplifications
+## 6. Belt direction modes (issue #13)
+
+To evaluate [issue #13](https://github.com/barisparlakk/snatchers/issues/13) ahead of adding per-item belt direction on-chain, we ran **5,000 rounds** (`--seed 42`, 6 players) against the current [`packages/shared/game-config.json`](../packages/shared/game-config.json) (which incorporates the §4 tuned economy) across three belt spawn modes:
+
+- **`ltr` (default / current):** Every spawn starts at `belt.startPx = (400, 640)` and travels to `belt.endPx = (1520, 640)` over `rideDurationMs = 15 s`. Reproduces previous `ltr` results bit-for-bit.
+- **`alternating` (issue #13 proposal):** Even spawns (`0, 2, 4, ...`) travel `startPx → endPx`; odd spawns (`1, 3, 5, ...`) start at `endPx = (1520, 640)` and travel `endPx → startPx` over `15 s`.
+- **`center` (Option B):** Every spawn starts at the belt midpoint `(960, 640)`, alternating toward `endPx` (even) and `startPx` (odd) over the unchanged `rideDurationMs = 15 s` lifetime (`560 px / 15 s = 37.3 px/s`, keeping expiry and `maxVisibleItems = 5` unchanged while keeping all items inside `belt.pxRect`).
+
+Reproduce with:
+
+```bash
+.venv/bin/python sim/run.py --rounds 5000 --seed 42 --belt-mode ltr          # 62.66 s (12.53 ms/rd)
+.venv/bin/python sim/run.py --rounds 5000 --seed 42 --belt-mode alternating  # 65.56 s (13.11 ms/rd)
+.venv/bin/python sim/run.py --rounds 5000 --seed 42 --belt-mode center       # 65.07 s (13.01 ms/rd)
+```
+
+![Conveyor belt direction modes seat fairness comparison](charts/belt_direction_modes.png)
+
+### 6.1 Mode Summary (5,000 Rounds, `--seed 42`)
+
+| Metric | `ltr` (current) | `alternating` | `center` |
+|---|---:|---:|---:|
+| **Fair share (6 seats)** | 16.67% | 16.67% | 16.67% |
+| **Left seats combined (0 + 3)** | 81.28% | 50.10% | 40.54% |
+| **Middle seats combined (1 + 4)** | 4.86% | **3.10%** | **19.50%** |
+| **Right seats combined (2 + 5)** | 13.86% | 46.80% | 39.96% |
+| **Max / Min seat win ratio** | 17.1× | 17.3× | **2.2×** |
+| **Gini coefficient (mean)** | 0.251 | 0.236 | **0.202** |
+| **Top / Median (Top / Bottom)** | 1.99× (3.81×) | 1.78× (3.70×) | **1.67× (2.92×)** |
+| **Grabs / Completed steals / rd** | 46.20 / 12.18 | 41.65 / 10.49 | 48.40 / 9.74 |
+| **First raid median (≤ 90 s)** | 51.0 s (100.0%) | 54.8 s (99.2%) | **38.8 s (100.0%)** |
+| **Legendary buy % / stolen / rd** | 56.2% / 1.05 | 57.7% / 1.03 | 56.6% / 1.03 |
+| **Insurance loss ratio (net EV)** | 0.97 (−2.4) | 0.92 (−5.9) | **1.01 (+0.4)** |
+| **Wall-clock runtime (5,000 rd)** | 62.66 s | 65.56 s | 65.07 s |
+
+### 6.2 Per-Base Breakdown
+
+#### Mode: `ltr` (current)
+
+| Base Slot | Position | Win % | Mean Net Worth | Buys / Rd | Grabs / Rd | Steals Completed / Rd | Stolen From / Rd |
+|---|---|---:|---:|---:|---:|---:|---:|
+| **Base 0** | Top-Left (`x=384`) | 41.06% | 6,746 | 15.54 | 6.38 | 1.61 | 1.24 |
+| **Base 1** | Top-Middle (`x=960`) | 2.46% | 3,358 | 10.38 | 7.96 | 1.55 | 2.78 |
+| **Base 2** | Top-Right (`x=1536`) | 6.68% | 3,913 | 6.63 | 8.76 | 3.27 | 2.07 |
+| **Base 3** | Bottom-Left (`x=384`) | 40.22% | 6,621 | 15.64 | 6.32 | 1.43 | 1.23 |
+| **Base 4** | Bottom-Middle (`x=960`) | 2.40% | 3,200 | 10.52 | 8.00 | 1.31 | 2.82 |
+| **Base 5** | Bottom-Right (`x=1536`) | 7.18% | 3,787 | 6.74 | 8.78 | 3.02 | 2.05 |
+
+#### Mode: `alternating` (issue #13 proposal)
+
+| Base Slot | Position | Win % | Mean Net Worth | Buys / Rd | Grabs / Rd | Steals Completed / Rd | Stolen From / Rd |
+|---|---|---:|---:|---:|---:|---:|---:|
+| **Base 0** | Top-Left (`x=384`) | 25.60% | 5,972 | 11.52 | 6.90 | 2.09 | 1.66 |
+| **Base 1** | Top-Middle (`x=960`) | 1.62% | 3,155 | 9.22 | 7.06 | 1.43 | 2.02 |
+| **Base 2** | Top-Right (`x=1536`) | 23.96% | 5,837 | 11.44 | 6.87 | 1.98 | 1.58 |
+| **Base 3** | Bottom-Left (`x=384`) | 24.50% | 5,858 | 11.61 | 6.91 | 1.92 | 1.64 |
+| **Base 4** | Bottom-Middle (`x=960`) | 1.48% | 3,113 | 9.35 | 7.00 | 1.23 | 2.02 |
+| **Base 5** | Bottom-Right (`x=1536`) | 22.84% | 5,748 | 11.46 | 6.91 | 1.84 | 1.56 |
+
+#### Mode: `center` (midpoint spawn, alternating left/right)
+
+| Base Slot | Position | Win % | Mean Net Worth | Buys / Rd | Grabs / Rd | Steals Completed / Rd | Stolen From / Rd |
+|---|---|---:|---:|---:|---:|---:|---:|
+| **Base 0** | Top-Left (`x=384`) | 20.60% | 5,182 | 8.51 | 8.75 | 2.20 | 1.16 |
+| **Base 1** | Top-Middle (`x=960`) | 10.16% | 4,243 | 15.34 | 6.72 | 1.00 | 2.58 |
+| **Base 2** | Top-Right (`x=1536`) | 20.22% | 5,073 | 8.65 | 8.68 | 2.02 | 1.17 |
+| **Base 3** | Bottom-Left (`x=384`) | 19.94% | 5,026 | 8.59 | 8.84 | 1.94 | 1.15 |
+| **Base 4** | Bottom-Middle (`x=960`) | 9.34% | 4,136 | 15.55 | 6.64 | 0.75 | 2.56 |
+| **Base 5** | Bottom-Right (`x=1536`) | 19.74% | 4,941 | 8.60 | 8.78 | 1.82 | 1.12 |
+
+### 6.3 Reading & Recommendation
+
+- **Under `alternating`, middle seats (1 & 4) become *worse* outliers:** Alternating the two ends balances Left (`25.6% / 24.5%`) and Right (`24.0% / 22.8%`; the slight ~1.6 pp Left edge comes from Spawn #0 at `t = 0` always starting Left), but starves Middle seats even further — their win rate drops from `2.46% / 2.40%` down to **`1.62% / 1.48%`** (`3.1%` combined; the four corners take **96.9%** of rounds, leaving max/min seat skew at **17.3×**). Because every spawn appears at a corner, Middle seats never get first pick (`9.2–9.4` buys/rd vs `11.4–11.6` for corners) while remaining exposed to two adjacent `640 px` neighbors (`2.02` stolen-from/rd vs `1.56–1.66` for corners).
+- **`center` is substantially fairer across all 6 seats and healthier for the match:** Spawning at the midpoint `(960, 640)` gives Middle seats first-pick access (`15.3–15.6` buys/rd vs `8.5–8.7` for corners), which directly counterbalances their two-neighbor raid crossfire (`2.56–2.58` stolen-from/rd vs `1.12–1.17` for corners) instead of letting them snowball. Middle-seat win rate rises **6.3×** over `alternating` (`3.10% → 19.50%` combined, `10.16% / 9.34%`), corners stay tightly symmetric (`19.7%–20.6%`), max/min seat win ratio collapses from `17.3×` → **`2.2×`**, overall Gini drops to **`0.202`**, first raids fire faster (`median 38.8 s`, `100% ≤ 90 s`), and insurance lands at near-exact break-even (`loss ratio = 1.01`).
+
+### 6.4 Sensitivity checks
+
+`center` differs from the other modes in two more ways: items cover half the distance in the same 15 s (37.3 instead of 74.7 px/s), and idle bots wait closer to the belt midpoint. Neither explains the result (2,000 rounds each, `--seed 7`):
+
+| Variant | Base 1 / 4 win % | Corner win % (min to max) | Gini |
+|---|---:|---:|---:|
+| `alternating` | 2.05 / 1.25 | 22.10 to 27.00 | 0.239 |
+| `alternating`, idle weights from `center` | 1.40 / 1.45 | 22.95 to 26.00 | 0.239 |
+| `center` | 8.50 / 9.45 | 19.10 to 21.15 | 0.200 |
+| `center`, idle weights from `alternating` | 9.45 / 10.15 | 19.15 to 20.75 | 0.203 |
+| `center` at normal belt speed (7.5 s ride) | 8.50 / 8.80 | 20.25 to 21.05 | 0.201 |
+
+At normal belt speed each item is on the belt for 7.5 s instead of 15 s, so about 2 to 3 are visible at once instead of 5.
+
+Middle seats still win about half as often as corners under `center`. It is the fairest of the three modes, not a full fix.
+
+> **Recommendation:** `center` (midpoint spawn, alternating right and left) over `alternating`. `alternating` balances left and right but leaves the middle seats at about 1.5% each; `center` cuts the max/min seat skew from `17.3×` to `2.2×` with no map changes. Both need the same per-item direction field on-chain.
+
+---
+
+## 7. Model Fidelity & Simplifications
 
 ### Faithfully modeled from `docs/GAME_DESIGN.md` & `arena.json`
 - Exact wall bitmap walkability (`wallBitmap`), base footprints, door lines (`y = 272` top / `y = 1008` bottom), inward door-crossing detection, pedestal positions, spawn points, bank kiosks, and belt polyline (`400 → 1520, y = 640`).

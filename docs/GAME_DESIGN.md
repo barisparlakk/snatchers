@@ -25,7 +25,7 @@ to you, and someone can really steal them.
 ## 3. Map
 
 - World: **1920 × 1280 px**, tile size **32 px** → 60 × 40 tile grid.
-- **Plaza** in the centre with the **conveyor belt** running left → right.
+- **Plaza** in the centre with the **conveyor belt** running from the middle to both ends.
 - **6 base slots** arranged around the plaza (3 top, 3 bottom). Rooms with fewer players
   leave the extra bases empty (greyed out, not enterable).
 - Each base: 8 × 6 tiles, walls 1 tile thick, **one door** facing the plaza (2 tiles wide).
@@ -50,7 +50,9 @@ Controls: WASD / arrows to move, **E** = interact (buy / grab / place), **Space*
 
 ## 5. Conveyor and buying
 
-- A new creature spawns on the belt every **3 s**; it rides the belt for **15 s** then falls off.
+- A new creature spawns in the **middle** of the belt every **3 s**, moving right and left in
+  turn. It takes **7.5 s** to reach the end and fall off (the full belt is a **15 s** ride).
+  Spawning in the middle keeps the seats fairer (`sim/report.md` §6).
 - Up to **5** creatures visible on the belt at once.
 - Each spawn's **species** is weighted random; **rarity** and **mutation** come from VRF.
 - Price tag shown above the creature. Walk up, press **E** → if cash ≥ price, you're now

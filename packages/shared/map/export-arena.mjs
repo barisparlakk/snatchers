@@ -391,8 +391,8 @@ export function buildArenaFromTiled(tmj) {
     Array.isArray(beltObj.polyline) && beltObj.polyline.length >= 2,
     "belt_path must have a polyline with at least 2 waypoints",
   );
-  const direction = getProp(beltObj, "direction") ?? "left-to-right";
-  assert(direction === "left-to-right", `Expected belt direction "left-to-right", got "${direction}"`);
+  const direction = getProp(beltObj, "direction") ?? "center-out";
+  assert(direction === "center-out", `Expected belt direction "center-out", got "${direction}"`);
 
   const waypointsPx = beltObj.polyline.map((pt) => ({
     x: Math.round(beltObj.x + pt.x),
@@ -402,7 +402,7 @@ export function buildArenaFromTiled(tmj) {
   const endPx = waypointsPx[waypointsPx.length - 1];
   assert(
     endPx.x > startPx.x && endPx.y === startPx.y,
-    `Conveyor belt must run strictly left-to-right horizontally (start=${JSON.stringify(startPx)}, end=${JSON.stringify(endPx)})`,
+    `Conveyor belt path must be drawn left to right horizontally (start=${JSON.stringify(startPx)}, end=${JSON.stringify(endPx)})`,
   );
 
   const beltTileRect = {
@@ -438,6 +438,10 @@ export function buildArenaFromTiled(tmj) {
     },
     startPx,
     endPx,
+    spawnPx: {
+      x: Math.round((startPx.x + endPx.x) / 2),
+      y: startPx.y,
+    },
     lengthPx: Math.round(lengthPx),
     waypointsPx,
   };
