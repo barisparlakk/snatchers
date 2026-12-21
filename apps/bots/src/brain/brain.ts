@@ -3,6 +3,7 @@ import {
   BANK_VALUE_RATE_PCT,
   BASE_SPEED_PX_PER_SEC,
   CARRYING_SPEED_PX_PER_SEC,
+  CLIENT_SEND_RATE_HZ,
   CONVEYOR_RIDE_DURATION_MS,
   INSURANCE_COST,
   RARITY_ID,
@@ -10,6 +11,7 @@ import {
   TAG_RANGE_PX,
   getMoveWindowSlots,
   isInsideBase,
+  isqrt,
   msToSlots,
   pruneMoveWindow,
   recordAcceptedMove,
@@ -33,9 +35,6 @@ import type {
   Rejection,
   WorldView,
 } from "./types.js";
-
-/** Interaction radius matching sim/engine.py (1.5 tiles = 48 px). */
-export const INTERACT_RANGE_PX = 48;
 
 /**
  * Single scoring-weight table per bot difficulty preset.
@@ -115,9 +114,19 @@ export const DIFFICULTY_PRESETS: Readonly<Record<BotDifficulty, DifficultyWeight
 
 const BELT_SPEED_PX_PER_SEC =
   ARENA_CONTRACT.belt.lengthPx / (CONVEYOR_RIDE_DURATION_MS / 1000);
+const MAX_REJECTIONS_BEFORE_ABANDON = 3;
+const ACTION_ABANDON_COOLDOWN_TICKS = 45;
+const MAX_PENDING_MOVES = 6;
+const ACTION_INFLIGHT_DEBOUNCE_TICKS = 5;
 
 function distPx(a: PointPx, b: PointPx): number {
   return Math.hypot(b.x - a.x, b.y - a.y);
+}
+
+function distSqPx(a: PointPx, b: PointPx): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  return dx * dx + dy * dy;
 }
 
 function getBaseView(view: WorldView, seat: number): BaseView | undefined {
@@ -134,9 +143,14 @@ function getPlayerView(view: WorldView, seat: number): PlayerView | undefined {
   return undefined;
 }
 
+function isPedestalFree(base: BaseView, idx: number): boolean {
+  const reservedMask = base.reservedPedestals ?? 0;
+  return base.pedestals[idx] === null && (reservedMask & (1 << idx)) === 0;
+}
+
 function firstFreePedestal(base: BaseView): number | null {
   for (let i = 0; i < base.pedestals.length; i += 1) {
-    if (base.pedestals[i] === null) {
+    if (isPedestalFree(base, i)) {
       return i;
     }
   }
@@ -193,10 +207,12 @@ function weakestPedestal(
   base: BaseView,
   remainingSec: number,
   horizonSec: number,
+  isBlocked?: (idx: number) => boolean,
 ): { readonly index: number; readonly value: number } {
   let bestIdx = -1;
   let lowestVal = Number.POSITIVE_INFINITY;
   for (let i = 0; i < base.pedestals.length; i += 1) {
+    if (isBlocked?.(i)) continue;
     const c = base.pedestals[i];
     if (c !== null && c !== undefined) {
       const val = creatureRoundValue(
@@ -276,7 +292,7 @@ function predictBeltIntercept(
 
   for (let iter = 0; iter < 2; iter += 1) {
     const d = approxRouteDistPx(from, { x: ix, y: iy }, fromBaseSeat, -1);
-    const effDist = Math.max(0, d - INTERACT_RANGE_PX * 0.7);
+    const effDist = Math.max(0, d - TAG_RANGE_PX * 0.65);
     travelSec = effDist / BASE_SPEED_PX_PER_SEC;
     if (travelSec >= timeLeftSec - 0.2) {
       return {
@@ -344,6 +360,50 @@ function estimateRaidSuccess(
   return 0.1;
 }
 
+function actionTargetKey(intent: BotIntent): string {
+  switch (intent.kind) {
+    case "buy":
+      return `buy:${intent.beltItemId}`;
+    case "grab":
+      return `grab:${intent.seat}:${intent.pedestalIdx}`;
+    case "place":
+      return `place:${intent.pedestalIdx}`;
+    case "deposit":
+      return "deposit";
+    case "tag":
+      return `tag:${intent.carrierSeat}`;
+    case "drop":
+      return "drop";
+    case "lockDoor":
+      return "lockDoor";
+    case "buyInsurance":
+      return `buyInsurance:${intent.pedestalIdx}`;
+    case "sellToBank":
+      return `sellToBank:${intent.pedestalIdx}`;
+    case "move":
+      return "move";
+    case "idle":
+      return "idle";
+  }
+}
+
+interface PendingMove {
+  readonly from: PointPx;
+  readonly to: PointPx;
+  readonly distPx: number;
+  readonly sentTick: number;
+  readonly slotOffset: number;
+}
+
+interface ActionRejectionRecord {
+  count: number;
+  lastTick: number;
+  /** Number of move ticks required before retrying this action after NotInRange. */
+  moveTicksRequired: number;
+  /** Tighter approach distance required before retrying after NotInRange. */
+  requiredRangePx: number;
+}
+
 type ActiveGoal =
   | { readonly kind: "none" }
   | { readonly kind: "shop_belt"; readonly beltItemId: number; readonly point: PointPx }
@@ -359,11 +419,17 @@ export function createBrain(opts: BrainOptions): BotBrain {
   const planner = createAStarPlanner(grid);
   const myArenaBase = ARENA_CONTRACT.bases[seat];
   if (!myArenaBase) {
-    throw new Error(`Invalid bot seat ${seat}; expected 0..${ARENA_CONTRACT.bases.length - 1}`);
+    throw new Error(
+      `Invalid bot seat ${seat}; expected 0..${ARENA_CONTRACT.bases.length - 1}`,
+    );
   }
   const myDoorCenter = doorCenterPx(seat);
   const myOuterThreshold = grid.baseOuterThresholdPx[seat]!;
   const myInnerThreshold = grid.baseInnerThresholdPx[seat]!;
+  const myPlazaDropPoint: PointPx = {
+    x: myOuterThreshold.x,
+    y: myOuterThreshold.y - myArenaBase.door.inwardNormal.y * 32,
+  };
 
   // Precompute deterministic patrol waypoints for Scout state.
   const beltYOffset = myArenaBase.side === "top" ? -64 : 64;
@@ -400,19 +466,28 @@ export function createBrain(opts: BrainOptions): BotBrain {
   let cachedBlockedMask = -1;
   let waypointIdx = 0;
 
-  // Rolling move history tracked internally when WorldView omits me.recentMoves
+  // Client-side move prediction (handles delayed views cleanly without move-rejection loops)
+  let pendingMoves: PendingMove[] = [];
   let internalRecentMoves: MoveWindowEntry[] = [];
   let moveBackoffTicks = 0;
-  let lastMoveFrom: PointPx | null = null;
+  let lastViewSlot = -1;
 
-  // Cooldowns & blacklists
+  // Optimistic in-flight debounce for discrete non-move actions (prevents stale-view duplicates)
+  let lastDispatchedActionKey: string | null = null;
+  let lastDispatchedActionTick = -1000;
+  let optimisticCarrying: boolean | null = null;
+  let optimisticCarryingUntilTick = -1;
+
+  // General per-(action, target) rejection tracking & cooldowns
+  const actionRejections = new Map<string, ActionRejectionRecord>();
+  const actionCooldownUntilTick = new Map<string, number>();
+
+  // Domain cooldowns & delivery recovery flags
   const raidCooldownUntilTick = new Int32Array(ARENA_CONTRACT.bases.length);
   const localLockedUntilTick = new Int32Array(ARENA_CONTRACT.bases.length);
-  const beltBlacklistUntilTick = new Map<number, number>();
-  let lockRejectCooldownUntil = 0;
-  let notInRangeStreak = 0;
   let forceSellAtKiosk = false;
-  let dropAfterFailedSell = false;
+  let forceDropCarried = false;
+  let needReCrossDoor = false;
 
   // Theft reaction tracking
   let trackedThiefSeat = -1;
@@ -422,9 +497,10 @@ export function createBrain(opts: BrainOptions): BotBrain {
   // Scripted guarantees tracking
   let hasRaidedHuman = false;
 
-  // Stuck watchdog
-  let progressAnchor: PointPx | null = null;
-  let ticksWithoutProgress = 0;
+  // Anti-confinement watchdog (prevents lingering in a small 48x48 box)
+  let confineAnchor: PointPx | null = null;
+  let confineTicks = 0;
+  let idleRunTicks = 0;
 
   const noise = (): number => {
     if (preset.scoringNoise <= 0) return 1;
@@ -436,6 +512,96 @@ export function createBrain(opts: BrainOptions): BotBrain {
     cachedGoalPx = null;
     cachedBlockedMask = -1;
     waypointIdx = 0;
+  };
+
+  const isActionOnCooldown = (key: string): boolean => {
+    const until = actionCooldownUntilTick.get(key);
+    return until !== undefined && tickCount < until;
+  };
+
+  const getRequiredRangePx = (key: string, defaultRangePx = TAG_RANGE_PX): number => {
+    const rec = actionRejections.get(key);
+    if (!rec || tickCount - rec.lastTick > 45) {
+      return defaultRangePx;
+    }
+    return Math.min(defaultRangePx, rec.requiredRangePx);
+  };
+
+  const mustMoveBeforeAction = (key: string): boolean => {
+    const rec = actionRejections.get(key);
+    if (!rec || tickCount - rec.lastTick > 45) {
+      return false;
+    }
+    return rec.moveTicksRequired > 0;
+  };
+
+  const decrementMoveRequirementForActions = (): void => {
+    for (const rec of actionRejections.values()) {
+      if (rec.moveTicksRequired > 0) {
+        rec.moveTicksRequired -= 1;
+      }
+    }
+  };
+
+  const isActionInFlightDebounced = (key: string): boolean => {
+    return (
+      lastDispatchedActionKey === key &&
+      tickCount - lastDispatchedActionTick < ACTION_INFLIGHT_DEBOUNCE_TICKS
+    );
+  };
+
+  const dispatchAction = (intent: BotIntent): BotIntent => {
+    const key = actionTargetKey(intent);
+    lastDispatchedActionKey = key;
+    lastDispatchedActionTick = tickCount;
+    if (intent.kind === "buy" || intent.kind === "grab") {
+      optimisticCarrying = true;
+      optimisticCarryingUntilTick = tickCount + ACTION_INFLIGHT_DEBOUNCE_TICKS;
+    } else if (
+      intent.kind === "place" ||
+      intent.kind === "deposit" ||
+      intent.kind === "drop"
+    ) {
+      optimisticCarrying = false;
+      optimisticCarryingUntilTick = tickCount + ACTION_INFLIGHT_DEBOUNCE_TICKS;
+    } else if (intent.kind === "lockDoor") {
+      // Door lock lasts 30s; prevent stale-view duplicate lockDoor calls
+      actionCooldownUntilTick.set(key, tickCount + 12);
+    }
+    return intent;
+  };
+
+  const reconcilePrediction = (view: WorldView): PointPx => {
+    const authPos = view.me.position;
+    if (pendingMoves.length === 0) {
+      return authPos;
+    }
+
+    // Drop stale pending moves if too old or if view caught up to any pending move's endpoint
+    for (let i = pendingMoves.length - 1; i >= 0; i -= 1) {
+      const m = pendingMoves[i]!;
+      if (m.to.x === authPos.x && m.to.y === authPos.y) {
+        pendingMoves = pendingMoves.slice(i + 1);
+        return pendingMoves.length > 0
+          ? pendingMoves[pendingMoves.length - 1]!.to
+          : authPos;
+      }
+    }
+
+    // If authPos still matches the start of pendingMoves[0] and queue is short, keep prediction
+    const oldest = pendingMoves[0]!;
+    if (
+      oldest.from.x === authPos.x &&
+      oldest.from.y === authPos.y &&
+      pendingMoves.length <= MAX_PENDING_MOVES &&
+      tickCount - oldest.sentTick <= MAX_PENDING_MOVES + 2
+    ) {
+      return pendingMoves[pendingMoves.length - 1]!.to;
+    }
+
+    // Diverged (teleport / missed echo / external snap) -> snap back to authoritative position
+    pendingMoves = [];
+    return authPos;
   };
 
   const computeBlockedBasesMask = (view: WorldView): number => {
@@ -452,14 +618,28 @@ export function createBrain(opts: BrainOptions): BotBrain {
     return mask;
   };
 
-  const getRecentMoves = (view: WorldView): readonly MoveWindowEntry[] => {
-    if (view.me.recentMoves !== undefined) {
-      return view.me.recentMoves;
-    }
+  const getEffectiveRecentMoves = (
+    view: WorldView,
+    effectiveSlot: number,
+  ): readonly MoveWindowEntry[] => {
     const windowSlots = getMoveWindowSlots(view.msPerSlot);
+    if (view.me.recentMoves !== undefined) {
+      const base = pruneMoveWindow(view.me.recentMoves, effectiveSlot, windowSlots);
+      if (pendingMoves.length === 0) {
+        return base;
+      }
+      const combined = base.slice();
+      for (const pm of pendingMoves) {
+        combined.push({
+          slot: view.slot + pm.slotOffset,
+          distPx: pm.distPx,
+        });
+      }
+      return pruneMoveWindow(combined, effectiveSlot, windowSlots);
+    }
     internalRecentMoves = pruneMoveWindow(
       internalRecentMoves,
-      view.slot,
+      effectiveSlot,
       windowSlots,
     );
     return internalRecentMoves;
@@ -467,14 +647,15 @@ export function createBrain(opts: BrainOptions): BotBrain {
 
   const emitSteeredMove = (
     view: WorldView,
+    from: PointPx,
     targetPx: PointPx,
+    effectiveCarrying: boolean,
   ): BotIntent => {
     if (moveBackoffTicks > 0) {
       moveBackoffTicks -= 1;
       return { kind: "idle" };
     }
 
-    const from = view.me.position;
     const blockedMask = computeBlockedBasesMask(view);
     const goalMoved =
       cachedGoalPx === null || distPx(cachedGoalPx, targetPx) > 40;
@@ -494,7 +675,6 @@ export function createBrain(opts: BrainOptions): BotBrain {
       cachedBlockedMask = blockedMask;
       waypointIdx = 0;
       if (cachedPath && cachedPath.waypoints.length > 1) {
-        // Skip waypoint 0 if we're already at/very near the start tile center
         if (distPx(from, cachedPath.waypoints[0]!) <= 20) {
           waypointIdx = 1;
         }
@@ -502,7 +682,6 @@ export function createBrain(opts: BrainOptions): BotBrain {
     }
 
     if (!cachedPath) {
-      // Unreachable via A* (e.g. target locked) — invalidate goal and wait 1 tick to re-evaluate
       goal = { kind: "none" };
       rethinkAtTick = tickCount;
       state = "Idle";
@@ -515,11 +694,11 @@ export function createBrain(opts: BrainOptions): BotBrain {
     ) {
       waypointIdx += 1;
     }
+
     let nextWaypoint: PointPx;
     if (waypointIdx < cachedPath.waypoints.length - 1) {
       nextWaypoint = cachedPath.waypoints[waypointIdx]!;
     } else {
-      // At final tile: steer directly to exact target px if close enough, else tile center
       const finalCenter = cachedPath.waypoints[cachedPath.waypoints.length - 1]!;
       nextWaypoint =
         distPx(from, finalCenter) <= 28 || distPx(from, targetPx) <= 44
@@ -527,53 +706,67 @@ export function createBrain(opts: BrainOptions): BotBrain {
           : finalCenter;
     }
 
-    const recentMoves = getRecentMoves(view);
-    const ctx = buildMoveValidationContext(view, recentMoves);
-    const steer = steerToward(from, nextWaypoint, ctx);
+    const slotsPerTick = Math.max(
+      1,
+      Math.round(1000 / CLIENT_SEND_RATE_HZ / view.msPerSlot),
+    );
+    const effectiveSlot = view.slot + pendingMoves.length * slotsPerTick;
+    const recentMoves = getEffectiveRecentMoves(view, effectiveSlot);
+    const baseCtx = buildMoveValidationContext(view, recentMoves);
+    const ctx = {
+      ...baseCtx,
+      carrying: effectiveCarrying,
+      nowSlot: effectiveSlot,
+      rateLimit: baseCtx.rateLimit
+        ? { ...baseCtx.rateLimit, nowSlot: effectiveSlot }
+        : undefined,
+    };
 
-    if (steer.kind === "move") {
-      if (steer.needsRepath) {
-        clearPath();
-      }
+    const recordMoveIntent = (to: PointPx): BotIntent => {
+      const dx = to.x - from.x;
+      const dy = to.y - from.y;
+      const stepDist = isqrt(dx * dx + dy * dy);
+      pendingMoves.push({
+        from,
+        to,
+        distPx: stepDist,
+        sentTick: tickCount,
+        slotOffset: (pendingMoves.length + 1) * slotsPerTick,
+      });
       if (view.me.recentMoves === undefined) {
         const windowSlots = getMoveWindowSlots(view.msPerSlot);
         internalRecentMoves = recordAcceptedMove(
           internalRecentMoves,
-          view.slot,
+          effectiveSlot,
           from,
-          steer.to,
+          to,
           windowSlots,
         );
       }
-      lastMoveFrom = from;
-      return { kind: "move", to: steer.to };
+      decrementMoveRequirementForActions();
+      return { kind: "move", to };
+    };
+
+    const steer = steerToward(from, nextWaypoint, ctx);
+    if (steer.kind === "move") {
+      if (steer.needsRepath) {
+        clearPath();
+      }
+      return recordMoveIntent(steer.to);
     }
 
     if (steer.kind === "arrived") {
-      if (cachedPath && waypointIdx < cachedPath.waypoints.length - 1) {
+      if (waypointIdx < cachedPath.waypoints.length - 1) {
         waypointIdx += 1;
         const retry = steerToward(from, cachedPath.waypoints[waypointIdx]!, ctx);
         if (retry.kind === "move") {
-          if (view.me.recentMoves === undefined) {
-            const windowSlots = getMoveWindowSlots(view.msPerSlot);
-            internalRecentMoves = recordAcceptedMove(
-              internalRecentMoves,
-              view.slot,
-              from,
-              retry.to,
-              windowSlots,
-            );
-          }
-          lastMoveFrom = from;
-          return { kind: "move", to: retry.to };
+          return recordMoveIntent(retry.to);
         }
       }
-      // Arrived at target without needing movement
       rethinkAtTick = tickCount;
       return { kind: "idle" };
     }
 
-    // Blocked
     if (steer.reason === "TooFast") {
       moveBackoffTicks = 1;
       return { kind: "idle" };
@@ -597,12 +790,13 @@ export function createBrain(opts: BrainOptions): BotBrain {
 
   const evaluateLockIntent = (
     view: WorldView,
+    myPos: PointPx,
     myBase: BaseView,
     remainingSec: number,
   ): number => {
     if (
       view.slot < myBase.lockReadySlot ||
-      tickCount < lockRejectCooldownUntil ||
+      isActionOnCooldown("lockDoor") ||
       occupiedCount(myBase) === 0
     ) {
       return 0;
@@ -623,7 +817,7 @@ export function createBrain(opts: BrainOptions): BotBrain {
       return 1000 * preset.lockWeight;
     }
 
-    const awayFromHome = !isInsideBase(view.me.position, myArenaBase);
+    const awayFromHome = !isInsideBase(myPos, myArenaBase);
     if (awayFromHome && myBv >= preset.lockMinBankValue && remainingSec > 20) {
       return 500 * preset.lockWeight;
     }
@@ -648,16 +842,19 @@ export function createBrain(opts: BrainOptions): BotBrain {
 
   const chooseNonCarryingGoal = (
     view: WorldView,
+    myPos: PointPx,
     myBase: BaseView,
     remainingSec: number,
     elapsedMs: number,
   ): { readonly nextState: BrainState; readonly nextGoal: ActiveGoal } => {
     const me = view.me;
-    const fromBase = baseContainingPoint(me.position);
+    const fromBase = baseContainingPoint(myPos);
     const hasFreeSlot = firstFreePedestal(myBase) !== null;
     const weakest = hasFreeSlot
       ? { index: -1, value: 0 }
-      : weakestPedestal(myBase, remainingSec, preset.valueHorizonSec);
+      : weakestPedestal(myBase, remainingSec, preset.valueHorizonSec, (idx) =>
+          isActionOnCooldown(`sellToBank:${idx}`),
+        );
     const myIncome = totalIncomePerSec(myBase);
     const myOcc = occupiedCount(myBase);
 
@@ -671,11 +868,11 @@ export function createBrain(opts: BrainOptions): BotBrain {
 
     // 1. Evaluate Defend
     const thief = findActiveThiefOfMine(view);
-    if (thief) {
+    if (thief && !isActionOnCooldown(`tag:${thief.seat}`)) {
       const isHumanThief = !thief.isBot;
       const mustChaseHuman = Boolean(guarantees?.chaseHumanThief && isHumanThief);
       if (mustChaseHuman || tickCount >= theftReactTick) {
-        const dToThief = distPx(me.position, thief.position);
+        const dToThief = distPx(myPos, thief.position);
         const thiefDoor = doorCenterPx(thief.seat);
         const thiefToHomeSec =
           distPx(thief.position, thiefDoor) / CARRYING_SPEED_PX_PER_SEC;
@@ -704,12 +901,11 @@ export function createBrain(opts: BrainOptions): BotBrain {
 
     // 2. Evaluate Shop (conveyor belt items)
     for (const item of view.belt) {
-      const blUntil = beltBlacklistUntilTick.get(item.id);
-      if (blUntil !== undefined && tickCount < blUntil) {
+      if (isActionOnCooldown(`buy:${item.id}`)) {
         continue;
       }
       const intercept = predictBeltIntercept(
-        me.position,
+        myPos,
         fromBase,
         item,
         view.slot,
@@ -719,7 +915,12 @@ export function createBrain(opts: BrainOptions): BotBrain {
       if (!intercept.reachable) {
         continue;
       }
-      if (me.cash + myIncome * intercept.travelSec < item.price) {
+      // Require cash to be sufficient on arrival (avoid camping near belt waiting for income)
+      const projectedCash = me.cash + myIncome * intercept.travelSec;
+      if (projectedCash < item.price) {
+        continue;
+      }
+      if (intercept.travelSec < 0.3 && me.cash < item.price) {
         continue;
       }
       const carryDist = approxRouteDistPx(intercept.point, myDoorCenter, -1, seat);
@@ -741,7 +942,6 @@ export function createBrain(opts: BrainOptions): BotBrain {
         : rawVal - weakest.value * preset.sellUpgradeMargin - item.price;
       const extraSec = hasFreeSlot ? 0 : 2.0;
 
-      // Early game: always allow buying a first creature to kickstart income
       if (netVal <= 0 && myOcc === 0 && hasFreeSlot) {
         netVal = Math.max(stats.bankValue * 0.6, 10);
       }
@@ -777,16 +977,21 @@ export function createBrain(opts: BrainOptions): BotBrain {
       remainingSec > 30 &&
       me.cash >= INSURANCE_COST + preset.insureCashBuffer &&
       myOcc > 0 &&
-      (isInsideBase(me.position, myArenaBase) ||
-        distPx(me.position, myDoorCenter) < 180)
+      (isInsideBase(myPos, myArenaBase) || distPx(myPos, myDoorCenter) < 180)
     ) {
       let bestInsIdx = -1;
       let bestInsBv = 0;
       const minBv = INSURANCE_COST * preset.insureRatio;
       for (let pi = 0; pi < myBase.pedestals.length; pi += 1) {
+        if (isActionOnCooldown(`buyInsurance:${pi}`)) continue;
         const c = myBase.pedestals[pi];
         const insuredUntil = myBase.insuredUntilSlot[pi] ?? 0;
-        if (c !== null && c !== undefined && view.slot >= insuredUntil && c.bankValue >= minBv) {
+        if (
+          c !== null &&
+          c !== undefined &&
+          view.slot >= insuredUntil &&
+          c.bankValue >= minBv
+        ) {
           if (c.bankValue > bestInsBv) {
             bestInsBv = c.bankValue;
             bestInsIdx = pi;
@@ -828,6 +1033,7 @@ export function createBrain(opts: BrainOptions): BotBrain {
       let topPedIdx = -1;
       let topVal = 0;
       for (let pi = 0; pi < rBase.pedestals.length; pi += 1) {
+        if (isActionOnCooldown(`grab:${rBase.seat}:${pi}`)) continue;
         const c: CreatureView | null | undefined = rBase.pedestals[pi];
         if (!c) continue;
         let val = creatureRoundValue(
@@ -850,7 +1056,7 @@ export function createBrain(opts: BrainOptions): BotBrain {
 
       const pedPx = rArenaBase.pedestals[topPedIdx]!.px;
       const approachDist = approxRouteDistPx(
-        me.position,
+        myPos,
         pedPx,
         fromBase,
         rBase.seat,
@@ -896,7 +1102,6 @@ export function createBrain(opts: BrainOptions): BotBrain {
       }
 
       const failPenalty = (1 - estSuccess) * (approachSec + 1.5) * 1.5;
-      // Lock timing bonus if a rival's lock recently expired
       const slotsSinceUnlock = view.slot - rBase.lockUntilSlot;
       const recentlyUnlockedBonus =
         preset.timesLocks &&
@@ -907,7 +1112,10 @@ export function createBrain(opts: BrainOptions): BotBrain {
           : 1.0;
 
       let raidScore =
-        ((Math.max(estSuccess, 0.2) * Math.max(netGain, 20) * preset.aggression * recentlyUnlockedBonus) /
+        ((Math.max(estSuccess, 0.2) *
+          Math.max(netGain, 20) *
+          preset.aggression *
+          recentlyUnlockedBonus) /
           (approachSec + carrySec + failPenalty + 2.2)) *
         noise();
 
@@ -926,19 +1134,19 @@ export function createBrain(opts: BrainOptions): BotBrain {
       }
     }
 
-    // 4. Evaluate Lock-Timing Scout (staging outside a rival door whose lock is about to expire)
-    if (preset.timesLocks) {
+    // 4. Evaluate Lock-Timing Scout (staging outside a rival door whose lock drops soon)
+    if (preset.timesLocks && confineTicks < 60) {
       for (const rBase of view.bases) {
         if (rBase.seat === seat || rBase.active === false) continue;
         if (view.slot >= rBase.lockUntilSlot || occupiedCount(rBase) === 0) continue;
         const lockRemSec = ((rBase.lockUntilSlot - view.slot) * view.msPerSlot) / 1000;
-        if (lockRemSec > 0 && lockRemSec <= 8.0) {
+        if (lockRemSec > 0 && lockRemSec <= 6.0) {
           const rBv = totalBankValue(rBase);
           const stagePt = grid.baseOuterThresholdPx[rBase.seat]!;
           const travelSec =
-            approxRouteDistPx(me.position, stagePt, fromBase, -1) /
+            approxRouteDistPx(myPos, stagePt, fromBase, -1) /
             BASE_SPEED_PX_PER_SEC;
-          if (rBv >= 35 && travelSec <= lockRemSec + 3.0) {
+          if (rBv >= 35 && travelSec <= lockRemSec + 2.0) {
             const scoutScore =
               ((rBv * 0.45 * preset.scoutWeight) / (travelSec + lockRemSec + 3.0)) *
               noise();
@@ -956,12 +1164,17 @@ export function createBrain(opts: BrainOptions): BotBrain {
       }
     }
 
-    // 5. Fallback: Scout patrol or Easy Idle hesitation
+    // 5. Fallback: Scout patrol or brief Easy idle hesitation (capped so bots never linger)
     if (bestScore <= 0) {
-      if (preset.idleChance > 0 && rng() < preset.idleChance) {
+      if (preset.idleChance > 0 && idleRunTicks < 15 && rng() < preset.idleChance) {
         return { nextState: "Idle", nextGoal: { kind: "none" } };
       }
-      const pt = patrolPoints[patrolIdx % patrolPoints.length]!;
+      // Ensure patrol target is far enough away from current position so we actually relocate
+      let pt = patrolPoints[patrolIdx % patrolPoints.length]!;
+      if (distPx(myPos, pt) < 72) {
+        patrolIdx = (patrolIdx + 1) % patrolPoints.length;
+        pt = patrolPoints[patrolIdx % patrolPoints.length]!;
+      }
       return {
         nextState: "Scout",
         nextGoal: { kind: "scout", point: pt, watchingSeat: -1 },
@@ -978,6 +1191,23 @@ export function createBrain(opts: BrainOptions): BotBrain {
     if (!myBase) {
       state = "Idle";
       return { kind: "idle" };
+    }
+
+    const myPos = reconcilePrediction(view);
+
+    // Clear optimistic carrying once view reflects it or debounce window expires
+    const viewCarrying = me.carrying !== null;
+    if (
+      optimisticCarrying !== null &&
+      (optimisticCarrying === viewCarrying || tickCount >= optimisticCarryingUntilTick)
+    ) {
+      optimisticCarrying = null;
+    }
+    const effectiveCarrying = optimisticCarrying ?? viewCarrying;
+
+    // Reset lastDispatchedActionKey when view slot advances past debounce or carry state flips
+    if (view.slot !== lastViewSlot) {
+      lastViewSlot = view.slot;
     }
 
     const roundStartSlot =
@@ -1024,60 +1254,81 @@ export function createBrain(opts: BrainOptions): BotBrain {
     if (view.slot < me.stunnedUntilSlot) {
       state = "Idle";
       clearPath();
-      progressAnchor = me.position;
-      ticksWithoutProgress = 0;
+      pendingMoves = [];
+      confineAnchor = myPos;
+      confineTicks = 0;
+      idleRunTicks = 0;
       return { kind: "idle" };
     }
 
-    // Stuck watchdog while actively moving
-    if (progressAnchor === null || state === "Idle") {
-      progressAnchor = me.position;
-      ticksWithoutProgress = 0;
+    // Anti-confinement watchdog (counts idle ticks too, matching the 48x48 box progress check)
+    if (confineAnchor === null) {
+      confineAnchor = myPos;
+      confineTicks = 1;
     } else if (
-      Math.abs(me.position.x - progressAnchor.x) <= 2 &&
-      Math.abs(me.position.y - progressAnchor.y) <= 2
+      Math.abs(myPos.x - confineAnchor.x) <= 24 &&
+      Math.abs(myPos.y - confineAnchor.y) <= 24
     ) {
-      ticksWithoutProgress += 1;
-      if (ticksWithoutProgress >= 14) {
-        // Unstick by invalidating path, blacklisting current target briefly, and switching patrol
+      confineTicks += 1;
+      if (confineTicks >= 45) {
+        // Confined inside ~48x48 box for 4.5s -> force a patrol relocation / target switch
         clearPath();
         if (goal.kind === "shop_belt") {
-          beltBlacklistUntilTick.set(goal.beltItemId, tickCount + 25);
+          actionCooldownUntilTick.set(`buy:${goal.beltItemId}`, tickCount + 30);
         } else if (goal.kind === "raid") {
-          raidCooldownUntilTick[goal.targetSeat] = tickCount + 25;
+          raidCooldownUntilTick[goal.targetSeat] = tickCount + 30;
         }
-        goal = { kind: "none" };
         patrolIdx = (patrolIdx + 1) % patrolPoints.length;
-        rethinkAtTick = tickCount;
-        ticksWithoutProgress = 0;
-        progressAnchor = me.position;
+        if (me.carrying === null) {
+          const nextPt = patrolPoints[patrolIdx]!;
+          state = "Scout";
+          goal = { kind: "scout", point: nextPt, watchingSeat: -1 };
+          rethinkAtTick = tickCount + 12;
+          confineAnchor = myPos;
+          confineTicks = 0;
+          idleRunTicks = 0;
+          return emitSteeredMove(view, myPos, nextPt, effectiveCarrying);
+        }
+        confineAnchor = myPos;
+        confineTicks = 0;
       }
     } else {
-      progressAnchor = me.position;
-      ticksWithoutProgress = 0;
+      confineAnchor = myPos;
+      confineTicks = 1;
     }
 
-    // Instant opportunistic tag if thief of our creature is within TAG_RANGE_PX
+    // Instant opportunistic tag if thief of our creature is within tag range
     if (activeThief) {
+      const tagKey = `tag:${activeThief.seat}`;
       const instantHuman = Boolean(
         guarantees?.chaseHumanThief && !activeThief.isBot,
       );
+      const tagRange = getRequiredRangePx(tagKey, TAG_RANGE_PX);
       if (
+        !isActionOnCooldown(tagKey) &&
+        !isActionInFlightDebounced(tagKey) &&
+        !mustMoveBeforeAction(tagKey) &&
         (instantHuman || tickCount >= theftReactTick) &&
-        distPx(me.position, activeThief.position) <= TAG_RANGE_PX
+        distSqPx(myPos, activeThief.position) <= tagRange * tagRange
       ) {
         state = "Defend";
-        return { kind: "tag", carrierSeat: activeThief.seat };
+        idleRunTicks = 0;
+        return dispatchAction({ kind: "tag", carrierSeat: activeThief.seat });
       }
     }
 
     // Remote door lock check (1-tick action; skip if right on own threshold about to deposit)
-    const lockScore = evaluateLockIntent(view, myBase, remainingSec);
+    const lockScore = evaluateLockIntent(view, myPos, myBase, remainingSec);
     const aboutToDeposit =
-      me.carrying !== null && distPx(me.position, myDoorCenter) <= 96;
-    if (lockScore > 0 && !aboutToDeposit) {
+      me.carrying !== null && distPx(myPos, myDoorCenter) <= 96;
+    if (
+      lockScore > 0 &&
+      !aboutToDeposit &&
+      !isActionInFlightDebounced("lockDoor")
+    ) {
       state = "Lock";
-      return { kind: "lockDoor" };
+      idleRunTicks = 0;
+      return dispatchAction({ kind: "lockDoor" });
     }
 
     // Carrying -> Deliver (bought) or Escape (stolen)
@@ -1085,28 +1336,93 @@ export function createBrain(opts: BrainOptions): BotBrain {
       const isStolen = me.carrying.kind === "stolen";
       state = isStolen ? "Escape" : "Deliver";
       goal = { kind: "none" };
+      idleRunTicks = 0;
+
+      // If we just emitted place/deposit/drop and are waiting for delayed view echo, avoid duplicate tx
+      if (optimisticCarrying === false) {
+        return { kind: "idle" };
+      }
+
+      // If we got DepositCrossingRequired, step outside own base first to re-cross door inward
+      if (needReCrossDoor) {
+        if (!isInsideBase(myPos, myArenaBase)) {
+          needReCrossDoor = false;
+        } else {
+          return emitSteeredMove(view, myPos, myOuterThreshold, true);
+        }
+      }
+
+      // If we decided (or were forced) to drop, we MUST be outside every base first (drop.rs)
+      const tryDropOutsideBases = (): BotIntent => {
+        const insideBaseIdx = baseContainingPoint(myPos);
+        if (insideBaseIdx >= 0) {
+          const exitTarget =
+            insideBaseIdx === seat
+              ? myPlazaDropPoint
+              : grid.baseOuterThresholdPx[insideBaseIdx]!;
+          return emitSteeredMove(view, myPos, exitTarget, true);
+        }
+        if (mustMoveBeforeAction("drop")) {
+          // Move further toward plaza center before retrying drop
+          return emitSteeredMove(
+            view,
+            myPos,
+            { x: myOuterThreshold.x, y: ARENA_CONTRACT.belt.startPx.y },
+            true,
+          );
+        }
+        forceSellAtKiosk = false;
+        forceDropCarried = false;
+        return dispatchAction({ kind: "drop" });
+      };
+
+      if (forceDropCarried) {
+        return tryDropOutsideBases();
+      }
 
       const freeSlot = forceSellAtKiosk ? null : firstFreePedestal(myBase);
       if (freeSlot !== null) {
-        dropAfterFailedSell = false;
         if (isStolen) {
-          if (isInsideBase(me.position, myArenaBase)) {
-            return { kind: "deposit" };
+          const depKey = "deposit";
+          if (
+            isInsideBase(myPos, myArenaBase) &&
+            !isActionOnCooldown(depKey) &&
+            !mustMoveBeforeAction(depKey)
+          ) {
+            if (
+              me.depositCrossingCreatureId !== undefined &&
+              me.depositCrossingCreatureId !== me.carrying.creatureId
+            ) {
+              needReCrossDoor = true;
+              return emitSteeredMove(view, myPos, myOuterThreshold, true);
+            }
+            return dispatchAction({ kind: "deposit" });
           }
-          return emitSteeredMove(view, myInnerThreshold);
+          return emitSteeredMove(view, myPos, myInnerThreshold, true);
         }
+
+        // Bought creature -> place on free non-reserved pedestal inside own base
+        const placeKey = `place:${freeSlot}`;
         const pedPx = myArenaBase.pedestals[freeSlot]!.px;
+        const placeRange = getRequiredRangePx(placeKey, TAG_RANGE_PX);
         if (
-          isInsideBase(me.position, myArenaBase) &&
-          distPx(me.position, pedPx) <= INTERACT_RANGE_PX
+          isInsideBase(myPos, myArenaBase) &&
+          distSqPx(myPos, pedPx) <= placeRange * placeRange &&
+          !isActionOnCooldown(placeKey) &&
+          !mustMoveBeforeAction(placeKey)
         ) {
-          return { kind: "place", pedestalIdx: freeSlot };
+          return dispatchAction({ kind: "place", pedestalIdx: freeSlot });
         }
-        return emitSteeredMove(view, pedPx);
+        return emitSteeredMove(view, myPos, pedPx, true);
       }
 
-      // All pedestals full (or forced to sell after NoFreePedestal): sell weakest at kiosk if upgrade
-      const weakest = weakestPedestal(myBase, remainingSec, preset.valueHorizonSec);
+      // All non-reserved pedestals full (or forced to sell): sell weakest at kiosk if upgrade
+      const weakest = weakestPedestal(
+        myBase,
+        remainingSec,
+        preset.valueHorizonSec,
+        (idx) => isActionOnCooldown(`sellToBank:${idx}`),
+      );
       const carriedBv =
         me.carrying.bankValue ??
         (me.carrying.price !== undefined
@@ -1121,29 +1437,37 @@ export function createBrain(opts: BrainOptions): BotBrain {
       );
 
       if (
-        !dropAfterFailedSell &&
         weakest.index >= 0 &&
         carriedVal > weakest.value * preset.sellUpgradeMargin
       ) {
+        const sellKey = `sellToBank:${weakest.index}`;
         const kioskPx = myArenaBase.kiosk;
+        const sellRange = getRequiredRangePx(sellKey, TAG_RANGE_PX);
         if (
-          isInsideBase(me.position, myArenaBase) &&
-          distPx(me.position, kioskPx) <= INTERACT_RANGE_PX
+          isInsideBase(myPos, myArenaBase) &&
+          distSqPx(myPos, kioskPx) <= sellRange * sellRange &&
+          !isActionOnCooldown(sellKey) &&
+          !isActionInFlightDebounced(sellKey) &&
+          !mustMoveBeforeAction(sellKey)
         ) {
           forceSellAtKiosk = false;
-          return { kind: "sellToBank", pedestalIdx: weakest.index };
+          return dispatchAction({ kind: "sellToBank", pedestalIdx: weakest.index });
         }
-        return emitSteeredMove(view, kioskPx);
+        return emitSteeredMove(view, myPos, kioskPx, true);
       }
 
-      forceSellAtKiosk = false;
-      dropAfterFailedSell = false;
-      return { kind: "drop" };
+      return tryDropOutsideBases();
     }
 
     // Not carrying: reset delivery-only flags
     forceSellAtKiosk = false;
-    dropAfterFailedSell = false;
+    forceDropCarried = false;
+    needReCrossDoor = false;
+
+    // If we just emitted buy/grab and are waiting for delayed view echo, avoid duplicate tx
+    if (optimisticCarrying === true) {
+      return { kind: "idle" };
+    }
 
     // Decide whether to keep current committed goal or run full utility evaluation
     let shouldRethink = tickCount >= rethinkAtTick || goal.kind === "none";
@@ -1152,6 +1476,7 @@ export function createBrain(opts: BrainOptions): BotBrain {
     if (
       activeThief &&
       goal.kind !== "defend" &&
+      !isActionOnCooldown(`tag:${activeThief.seat}`) &&
       (tickCount >= theftReactTick ||
         Boolean(guarantees?.chaseHumanThief && !activeThief.isBot))
     ) {
@@ -1167,20 +1492,30 @@ export function createBrain(opts: BrainOptions): BotBrain {
           !carrier.active ||
           !carrier.carrying ||
           carrier.carrying.kind !== "stolen" ||
-          carrier.carrying.originalOwnerSeat !== seat
+          carrier.carrying.originalOwnerSeat !== seat ||
+          isActionOnCooldown(`tag:${goal.carrierSeat}`)
         ) {
           shouldRethink = true;
         }
       } else if (goal.kind === "shop_belt") {
         const targetId = goal.beltItemId;
         const item = view.belt.find((b) => b.id === targetId);
-        if (!item || me.cash + totalIncomePerSec(myBase) * 2.5 < item.price) {
+        if (
+          !item ||
+          isActionOnCooldown(`buy:${targetId}`) ||
+          me.cash + totalIncomePerSec(myBase) * 2.5 < item.price
+        ) {
           shouldRethink = true;
         }
       } else if (goal.kind === "shop_insure") {
         const c = myBase.pedestals[goal.pedestalIdx];
         const insUntil = myBase.insuredUntilSlot[goal.pedestalIdx] ?? 0;
-        if (!c || view.slot < insUntil || me.cash < INSURANCE_COST) {
+        if (
+          !c ||
+          view.slot < insUntil ||
+          me.cash < INSURANCE_COST ||
+          isActionOnCooldown(`buyInsurance:${goal.pedestalIdx}`)
+        ) {
           shouldRethink = true;
         }
       } else if (goal.kind === "raid") {
@@ -1190,17 +1525,23 @@ export function createBrain(opts: BrainOptions): BotBrain {
           rBase.active === false ||
           view.slot < rBase.lockUntilSlot ||
           rBase.pedestals[goal.pedestalIdx] === null ||
-          rBase.pedestals[goal.pedestalIdx] === undefined
+          rBase.pedestals[goal.pedestalIdx] === undefined ||
+          isActionOnCooldown(`grab:${goal.targetSeat}:${goal.pedestalIdx}`)
         ) {
           shouldRethink = true;
         }
       } else if (goal.kind === "scout") {
         if (goal.watchingSeat >= 0) {
           const rBase = getBaseView(view, goal.watchingSeat);
-          if (!rBase || view.slot >= rBase.lockUntilSlot || occupiedCount(rBase) === 0) {
+          if (
+            !rBase ||
+            view.slot >= rBase.lockUntilSlot ||
+            occupiedCount(rBase) === 0 ||
+            confineTicks >= 40
+          ) {
             shouldRethink = true;
           }
-        } else if (distPx(me.position, goal.point) <= 36) {
+        } else if (distPx(myPos, goal.point) <= 36) {
           patrolIdx = (patrolIdx + 1) % patrolPoints.length;
           shouldRethink = true;
         }
@@ -1208,18 +1549,25 @@ export function createBrain(opts: BrainOptions): BotBrain {
     }
 
     if (shouldRethink) {
-      const decision = chooseNonCarryingGoal(view, myBase, remainingSec, elapsedMs);
+      const decision = chooseNonCarryingGoal(
+        view,
+        myPos,
+        myBase,
+        remainingSec,
+        elapsedMs,
+      );
       state = decision.nextState;
       goal = decision.nextGoal;
       rethinkAtTick = tickCount + preset.rethinkIntervalTicks;
-      notInRangeStreak = 0;
     }
 
     // Execute chosen non-carrying goal
     if (state === "Idle" || goal.kind === "none") {
       state = "Idle";
+      idleRunTicks += 1;
       return { kind: "idle" };
     }
+    idleRunTicks = 0;
 
     if (goal.kind === "defend") {
       state = "Defend";
@@ -1229,11 +1577,18 @@ export function createBrain(opts: BrainOptions): BotBrain {
         rethinkAtTick = tickCount;
         return { kind: "idle" };
       }
-      const d = distPx(me.position, carrier.position);
-      if (d <= TAG_RANGE_PX) {
-        return { kind: "tag", carrierSeat: carrier.seat };
+      const tagKey = `tag:${carrier.seat}`;
+      const tagRange = getRequiredRangePx(tagKey, TAG_RANGE_PX);
+      const dSq = distSqPx(myPos, carrier.position);
+      if (
+        dSq <= tagRange * tagRange &&
+        !isActionOnCooldown(tagKey) &&
+        !isActionInFlightDebounced(tagKey) &&
+        !mustMoveBeforeAction(tagKey)
+      ) {
+        return dispatchAction({ kind: "tag", carrierSeat: carrier.seat });
       }
-      // Lead intercept point between thief and thief's home door when chasing from afar
+      const d = Math.sqrt(dSq);
       let targetPt = carrier.position;
       if (d > 90 && difficulty !== "easy") {
         const thiefDoor = doorCenterPx(carrier.seat);
@@ -1247,27 +1602,41 @@ export function createBrain(opts: BrainOptions): BotBrain {
           ),
         };
       }
-      return emitSteeredMove(view, targetPt);
+      return emitSteeredMove(view, myPos, targetPt, false);
     }
 
     if (goal.kind === "shop_belt") {
       state = "Shop";
       const targetId = goal.beltItemId;
+      const buyKey = `buy:${targetId}`;
       const item = view.belt.find((b) => b.id === targetId);
-      if (!item) {
+      if (!item || isActionOnCooldown(buyKey)) {
         goal = { kind: "none" };
         rethinkAtTick = tickCount;
         return { kind: "idle" };
       }
+      const buyRange = getRequiredRangePx(buyKey, TAG_RANGE_PX);
       if (
-        distPx(me.position, item.position) <= INTERACT_RANGE_PX &&
-        me.cash >= item.price
+        distSqPx(myPos, item.position) <= buyRange * buyRange &&
+        me.cash >= item.price &&
+        !isActionInFlightDebounced(buyKey) &&
+        !mustMoveBeforeAction(buyKey)
       ) {
-        return { kind: "buy", beltItemId: item.id };
+        return dispatchAction({ kind: "buy", beltItemId: item.id });
+      }
+      // If already close to item, steer directly toward live item position to close the final px
+      if (distPx(myPos, item.position) <= TAG_RANGE_PX + 24) {
+        if (me.cash < item.price) {
+          actionCooldownUntilTick.set(buyKey, tickCount + 15);
+          goal = { kind: "none" };
+          rethinkAtTick = tickCount;
+          return { kind: "idle" };
+        }
+        return emitSteeredMove(view, myPos, item.position, false);
       }
       const intercept = predictBeltIntercept(
-        me.position,
-        baseContainingPoint(me.position),
+        myPos,
+        baseContainingPoint(myPos),
         item,
         view.slot,
         view.msPerSlot,
@@ -1278,66 +1647,144 @@ export function createBrain(opts: BrainOptions): BotBrain {
         rethinkAtTick = tickCount;
         return { kind: "idle" };
       }
-      return emitSteeredMove(view, intercept.point);
+      return emitSteeredMove(view, myPos, intercept.point, false);
     }
 
     if (goal.kind === "shop_insure") {
       state = "Shop";
+      const targetPedestalIdx = goal.pedestalIdx;
+      const insKey = `buyInsurance:${targetPedestalIdx}`;
       const kioskPx = myArenaBase.kiosk;
+      const insRange = getRequiredRangePx(insKey, TAG_RANGE_PX);
       if (
-        isInsideBase(me.position, myArenaBase) &&
-        distPx(me.position, kioskPx) <= INTERACT_RANGE_PX
+        isInsideBase(myPos, myArenaBase) &&
+        distSqPx(myPos, kioskPx) <= insRange * insRange &&
+        !isActionOnCooldown(insKey) &&
+        !isActionInFlightDebounced(insKey) &&
+        !mustMoveBeforeAction(insKey)
       ) {
-        const targetPedestalIdx = goal.pedestalIdx;
         goal = { kind: "none" };
         rethinkAtTick = tickCount;
-        return { kind: "buyInsurance", pedestalIdx: targetPedestalIdx };
+        return dispatchAction({ kind: "buyInsurance", pedestalIdx: targetPedestalIdx });
       }
-      return emitSteeredMove(view, kioskPx);
+      return emitSteeredMove(view, myPos, kioskPx, false);
     }
 
     if (goal.kind === "raid") {
       state = "Raid";
       const rArenaBase = ARENA_CONTRACT.bases[goal.targetSeat];
       const rBase = getBaseView(view, goal.targetSeat);
+      const grabKey = `grab:${goal.targetSeat}:${goal.pedestalIdx}`;
       if (
         !rArenaBase ||
         !rBase ||
         view.slot < rBase.lockUntilSlot ||
-        !rBase.pedestals[goal.pedestalIdx]
+        !rBase.pedestals[goal.pedestalIdx] ||
+        isActionOnCooldown(grabKey)
       ) {
         goal = { kind: "none" };
         rethinkAtTick = tickCount;
         return { kind: "idle" };
       }
       const pedPx = rArenaBase.pedestals[goal.pedestalIdx]!.px;
+      const grabRange = getRequiredRangePx(grabKey, TAG_RANGE_PX);
       if (
-        isInsideBase(me.position, rArenaBase) &&
-        distPx(me.position, pedPx) <= INTERACT_RANGE_PX
+        isInsideBase(myPos, rArenaBase) &&
+        distSqPx(myPos, pedPx) <= grabRange * grabRange &&
+        !isActionInFlightDebounced(grabKey) &&
+        !mustMoveBeforeAction(grabKey)
       ) {
-        return {
+        return dispatchAction({
           kind: "grab",
           seat: goal.targetSeat,
           pedestalIdx: goal.pedestalIdx,
-        };
+        });
       }
-      return emitSteeredMove(view, pedPx);
+      return emitSteeredMove(view, myPos, pedPx, false);
     }
 
     // Scout
     state = "Scout";
-    if (distPx(me.position, goal.point) <= 24) {
+    if (distPx(myPos, goal.point) <= 24) {
       if (goal.watchingSeat >= 0) {
-        // Staging outside a rival's soon-to-unlock door: wait intentionally as Idle
+        // Stay mobile along the outside of the door instead of freezing in a 48x48 box
+        const rBase = getBaseView(view, goal.watchingSeat);
+        if (!rBase || view.slot >= rBase.lockUntilSlot || confineTicks >= 35) {
+          patrolIdx = (patrolIdx + 1) % patrolPoints.length;
+          const nextPt = patrolPoints[patrolIdx]!;
+          goal = { kind: "scout", point: nextPt, watchingSeat: -1 };
+          rethinkAtTick = tickCount + 6;
+          return emitSteeredMove(view, myPos, nextPt, false);
+        }
         state = "Idle";
+        idleRunTicks += 1;
         return { kind: "idle" };
       }
       patrolIdx = (patrolIdx + 1) % patrolPoints.length;
       const nextPt = patrolPoints[patrolIdx]!;
       goal = { kind: "scout", point: nextPt, watchingSeat: -1 };
-      return emitSteeredMove(view, nextPt);
+      return emitSteeredMove(view, myPos, nextPt, false);
     }
-    return emitSteeredMove(view, goal.point);
+    return emitSteeredMove(view, myPos, goal.point, false);
+  };
+
+  const abandonActionTarget = (intent: BotIntent, cooldownTicks: number): void => {
+    const key = actionTargetKey(intent);
+    actionCooldownUntilTick.set(key, tickCount + cooldownTicks);
+    actionRejections.delete(key);
+
+    switch (intent.kind) {
+      case "buy":
+        if (goal.kind === "shop_belt" && goal.beltItemId === intent.beltItemId) {
+          goal = { kind: "none" };
+        }
+        break;
+      case "grab":
+        raidCooldownUntilTick[intent.seat] = Math.max(
+          raidCooldownUntilTick[intent.seat]!,
+          tickCount + cooldownTicks,
+        );
+        if (goal.kind === "raid" && goal.targetSeat === intent.seat) {
+          goal = { kind: "none" };
+        }
+        break;
+      case "place":
+        forceSellAtKiosk = true;
+        break;
+      case "deposit":
+        if (needReCrossDoor) {
+          forceDropCarried = true;
+          needReCrossDoor = false;
+        } else {
+          forceDropCarried = true;
+        }
+        break;
+      case "tag":
+        if (goal.kind === "defend" && goal.carrierSeat === intent.carrierSeat) {
+          goal = { kind: "none" };
+        }
+        break;
+      case "drop":
+        forceDropCarried = false;
+        break;
+      case "lockDoor":
+        break;
+      case "buyInsurance":
+        if (goal.kind === "shop_insure") {
+          goal = { kind: "none" };
+        }
+        break;
+      case "sellToBank":
+        forceSellAtKiosk = false;
+        forceDropCarried = true;
+        break;
+      default:
+        goal = { kind: "none" };
+        break;
+    }
+
+    clearPath();
+    rethinkAtTick = tickCount;
   };
 
   const onRejected = (
@@ -1345,103 +1792,190 @@ export function createBrain(opts: BrainOptions): BotBrain {
     rejection: Rejection,
     view: WorldView,
   ): void => {
-    // Pop optimistic internal move entry when a move failed for a non-rate-limit reason
+    // Handle move rejections first
+    if (intent.kind === "move") {
+      // Pop only the rejected move from our prediction queue (previous accepted moves remain valid)
+      if (pendingMoves.length > 0) {
+        const last = pendingMoves[pendingMoves.length - 1]!;
+        if (last.to.x === intent.to.x && last.to.y === intent.to.y) {
+          pendingMoves = pendingMoves.slice(0, -1);
+        } else {
+          pendingMoves = [];
+        }
+      }
+      if (
+        rejection !== "TooFast" &&
+        view.me.recentMoves === undefined &&
+        internalRecentMoves.length > 0
+      ) {
+        internalRecentMoves = internalRecentMoves.slice(0, -1);
+      }
+
+      switch (rejection) {
+        case "InWall":
+          clearPath();
+          rethinkAtTick = tickCount;
+          return;
+        case "DoorLocked":
+          clearPath();
+          if (goal.kind === "raid") {
+            localLockedUntilTick[goal.targetSeat] = tickCount + 30;
+            raidCooldownUntilTick[goal.targetSeat] = tickCount + 40;
+            goal = { kind: "none" };
+          }
+          rethinkAtTick = tickCount;
+          return;
+        case "TooFast":
+          moveBackoffTicks = Math.max(moveBackoffTicks, 2);
+          return;
+        case "StaleMove":
+          pendingMoves = [];
+          clearPath();
+          return;
+        case "Stunned":
+          pendingMoves = [];
+          clearPath();
+          state = "Idle";
+          goal = { kind: "none" };
+          return;
+        default:
+          pendingMoves = [];
+          clearPath();
+          goal = { kind: "none" };
+          rethinkAtTick = tickCount;
+          return;
+      }
+    }
+
+    if (intent.kind === "idle") {
+      return;
+    }
+
+    // Clear optimistic state for failed discrete actions
+    const key = actionTargetKey(intent);
+    if (lastDispatchedActionKey === key) {
+      lastDispatchedActionKey = null;
+      lastDispatchedActionTick = -1000;
+    }
     if (
-      intent.kind === "move" &&
-      rejection !== "TooFast" &&
-      view.me.recentMoves === undefined &&
-      lastMoveFrom !== null &&
-      internalRecentMoves.length > 0
+      intent.kind === "buy" ||
+      intent.kind === "grab" ||
+      intent.kind === "place" ||
+      intent.kind === "deposit" ||
+      intent.kind === "drop"
     ) {
-      internalRecentMoves = internalRecentMoves.slice(0, -1);
+      optimisticCarrying = null;
+    }
+
+    // Track repeated rejections of the same (action, target)
+    const prev = actionRejections.get(key);
+    const nextCount =
+      prev && tickCount - prev.lastTick <= 45 ? prev.count + 1 : 1;
+    const rec: ActionRejectionRecord = {
+      count: nextCount,
+      lastTick: tickCount,
+      moveTicksRequired: 0,
+      requiredRangePx:
+        nextCount === 1
+          ? Math.max(8, TAG_RANGE_PX - 14)
+          : Math.max(6, TAG_RANGE_PX - 28),
+    };
+    actionRejections.set(key, rec);
+
+    // Hard cap: after 3 rejections of the same action + target, always abandon for a cooldown
+    if (nextCount >= MAX_REJECTIONS_BEFORE_ABANDON) {
+      abandonActionTarget(intent, ACTION_ABANDON_COOLDOWN_TICKS);
+      return;
     }
 
     switch (rejection) {
-      case "InWall": {
-        clearPath();
-        rethinkAtTick = tickCount;
-        break;
+      case "NotInRange": {
+        // Must move closer (or exit base for drop) before retrying this action
+        rec.moveTicksRequired = 1;
+        if (intent.kind === "drop") {
+          clearPath();
+        }
+        return;
       }
-      case "DoorLocked": {
+      case "DepositCrossingRequired": {
+        needReCrossDoor = true;
         clearPath();
-        if (goal.kind === "raid") {
-          localLockedUntilTick[goal.targetSeat] = tickCount + 30;
-          raidCooldownUntilTick[goal.targetSeat] = tickCount + 40;
-          goal = { kind: "none" };
-        } else if (intent.kind === "grab") {
-          localLockedUntilTick[intent.seat] = tickCount + 30;
-          raidCooldownUntilTick[intent.seat] = tickCount + 40;
-          goal = { kind: "none" };
+        return;
+      }
+      case "NoFreePedestal": {
+        if (intent.kind === "grab") {
+          abandonActionTarget(intent, 30);
+        } else if (forceSellAtKiosk) {
+          forceSellAtKiosk = false;
+          forceDropCarried = true;
+          clearPath();
+        } else {
+          forceSellAtKiosk = true;
+          clearPath();
         }
         rethinkAtTick = tickCount;
-        break;
+        return;
+      }
+      case "DoorLocked": {
+        if (intent.kind === "grab") {
+          localLockedUntilTick[intent.seat] = tickCount + 30;
+        }
+        abandonActionTarget(intent, 40);
+        return;
+      }
+      case "InsufficientCash":
+      case "EmptyBeltSlot":
+      case "EmptyPedestal":
+      case "InvalidPedestal": {
+        abandonActionTarget(intent, ACTION_ABANDON_COOLDOWN_TICKS);
+        return;
+      }
+      case "AlreadyCarrying": {
+        // Short cooldown in case delayed view still shows carrying === null
+        abandonActionTarget(intent, 10);
+        return;
+      }
+      case "NotCarrying": {
+        forceSellAtKiosk = false;
+        forceDropCarried = false;
+        needReCrossDoor = false;
+        abandonActionTarget(intent, 10);
+        return;
+      }
+      case "NotOwner": {
+        if (intent.kind === "place") {
+          // Place is only for bought creatures; stolen ones must deposit
+          abandonActionTarget(intent, 20);
+        } else {
+          abandonActionTarget(intent, 35);
+        }
+        return;
+      }
+      case "Stunned": {
+        pendingMoves = [];
+        clearPath();
+        state = "Idle";
+        if (intent.kind === "grab") {
+          raidCooldownUntilTick[intent.seat] = tickCount + 60;
+        }
+        goal = { kind: "none" };
+        rethinkAtTick = tickCount;
+        return;
       }
       case "TooFast": {
         moveBackoffTicks = Math.max(moveBackoffTicks, 2);
-        break;
+        return;
       }
+      case "InWall":
       case "StaleMove": {
         clearPath();
-        break;
-      }
-      case "NotInRange": {
-        notInRangeStreak += 1;
-        if (notInRangeStreak >= 3) {
-          if (intent.kind === "buy") {
-            beltBlacklistUntilTick.set(intent.beltItemId, tickCount + 20);
-          } else if (intent.kind === "grab") {
-            raidCooldownUntilTick[intent.seat] = tickCount + 20;
-          }
-          goal = { kind: "none" };
-          clearPath();
-          rethinkAtTick = tickCount;
-          notInRangeStreak = 0;
-        }
-        break;
-      }
-      case "NoFreePedestal": {
-        if (forceSellAtKiosk) {
-          dropAfterFailedSell = true;
-        } else {
-          forceSellAtKiosk = true;
-        }
-        clearPath();
         rethinkAtTick = tickCount;
-        break;
+        return;
       }
-      case "InsufficientCash": {
-        if (intent.kind === "buy") {
-          beltBlacklistUntilTick.set(intent.beltItemId, tickCount + 30);
-        }
-        goal = { kind: "none" };
-        clearPath();
-        rethinkAtTick = tickCount;
-        break;
-      }
-      case "AlreadyCarrying": {
-        goal = { kind: "none" };
-        clearPath();
-        rethinkAtTick = tickCount;
-        break;
-      }
-      case "Stunned": {
-        clearPath();
-        state = "Idle";
-        if (goal.kind === "raid") {
-          raidCooldownUntilTick[goal.targetSeat] = tickCount + 80;
-        }
-        goal = { kind: "none" };
-        rethinkAtTick = tickCount;
-        break;
-      }
-      case "NotOwner": {
-        if (intent.kind === "lockDoor") {
-          lockRejectCooldownUntil = tickCount + 20;
-        }
-        goal = { kind: "none" };
-        clearPath();
-        rethinkAtTick = tickCount;
-        break;
+      default: {
+        // Safe default for any unknown future program error name: abandon target and re-evaluate
+        abandonActionTarget(intent, ACTION_ABANDON_COOLDOWN_TICKS);
+        return;
       }
     }
   };

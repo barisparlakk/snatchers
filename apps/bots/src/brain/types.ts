@@ -50,6 +50,7 @@ export interface MeView {
   readonly cash: number;
   readonly stunnedUntilSlot: number;
   readonly recentMoves?: readonly MoveWindowEntry[];
+  readonly depositCrossingCreatureId?: number | null;
 }
 
 export interface PlayerView {
@@ -67,6 +68,8 @@ export interface BaseView {
   readonly lockUntilSlot: number;
   readonly lockReadySlot: number;
   readonly insuredUntilSlot: readonly number[];
+  /** Bitmask of pedestals reserved by an in-flight steal (`bit i = 1 << i`). */
+  readonly reservedPedestals?: number;
   readonly active?: boolean;
 }
 
@@ -104,7 +107,12 @@ export type Rejection =
   | "InsufficientCash"
   | "NoFreePedestal"
   | "NotOwner"
-  | "StaleMove";
+  | "StaleMove"
+  | "EmptyBeltSlot"
+  | "EmptyPedestal"
+  | "NotCarrying"
+  | "InvalidPedestal"
+  | "DepositCrossingRequired";
 
 export type BrainState =
   | "Shop"

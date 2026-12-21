@@ -5,11 +5,7 @@ export {
   type PathOptions,
   type PathResult,
 } from "./astar.js";
-export {
-  DIFFICULTY_PRESETS,
-  INTERACT_RANGE_PX,
-  createBrain,
-} from "./brain.js";
+export { DIFFICULTY_PRESETS, createBrain } from "./brain.js";
 export {
   buildArenaGrid,
   encodeBlockedBases,
