@@ -19,7 +19,7 @@ test("Snatchers round lifecycle with real Ephemeral Rollup delegation", {
   const settleOnL1 = !local || process.env.SNATCHERS_REQUIRE_L1 === "1";
   const walletPath = process.env.SNATCHERS_E2E_WALLET ?? resolve(homedir(), ".config/solana/id.json");
   const creator = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(walletPath, "utf8"))));
-  const idl = JSON.parse(readFileSync(resolve(__dirname, "../../../target/idl/snatchers.json"), "utf8"));
+  const idl = JSON.parse(readFileSync(process.env.SNATCHERS_IDL ?? resolve(__dirname, "../../../target/idl/snatchers.json"), "utf8"));
   const game = JSON.parse(readFileSync(resolve(__dirname, "../../../packages/shared/game-config.json"), "utf8"));
   const l1 = new Connection(process.env.SNATCHERS_L1_RPC ?? (local
     ? "http://127.0.0.1:8899"
@@ -142,7 +142,7 @@ test("Snatchers round lifecycle with real Ephemeral Rollup delegation", {
   const vrfProgram = new PublicKey("Vrf1RNUjXmQGjmQrQLvJHs9SNkvDJEsRVFPkfSQUwGz");
   const vrfGroup = [
     meta(new PublicKey("5hBR571xnXppuCPveTrctfTU7tJLSN94nq7kv7FRK5Tc"), true),
-    meta(pda([Buffer.from("identity")]), true),
+    meta(pda([Buffer.from("identity")]), false),
     meta(vrfProgram, false),
     meta(new PublicKey("SysvarS1otHashes111111111111111111111111111"), false),
     meta(systemProgram, false),

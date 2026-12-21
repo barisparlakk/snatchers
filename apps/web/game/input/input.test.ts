@@ -136,4 +136,67 @@ describe("InputState movement & action events", () => {
     expect(events).toHaveLength(4);
     expect(tags).toHaveLength(1);
   });
+
+  it("supports analog movement with partial tilt, clamping to 1, and keyboard fallback", () => {
+    const input = new InputState();
+
+    // Partial tilt preserves magnitude < 1
+    input.setAnalogMove({ x: 0.3, y: -0.4 });
+    const partial = input.getMoveVector();
+    expect(partial.x).toBeCloseTo(0.3, 6);
+    expect(partial.y).toBeCloseTo(-0.4, 6);
+    expect(Math.hypot(partial.x, partial.y)).toBeCloseTo(0.5, 6);
+
+    // Magnitude > 1 is clamped to unit length while preserving direction
+    input.setAnalogMove({ x: 3, y: 4 });
+    const clamped = input.getMoveVector();
+    expect(clamped.x).toBeCloseTo(0.6, 6);
+    expect(clamped.y).toBeCloseTo(0.8, 6);
+    expect(Math.hypot(clamped.x, clamped.y)).toBeCloseTo(1, 6);
+
+    // Analog takes precedence over held keyboard keys while non-zero
+    input.handleKeyDown({ code: "KeyA" });
+    expect(input.getMoveVector().x).toBeCloseTo(0.6, 6);
+
+    // Zero or null analog falls back to held keyboard movement
+    input.setAnalogMove({ x: 0, y: 0 });
+    expect(input.getMoveVector()).toEqual({ x: -1, y: 0 });
+
+    input.setAnalogMove({ x: 0.25, y: 0 });
+    expect(input.getMoveVector()).toEqual({ x: 0.25, y: 0 });
+
+    input.setAnalogMove(null);
+    expect(input.getMoveVector()).toEqual({ x: -1, y: 0 });
+
+    // Non-finite inputs clear analog safely
+    input.setAnalogMove({ x: Number.NaN, y: 0.5 });
+    expect(input.getMoveVector()).toEqual({ x: -1, y: 0 });
+
+    // clear() clears both keyboard and analog state
+    input.setAnalogMove({ x: 0.5, y: 0.5 });
+    input.clear();
+    expect(input.getMoveVector()).toEqual({ x: 0, y: 0 });
+  });
+
+  it("dispatches triggerAction to the same listeners as keyboard presses", () => {
+    const input = new InputState();
+    const allEvents: ActionEvent[] = [];
+    const interactEvents: ActionEvent[] = [];
+
+    input.onAction((event) => allEvents.push(event));
+    input.onSpecificAction("interact", (event) => interactEvents.push(event));
+
+    input.triggerAction("interact", 100);
+    input.triggerAction("tag", 200);
+    input.triggerAction("lockDoor", 300);
+    input.triggerAction("buyInsurance", 400);
+
+    expect(allEvents).toEqual([
+      { action: "interact", timestamp: 100 },
+      { action: "tag", timestamp: 200 },
+      { action: "lockDoor", timestamp: 300 },
+      { action: "buyInsurance", timestamp: 400 },
+    ]);
+    expect(interactEvents).toEqual([{ action: "interact", timestamp: 100 }]);
+  });
 });

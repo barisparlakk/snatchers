@@ -16,11 +16,14 @@ import {
   MAX_STEP_CARRYING_PX,
   ROLLING_DISTANCE_HEADROOM,
   LocalMovementController,
+  createLocalMovementState,
   crossedBaseLineInward,
+  crossesWall,
   getMoveWindowSlots,
   isInsideBase,
   isqrt,
   recordAcceptedMove,
+  stepLocalMovement,
   validateMove,
   type MoveValidationContext,
   type MoveValidationResult,
@@ -687,5 +690,236 @@ describe("LocalMovementController speed, diagonal normalization, and wall/door s
     expect(res.moved).toBe(false);
     expect(res.blockedReason).toBe("Stunned");
     expect(ctrl.getPosition()).toEqual({ x: 960, y: 640 });
+  });
+
+  it("slides along the valid axis at a door corner instead of cutting the wall or sticking", () => {
+    const door = ARENA_CONTRACT.bases[0].door.pxRect;
+    // Outer-left corner: (351, 288) -> 1 px diagonal candidate (352, 287) is rejected by crossesWall
+    const startOuter = createLocalMovementState(door.x - 1, door.y + door.h);
+    const singleStep = stepLocalMovement(startOuter, { x: 1, y: -1 }, 6);
+    expect(singleStep.blockedReason).toBe("InWall");
+    expect(singleStep.moved).toBe(true);
+    expect({ x: singleStep.state.x, y: singleStep.state.y }).toEqual({
+      x: door.x,
+      y: door.y + door.h,
+    });
+    expect(
+      validateMove(
+        { x: startOuter.x, y: startOuter.y },
+        { x: singleStep.state.x, y: singleStep.state.y },
+      ).ok,
+    ).toBe(true);
+
+    // Multi-frame diagonal entry into Base 0 from outer-left corner
+    const enterCtrl = new LocalMovementController(door.x - 1, door.y + door.h);
+    for (let i = 0; i < 30; i += 1) {
+      const prev = enterCtrl.getPosition();
+      const res = enterCtrl.step({ x: 1, y: -1 }, 1000 / 60);
+      expect(isWallPx(res.state.x, res.state.y)).toBe(false);
+      expect(validateMove(prev, { x: res.state.x, y: res.state.y }).ok).toBe(true);
+    }
+    expect(enterCtrl.getPosition().x).toBeGreaterThanOrEqual(door.x);
+    expect(enterCtrl.getPosition().y).toBeLessThan(door.y);
+
+    // Exiting Base 0 diagonally from inner doorway pixel (352, 287) falls back to y-only first
+    const startInner = createLocalMovementState(door.x, door.y + door.h - 1);
+    const exitSingle = stepLocalMovement(startInner, { x: -1, y: 1 }, 6);
+    expect(exitSingle.blockedReason).toBe("InWall");
+    expect(exitSingle.moved).toBe(true);
+    expect({ x: exitSingle.state.x, y: exitSingle.state.y }).toEqual({
+      x: door.x,
+      y: door.y + door.h,
+    });
+    expect(
+      validateMove(
+        { x: startInner.x, y: startInner.y },
+        { x: exitSingle.state.x, y: exitSingle.state.y },
+      ).ok,
+    ).toBe(true);
+
+    const exitCtrl = new LocalMovementController(door.x, door.y + door.h - 1);
+    for (let i = 0; i < 30; i += 1) {
+      const prev = exitCtrl.getPosition();
+      const res = exitCtrl.step({ x: -1, y: 1 }, 1000 / 60);
+      expect(isWallPx(res.state.x, res.state.y)).toBe(false);
+      expect(validateMove(prev, { x: res.state.x, y: res.state.y }).ok).toBe(true);
+    }
+    expect(exitCtrl.getPosition().x).toBeLessThan(door.x);
+    expect(exitCtrl.getPosition().y).toBeGreaterThan(door.y + door.h);
+  });
+});
+
+describe("crossesWall and program-order parity", () => {
+  it("matches program.rs movement_cannot_cut_through_a_wall_at_a_door_corner", () => {
+    const door = ARENA_CONTRACT.bases[0].door.pxRect;
+    const from: PointPx = { x: door.x - 1, y: door.y + door.h };
+    const to: PointPx = { x: door.x, y: door.y + door.h - 1 };
+
+    expect(isWallPx(from.x, from.y)).toBe(false);
+    expect(isWallPx(to.x, to.y)).toBe(false);
+    expect(validateMove(from, to)).toEqual({ ok: false, reason: "InWall" });
+
+    // Program's two-step L-path around the corner succeeds
+    expect(validateMove(from, { x: to.x, y: from.y })).toEqual({ ok: true });
+    expect(validateMove({ x: to.x, y: from.y }, to)).toEqual({ ok: true });
+  });
+
+  it("allows diagonals crossing a corner between two free tiles", () => {
+    // Between Base 0 door tiles (11,8) & (12,8) and plaza tiles (11,9) & (12,9)
+    expect(validateMove({ x: 383, y: 287 }, { x: 384, y: 288 })).toEqual({ ok: true });
+    // Open plaza tile boundary corner
+    expect(validateMove({ x: 959, y: 639 }, { x: 960, y: 640 })).toEqual({ ok: true });
+  });
+
+  it("allows straight moves along wall edges", () => {
+    // Horizontal along Base 0 south wall (y = 288 just below wall row ty = 8)
+    expect(validateMove({ x: 330, y: 288 }, { x: 355, y: 288 })).toEqual({ ok: true });
+    // Vertical along Base 0 left door jamb (x = 352 directly east of wall (10,8))
+    expect(validateMove({ x: 352, y: 288 }, { x: 352, y: 260 })).toEqual({ ok: true });
+    // Vertical along Base 0 right door jamb (x = 415 directly west of wall (13,8))
+    expect(validateMove({ x: 415, y: 288 }, { x: 415, y: 260 })).toEqual({ ok: true });
+  });
+
+  it("enforces program check order: stunned -> dest wall -> max step -> crosses wall -> base lock -> rolling window", () => {
+    // Too-long move into a wall reports InWall (destination wall checked before max step)
+    expect(validateMove({ x: 960, y: 640 }, { x: 10, y: 10 })).toEqual({
+      ok: false,
+      reason: "InWall",
+    });
+
+    // Stunned takes precedence over destination in wall
+    expect(
+      validateMove({ x: 960, y: 640 }, { x: 10, y: 10 }, { stunned: true }),
+    ).toEqual({ ok: false, reason: "Stunned" });
+
+    // Max step takes precedence over crossesWall (and base lock)
+    expect(
+      validateMove(
+        { x: 351, y: 288 },
+        { x: 352, y: 255 }, // distSq = 1 + 33^2 = 1090 > 1024, dest in interior (free)
+      ),
+    ).toEqual({ ok: false, reason: "TooFast" });
+
+    // crossesWall takes precedence over DoorLocked
+    expect(
+      validateMove(
+        { x: 351, y: 288 },
+        { x: 352, y: 272 }, // crosses jamb (10,8) and crosses Base 0 door line y=272
+        {
+          playerBaseIndex: 1,
+          bases: [{ baseIndex: 0, active: true, locked: true }],
+        },
+      ),
+    ).toEqual({ ok: false, reason: "InWall" });
+
+    // DoorLocked takes precedence over rolling window rate limit
+    const windowSlots = getMoveWindowSlots(DEVNET_ER_SLOT_TIME_MS);
+    const fullWindow = buildMovesSummingTo(MAX_ROLLING_DIST_BASE_PX, MAX_MOVES_PER_WINDOW, 1000);
+    expect(
+      validateMove(
+        { x: 960, y: 273 },
+        { x: 960, y: 272 },
+        {
+          playerBaseIndex: 0,
+          bases: [{ baseIndex: 1, active: true, locked: true }],
+          rateLimit: { nowSlot: 1050, recentMoves: fullWindow, windowSlots },
+        },
+      ),
+    ).toEqual({ ok: false, reason: "DoorLocked" });
+  });
+
+  it("matches Rust midpoint branch when distSq > tileSize^2", () => {
+    // (351, 255) -> (351, 289): distSq = 34^2 = 1156 > 1024, midpoint = (351, 272) in wall (10,8)
+    expect(crossesWall({ x: 351, y: 255 }, { x: 351, y: 289 }, 34 * 34)).toBe(true);
+    // (352, 255) -> (352, 289): distSq = 34^2 = 1156 > 1024, midpoint = (352, 272) in door (11,8)
+    expect(crossesWall({ x: 352, y: 255 }, { x: 352, y: 289 }, 34 * 34)).toBe(false);
+    // Odd sum rounds down like Rust u16::midpoint: floor((351 + 352) / 2) = 351 (wall)
+    expect(crossesWall({ x: 351, y: 255 }, { x: 352, y: 289 }, 1 + 34 * 34)).toBe(true);
+    // floor((352 + 353) / 2) = 352 (door)
+    expect(crossesWall({ x: 352, y: 255 }, { x: 353, y: 289 }, 1 + 34 * 34)).toBe(false);
+  });
+
+  // Hand-computed segments around Base 0 door:
+  // door tiles (11,8) & (12,8) => px x=352..415, y=256..287
+  // left jamb wall (10,8) => x=320..351, y=256..287
+  // right jamb wall (13,8) => x=416..447, y=256..287
+  // interior row ty=7 (y=224..255) and plaza row ty=9 (y=288..319) are free across tx=10..13.
+  const DOOR_CORNER_CASES: readonly ValidateMoveCase[] = [
+    {
+      name: "outer-left 1px diagonal: yCross=0 < xCross=1 -> checks wall (10,8) -> InWall",
+      from: { x: 351, y: 288 },
+      to: { x: 352, y: 287 },
+      expected: { ok: false, reason: "InWall" },
+    },
+    {
+      name: "outer-left wide diagonal: xCross=3 < yCross=6 -> checks free (11,9) -> ok",
+      from: { x: 351, y: 290 },
+      to: { x: 354, y: 287 },
+      expected: { ok: true },
+    },
+    {
+      name: "outer-left exact corner tie: xCross=2 == yCross=2 -> checks (11,9) & wall (10,8) -> InWall",
+      from: { x: 351, y: 289 },
+      to: { x: 353, y: 287 },
+      expected: { ok: false, reason: "InWall" },
+    },
+    {
+      name: "outer-left steep diagonal: yCross=4 < xCross=9 -> checks wall (10,8) -> InWall",
+      from: { x: 349, y: 289 },
+      to: { x: 353, y: 286 },
+      expected: { ok: false, reason: "InWall" },
+    },
+    {
+      name: "outer-left exit from jamb edge: xCross=0 < yCross=1 -> checks wall (10,8) -> InWall",
+      from: { x: 352, y: 287 },
+      to: { x: 351, y: 289 },
+      expected: { ok: false, reason: "InWall" },
+    },
+    {
+      name: "outer-left exit clearing jamb: yCross=3 < xCross=4 -> checks free (11,9) -> ok",
+      from: { x: 354, y: 287 },
+      to: { x: 351, y: 289 },
+      expected: { ok: true },
+    },
+    {
+      name: "outer-right exact 0==0 corner tie: checks (12,9) & wall (13,8) -> InWall",
+      from: { x: 416, y: 288 },
+      to: { x: 415, y: 287 },
+      expected: { ok: false, reason: "InWall" },
+    },
+    {
+      name: "outer-right wide diagonal: xCross=3 < yCross=6 -> checks free (12,9) -> ok",
+      from: { x: 417, y: 290 },
+      to: { x: 414, y: 287 },
+      expected: { ok: true },
+    },
+    {
+      name: "inner-left corner tie entering door: xCross=2 == yCross=2 -> checks (11,7) & wall (10,8) -> InWall",
+      from: { x: 351, y: 255 },
+      to: { x: 353, y: 257 },
+      expected: { ok: false, reason: "InWall" },
+    },
+    {
+      name: "inner-left shallow diagonal entering door: xCross=2 < yCross=3 -> checks free (11,7) -> ok",
+      from: { x: 351, y: 255 },
+      to: { x: 354, y: 257 },
+      expected: { ok: true },
+    },
+    {
+      name: "inner-right corner tie exiting door into base: xCross=2 == yCross=2 -> checks wall (13,8) -> InWall",
+      from: { x: 415, y: 257 },
+      to: { x: 417, y: 255 },
+      expected: { ok: false, reason: "InWall" },
+    },
+    {
+      name: "inner-right diagonal clearing jamb into base: yCross=3 < xCross=4 -> checks free (12,7) -> ok",
+      from: { x: 414, y: 257 },
+      to: { x: 417, y: 255 },
+      expected: { ok: true },
+    },
+  ];
+
+  it.each(DOOR_CORNER_CASES)("$name", ({ from, to, ctx, expected }) => {
+    expect(validateMove(from, to, ctx)).toEqual(expected);
   });
 });

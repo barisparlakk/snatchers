@@ -29,8 +29,10 @@ pub struct VrfAccounts<'info> {
     #[account(mut, address = DEFAULT_EPHEMERAL_QUEUE)]
     pub oracle_queue: UncheckedAccount<'info>,
     /// CHECK: MagicBlock requires a signed payer meta even on the fee-exempt queue.
-    /// Use the same program identity PDA for both signer metas.
-    #[account(mut, address = PROGRAM_IDENTITY)]
+    /// The same program identity PDA signs both metas. It stays read-only: the ER rejects
+    /// a writable account that is not delegated, and the VRF program only checks the
+    /// payer's signature (it charges nothing on the ephemeral queue).
+    #[account(address = PROGRAM_IDENTITY)]
     pub program_identity: UncheckedAccount<'info>,
 }
 
@@ -44,7 +46,7 @@ pub struct VrfCallback<'info> {
 pub(super) fn scheduled_metas() -> [SchedMeta; 5] {
     [
         SchedMeta::writable(DEFAULT_EPHEMERAL_QUEUE.to_bytes()),
-        SchedMeta::writable(PROGRAM_IDENTITY.to_bytes()),
+        SchedMeta::readonly(PROGRAM_IDENTITY.to_bytes()),
         SchedMeta::readonly(VRF_PROGRAM_ID.to_bytes()),
         SchedMeta::readonly(SlotHashes::id().to_bytes()),
         SchedMeta::readonly(System::id().to_bytes()),
@@ -76,7 +78,7 @@ pub(super) fn request_next_roll<'info>(
     let mut caller_seed = [0; 32];
     caller_seed[..8].copy_from_slice(&room.id.to_le_bytes());
     caller_seed[8..12].copy_from_slice(&room.next_creature_seq.to_le_bytes());
-    let ix = create_request_randomness_ix_const(
+    let mut ix = create_request_randomness_ix_const(
         RequestRandomnessParams {
             payer: PROGRAM_IDENTITY,
             oracle_queue: DEFAULT_EPHEMERAL_QUEUE,
@@ -92,6 +94,8 @@ pub(super) fn request_next_roll<'info>(
         },
         PROGRAM_IDENTITY,
     );
+    // The SDK marks the payer writable; the ER only accepts it read-only (see VrfAccounts).
+    ix.accounts[0] = AccountMeta::new_readonly(PROGRAM_IDENTITY, true);
     vrf.invoke_signed_vrf(&vrf.program_identity.to_account_info(), &ix)?;
     room.vrf_request_pending = true;
     Ok(())

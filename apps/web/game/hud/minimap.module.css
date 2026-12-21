@@ -1,0 +1,112 @@
+/* Depot HUD minimap — flat freight-yard schematic in the top-right corner. */
+
+.root {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  z-index: 25;
+  pointer-events: none;
+  user-select: none;
+  font-family: var(--font-ui);
+}
+
+.frame {
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1px solid var(--yard-line);
+  border-radius: 2px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.toggle {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: var(--touch-target);
+  min-height: var(--touch-target);
+  padding: 0 10px;
+  border: 0;
+  border-bottom: 1px solid var(--yard-line);
+  background: var(--ink);
+  color: var(--chalk);
+  font-family: var(--font-ui);
+  font-size: var(--text-caption);
+  font-weight: 700;
+  line-height: 1;
+  text-align: left;
+  cursor: pointer;
+  pointer-events: auto;
+  box-sizing: border-box;
+}
+
+.rootCollapsed .toggle {
+  border-bottom: 0;
+}
+
+.toggle:hover {
+  background: var(--asphalt);
+}
+
+.toggle:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.toggleChevron {
+  flex-shrink: 0;
+  color: var(--chalk-muted);
+  transition: transform 140ms ease;
+}
+
+.toggleChevronOpen {
+  transform: rotate(180deg);
+}
+
+.svgWrap {
+  display: block;
+  line-height: 0;
+  pointer-events: none;
+}
+
+.svg {
+  display: block;
+  pointer-events: none;
+}
+
+@media (max-width: 899px) {
+  .root {
+    top: 12px;
+    right: 12px;
+  }
+}
+
+@media (max-width: 640px) {
+  .toggle {
+    display: flex;
+  }
+
+  .rootCollapsed .frame {
+    min-width: 158px;
+  }
+}
+
+@media (max-width: 559px) {
+  .root {
+    top: 10px;
+    right: 10px;
+  }
+
+  .rootCollapsed .frame {
+    min-width: clamp(98px, calc(32vw + 2px), 128px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toggleChevron {
+    transition: none;
+  }
+}

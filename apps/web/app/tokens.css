@@ -1,0 +1,57 @@
+/* Depot design tokens for DOM UI. Mirrors DEPOT_COLORS / TYPE_SCALE in
+   game/render/palette.ts; change both together. */
+:root {
+  --ink: #17162b;
+  --panel: #211f3a;
+  --asphalt: #26253f;
+  --yard-line: #3a3858;
+  --chalk: #ece8f7;
+  --chalk-muted: #a9a4c4;
+  --sodium: #ffb23f;
+  --tag-paper: #f4e7c8;
+  --tag-ink: #2a1e12;
+  --tag-stamp: #a3162b;
+  --alarm: #ff5468;
+
+  --font-display: "Big Shoulders Variable", "Arial Narrow", "Roboto Condensed", sans-serif;
+  --font-ui: "Atkinson Hyperlegible Next Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+
+  --text-caption: 12px;
+  --text-small: 14px;
+  --text-body: 16px;
+  --text-lead: 21px;
+  --text-title: 28px;
+  --text-headline: 38px;
+  --text-display: 50px;
+  --text-hero: 67px;
+
+  --focus-ring: 0 0 0 3px var(--ink), 0 0 0 5px var(--sodium);
+  --touch-target: 44px;
+
+  color-scheme: dark;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--ink);
+  color: var(--chalk);
+  font-family: var(--font-ui);
+  font-size: var(--text-body);
+  line-height: 1.5;
+}
+
+:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
