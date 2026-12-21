@@ -17,9 +17,9 @@ snatchers/
 │  └─ sdk/                      # TS SDK: IDL types, PDA helpers, tx builders,
 │                               #   ER/L1 connections, session keys, subscriptions — Selim
 ├─ apps/
-│  ├─ web/                      # Next.js shell (Selim) + Phaser game (Barış)
+│  ├─ web/                      # Next.js shell (Selim) + game client (Barış)
 │  │  ├─ app/                   #   routes: /, /play/[room], /results/[room], /market, /me
-│  │  └─ game/                  #   Phaser scenes, netcode, renderer, input, audio
+│  │  └─ game/                  #   3D arena (Three.js), menus, HUD, netcode, input, audio
 │  ├─ bots/                     # Node bot runner (A*, state machine)  — Barış
 │  └─ services/                 # faucet API, room watcher → Supabase  — Barış
 ├─ sim/                         # Python economy simulation             — Barış
@@ -32,7 +32,7 @@ snatchers/
 ## 2. System diagram
 
 ```
- Browser (Next.js + Phaser)                     Bot runner (Node)
+ Browser (Next.js + Three.js)                   Bot runner (Node)
    │  burner key / Phantom + session key           │  N bot keypairs + session keys
    │  move/buy/grab/tag/deposit @10Hz              │  same instructions as humans
    ▼                                               ▼
@@ -214,12 +214,20 @@ Otherwise ship C as a visual effect and remove all privacy claims from README/vi
 
 Neither of us is an artist, so the pipeline is built to look consistent without one:
 
-- **Tiles and UI**: Kenney CC0 packs (top-down tiles, UI pack), recoloured to one palette.
+- **Rendering**: the arena is drawn in 3D with Three.js: a fixed, tilted camera over the
+  same flat 2D world. Game logic, the collision bitmap, movement validation and every
+  program instruction stay 2D (x/y in px); 3D is only the view. Boot, Lobby and Results
+  are lightweight scenes, the HUD is a DOM overlay. Visual direction ("night shift at the
+  creature depot") and tokens live in `apps/web/game/render/palette.ts` and
+  `apps/web/app/tokens.css`. Decided after the `/dev/arena3d` proof of concept.
+- **World and props**: low-poly geometry built in code from `arena.json`, plus CC0 3D kits
+  where useful, in the depot palette. Fonts: Big Shoulders + Atkinson Hyperlegible Next (OFL).
 - **Creatures**: 12 original species. Base sprites generated with an image model using one
   fixed style prompt + reference sheet, then cleaned, background-removed and normalised to
   128×128 (scripted in `assets/pipeline/`). Every sprite reviewed by hand for originality
-  (no resemblance to Brainrot or any existing character).
-- **Rarity/mutation**: no extra sprites. Phaser pipelines / shaders: tint (gold), crystalline
+  (no resemblance to Brainrot or any existing character). In the 3D arena they are
+  camera-facing billboards; real 3D models may replace them later.
+- **Rarity/mutation**: no extra sprites. Three.js shader materials: tint (gold), crystalline
   (diamond), hue-cycle (rainbow), glow + particles per rarity.
 - **Animation**: squash-and-stretch tweens (idle bob, carried wobble) instead of frame
   animation.
