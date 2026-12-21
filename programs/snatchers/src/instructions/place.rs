@@ -72,7 +72,11 @@ pub fn handle<'info>(ctx: Context<'info, OwnPedestal<'info>>, pedestal_idx: u8) 
         .player
         .carrying
         .ok_or(SnatchersError::NotCarrying)?;
-    require!(carry.kind == CarryKind::Bought, SnatchersError::NotOwner);
+    // A stolen creature goes through `deposit`, which transfers ownership.
+    require!(
+        carry.kind == CarryKind::Bought,
+        SnatchersError::DepositCrossingRequired
+    );
     require!(
         accounts.base.pedestals[index].is_none()
             && accounts.base.reserved_pedestals & (1 << index) == 0,

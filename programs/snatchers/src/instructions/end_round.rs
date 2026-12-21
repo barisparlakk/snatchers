@@ -85,10 +85,8 @@ fn release_batch<'info>(
     let room = &ctx.accounts.room;
     let targets = ctx.remaining_accounts;
     if player_mask == 0 && base_mask == 0 {
-        require!(
-            room.delegation_complete,
-            SnatchersError::InvalidSettlementBatch
-        );
+        // Don't require delegation_complete here: a batch whose commit never reached L1 has
+        // already cleared it, and must be sent again.
         require_eq!(targets.len(), 1, SnatchersError::InvalidSettlementBatch);
         require_keys_eq!(
             targets[0].key(),

@@ -18,6 +18,10 @@ use crate::{
     },
 };
 
+/// The ER rejects commit 11 of an account in one delegation unless a fee vault pays for it.
+/// The final commit-and-undelegate still works past this limit.
+pub const MAX_SPONSORED_COMMITS: u8 = 10;
+
 #[commit]
 #[derive(Accounts, Session)]
 pub struct Deposit<'info> {
@@ -57,6 +61,9 @@ pub struct CreatureStolen {
     pub thief: Pubkey,
     pub victim: Pubkey,
     pub steal_count: u8,
+    /// This transaction also commits both bases to L1. When false, the steal reaches L1 with
+    /// a later commit or at settlement.
+    pub committed: bool,
 }
 
 pub fn handle<'info>(ctx: Context<'info, Deposit<'info>>) -> Result<()> {
@@ -125,16 +132,23 @@ pub fn handle<'info>(ctx: Context<'info, Deposit<'info>>) -> Result<()> {
             )?;
             let creature = transfer_stolen(carry, base, destination, victim, victim_base, now)?;
 
-            // The scheduler reads account data during CPI, before Anchor's usual exit.
-            victim_base.exit(&crate::ID)?;
-            base.exit(&crate::ID)?;
-            MagicIntentBundleBuilder::new(
-                accounts.payer.to_account_info(),
-                accounts.magic_context.to_account_info(),
-                accounts.magic_program.to_account_info(),
-            )
-            .commit(&[victim_base.to_account_info(), base.to_account_info()])
-            .build_and_invoke()?;
+            // Commit both bases or neither, so L1 never shows the creature in two bases.
+            let committed = victim_base.commit_count < MAX_SPONSORED_COMMITS
+                && base.commit_count < MAX_SPONSORED_COMMITS;
+            if committed {
+                victim_base.commit_count += 1;
+                base.commit_count += 1;
+                // The scheduler reads account data during CPI, before Anchor's usual exit.
+                victim_base.exit(&crate::ID)?;
+                base.exit(&crate::ID)?;
+                MagicIntentBundleBuilder::new(
+                    accounts.payer.to_account_info(),
+                    accounts.magic_context.to_account_info(),
+                    accounts.magic_program.to_account_info(),
+                )
+                .commit(&[victim_base.to_account_info(), base.to_account_info()])
+                .build_and_invoke()?;
+            }
             emit!(CreatureStolen {
                 room: room.key(),
                 creature_id: creature.id,
@@ -143,6 +157,7 @@ pub fn handle<'info>(ctx: Context<'info, Deposit<'info>>) -> Result<()> {
                 thief: player.authority,
                 victim: victim.authority,
                 steal_count: creature.steal_count,
+                committed,
             });
         }
     }
@@ -161,10 +176,7 @@ fn transfer_stolen(
 ) -> Result<CreatureRec> {
     let source = reserved_slot(victim_base, carry)?;
     let mut creature = carry.creature;
-    creature.steal_count = creature
-        .steal_count
-        .checked_add(1)
-        .ok_or(SnatchersError::CounterOverflow)?;
+    creature.steal_count = creature.steal_count.saturating_add(1);
     if victim_base.insured_until_slot[source] > now {
         let value =
             calc_creature_bank_value_milli(creature.species, creature.rarity, creature.mutation);
@@ -173,6 +185,8 @@ fn transfer_stolen(
             .cash
             .checked_add(payout)
             .ok_or(SnatchersError::CounterOverflow)?;
+        // One premium pays once. Otherwise two players could trade steals for payouts.
+        victim_base.insured_until_slot[source] = 0;
     }
     victim_base.reserved_pedestals &= !(1 << source);
     base.pedestals[destination] = Some(creature);
@@ -200,7 +214,7 @@ mod tests {
             from_pedestal: 2,
             kind: CarryKind::Stolen,
         };
-        for (insurance_until, expected_payout) in [(25, 67_200), (20, 0)] {
+        for (insurance_until, insurance_after, expected_payout) in [(25, 0, 67_200), (20, 20, 0)] {
             let mut base = Base::default();
             let mut victim = PlayerState {
                 cash: 120_000,
@@ -219,7 +233,7 @@ mod tests {
             assert_eq!(stolen.steal_count, 3);
             assert_eq!(victim_base.pedestals[2], None);
             assert_eq!(victim_base.reserved_pedestals, 0);
-            assert_eq!(victim_base.insured_until_slot[2], insurance_until);
+            assert_eq!(victim_base.insured_until_slot[2], insurance_after);
             assert_eq!(victim.cash, 120_000 + expected_payout);
         }
     }

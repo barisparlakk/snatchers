@@ -81,4 +81,10 @@ pub enum SnatchersError {
     EmptyPedestal,
     #[msg("Cross your own door inward while carrying this creature")]
     DepositCrossingRequired,
+    #[msg("The door lock is still active or recharging")]
+    LockRecharging,
+    #[msg("The room's slot duration does not match the selected validator")]
+    SlotDurationMismatch,
+    #[msg("The conveyor has no free slot for the dropped creature")]
+    BeltFull,
 }

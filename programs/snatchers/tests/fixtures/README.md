@@ -1,0 +1,1 @@
+`noop.so` is an SBF program that accepts every instruction. It is `noop_aligned.so` from the test files of [`solana-bpf-loader-program` 4.2.2](https://crates.io/crates/solana-bpf-loader-program/4.2.2) (Apache-2.0). `program.rs` loads it at the Magic Program address so that a steal can complete in LiteSVM.

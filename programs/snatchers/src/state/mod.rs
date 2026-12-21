@@ -60,6 +60,8 @@ pub struct Room {
     pub income_remainders: [u16; BASE_SLOT_COUNT],
     pub crank_scheduled: bool,
     pub vrf_request_pending: bool,
+    /// Slot of the outstanding VRF request. A lost request is sent again after a timeout.
+    pub vrf_request_slot: u64,
 }
 
 impl Room {
@@ -139,6 +141,8 @@ pub struct Base {
     pub lock_ready_slot: u64,
     /// Bit per pedestal kept for its owner while a grabbed creature is carried.
     pub reserved_pedestals: u8,
+    /// Commits to L1 since delegation. `deposit` stops at `MAX_SPONSORED_COMMITS`.
+    pub commit_count: u8,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, InitSpace, Clone, Copy, Debug, PartialEq, Eq)]
@@ -159,6 +163,8 @@ pub struct BeltItem {
     pub spawn_slot: u64,
     /// Initial horizontal offset in pixels from the start of the belt.
     pub position: u16,
+    /// The item rides from right to left, toward the start of the belt.
+    pub from_right: bool,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, InitSpace, Clone, Copy, Debug, PartialEq, Eq)]

@@ -126,6 +126,17 @@ pub mod snatchers {
         instructions::sell_to_bank::handle(ctx, pedestal_idx)
     }
 
+    pub fn buy_insurance<'info>(
+        ctx: Context<'info, OwnPedestal<'info>>,
+        pedestal_idx: u8,
+    ) -> Result<()> {
+        instructions::buy_insurance::handle(ctx, pedestal_idx)
+    }
+
+    pub fn lock_door(ctx: Context<LockDoor>) -> Result<()> {
+        instructions::lock_door::handle(ctx)
+    }
+
     pub fn grab<'info>(
         ctx: Context<'info, Raid<'info>>,
         base_idx: u8,

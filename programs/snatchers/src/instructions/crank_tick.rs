@@ -10,8 +10,8 @@ use hydra_api::instruction::{SchedMeta, ScheduledIx};
 use crate::{
     constants::{
         calc_creature_income_milli_per_sec, calc_creature_price, ms_to_slots, PointPx,
-        BASE_SLOT_COUNT, BELT_LENGTH_PX, BELT_START_PX, CONVEYOR_MAX_VISIBLE_ITEMS,
-        CONVEYOR_RIDE_DURATION_MS, CONVEYOR_SPAWN_INTERVAL_MS, CRANK_INTERVAL_MS,
+        BASE_SLOT_COUNT, BELT_LENGTH_PX, BELT_START_PX, CONVEYOR_RIDE_DURATION_MS,
+        CONVEYOR_SPAWN_INTERVAL_MS, CRANK_INTERVAL_MS,
     },
     errors::SnatchersError,
     instructions::{
@@ -113,7 +113,8 @@ pub fn schedule(ctx: Context<ScheduleCrank>) -> Result<()> {
             interval_slots: interval,
             remaining: 0,
             priority_tip: 0,
-            cu_limit: 200_000,
+            // The bell with six stolen carries used about 150,000 before the Hydra cancel.
+            cu_limit: 400_000,
             scheduled: &[ScheduledIx {
                 program_id: crate::ID.to_bytes(),
                 metas: &metas,
@@ -181,7 +182,7 @@ pub(super) fn advance<'info>(
         room.state = RoomState::Settling;
     } else {
         spawn(room, slot)?;
-        vrf::request_next_roll(room, vrf)?;
+        vrf::request_next_roll(room, slot, vrf)?;
     }
     Ok(())
 }
@@ -309,10 +310,16 @@ pub(super) fn accrue_income(room: &mut Room, player: &mut PlayerState, base: &Ba
 pub(super) fn belt_position(item: &BeltItem, slot: u64, ms_per_slot: u16) -> Option<PointPx> {
     let ride_slots = ms_to_slots(CONVEYOR_RIDE_DURATION_MS, u64::from(ms_per_slot));
     let elapsed = slot.saturating_sub(item.spawn_slot).min(ride_slots);
-    let length = u64::from(BELT_LENGTH_PX);
-    let offset = u64::from(item.position) + elapsed * length / ride_slots;
-    (offset < length).then(|| PointPx {
-        x: BELT_START_PX.x + offset as u16,
+    let travelled = (elapsed * u64::from(BELT_LENGTH_PX) / ride_slots) as u16;
+    let offset = if item.from_right {
+        item.position.checked_sub(travelled)?
+    } else {
+        item.position
+            .checked_add(travelled)
+            .filter(|offset| *offset < BELT_LENGTH_PX)?
+    };
+    Some(PointPx {
+        x: BELT_START_PX.x + offset,
         y: BELT_START_PX.y,
     })
 }
@@ -332,14 +339,17 @@ fn spawn(room: &mut Account<Room>, slot: u64) -> Result<()> {
     let Some(roll) = room.pending_roll else {
         return Ok(());
     };
-    let capacity = conveyor_capacity(room);
-    let Some(index) = room.conveyor[..capacity].iter().position(Option::is_none) else {
+    let Some(index) = room.conveyor.iter().position(Option::is_none) else {
         return Ok(());
     };
 
+    // Creatures start at the center and alternate sides, so no seat is favored. Even
+    // spawns ride right and odd ones left.
+    let from_right = room.next_creature_seq % 2 == 1;
     room.conveyor[index] = Some(BeltItem {
         spawn_slot: slot,
-        position: 0,
+        position: BELT_LENGTH_PX / 2,
+        from_right,
         creature: CreatureRec {
             id: room.allocate_creature_id()?,
             species: roll.species,
@@ -363,15 +373,6 @@ fn spawn(room: &mut Account<Room>, slot: u64) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn conveyor_capacity(room: &Account<Room>) -> usize {
-    // Pre-crank rooms use one conveyor item's space for the current trailing fields.
-    if room.to_account_info().data_len() < Room::DISCRIMINATOR.len() + Room::INIT_SPACE {
-        CONVEYOR_MAX_VISIBLE_ITEMS - 1
-    } else {
-        CONVEYOR_MAX_VISIBLE_ITEMS
-    }
-}
-
 fn cancel<'info>(
     room: &mut Account<'info, Room>,
     bump: u8,
@@ -386,6 +387,11 @@ fn cancel<'info>(
     )?;
     require!(accounts.is_empty(), SnatchersError::InvalidRoomAccounts);
     hydra.validate_crank(room.key())?;
+    // The bell must ring even if the crank is already gone.
+    if hydra.crank.owner != &hydra_api::ephemeral::ID || hydra.crank.data_is_empty() {
+        room.crank_scheduled = false;
+        return Ok(());
+    }
     let sponsor = room.to_account_info();
     hydra_cpi::cancel(
         &sponsor,

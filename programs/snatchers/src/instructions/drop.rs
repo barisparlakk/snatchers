@@ -5,7 +5,7 @@ use crate::{
     constants::{PointPx, BASES, BELT_LENGTH_PX, BELT_START_PX},
     errors::SnatchersError,
     instructions::{
-        crank_tick::{belt_position, conveyor_capacity},
+        crank_tick::belt_position,
         move_player::{inside_base, running_slot},
         raid::{restore_stolen, settle_pair, validate_rival},
     },
@@ -67,23 +67,27 @@ pub fn handle<'info>(ctx: Context<'info, DropCreature<'info>>) -> Result<()> {
                     && ctx.remaining_accounts.is_empty(),
                 SnatchersError::InvalidRoomAccounts
             );
-            let capacity = conveyor_capacity(room);
             let ms_per_slot = room.ms_per_slot;
-            if let Some(slot) = room.conveyor[..capacity].iter_mut().find(|slot| {
-                slot.is_none_or(|item| belt_position(&item, now, ms_per_slot).is_none())
-            }) {
-                // The belt stores a horizontal offset from its start. Put the
-                // creature on the track at the nearest X, or discard it if full.
-                let position = point
-                    .x
-                    .saturating_sub(BELT_START_PX.x)
-                    .min(BELT_LENGTH_PX - 1);
-                *slot = Some(BeltItem {
-                    creature: carry.creature,
-                    spawn_slot: now,
-                    position,
-                });
-            }
+            // The player paid for this creature, so keep it in hand when the belt is full.
+            let slot = room
+                .conveyor
+                .iter_mut()
+                .find(|slot| {
+                    slot.is_none_or(|item| belt_position(&item, now, ms_per_slot).is_none())
+                })
+                .ok_or(SnatchersError::BeltFull)?;
+            // The belt stores a horizontal offset from its start. Put the creature on the
+            // track at the nearest X and send it toward the farther end.
+            let position = point
+                .x
+                .saturating_sub(BELT_START_PX.x)
+                .min(BELT_LENGTH_PX - 1);
+            *slot = Some(BeltItem {
+                creature: carry.creature,
+                spawn_slot: now,
+                position,
+                from_right: position > BELT_LENGTH_PX / 2,
+            });
         }
         CarryKind::Stolen => {
             let victim = accounts

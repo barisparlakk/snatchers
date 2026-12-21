@@ -82,12 +82,20 @@ pub(crate) use vrf::__client_accounts_vrf_callback;
 pub(crate) use vrf::__cpi_client_accounts_vrf_callback;
 
 pub mod buy;
+pub mod buy_insurance;
+pub mod lock_door;
 pub mod place;
 pub mod sell_to_bank;
-pub use {buy::Buy, place::OwnPedestal};
-pub(crate) use {buy::__client_accounts_buy, place::__client_accounts_own_pedestal};
+pub use {buy::Buy, lock_door::LockDoor, place::OwnPedestal};
+pub(crate) use {
+    buy::__client_accounts_buy, lock_door::__client_accounts_lock_door,
+    place::__client_accounts_own_pedestal,
+};
 #[cfg(feature = "cpi")]
-pub(crate) use {buy::__cpi_client_accounts_buy, place::__cpi_client_accounts_own_pedestal};
+pub(crate) use {
+    buy::__cpi_client_accounts_buy, lock_door::__cpi_client_accounts_lock_door,
+    place::__cpi_client_accounts_own_pedestal,
+};
 
 pub mod deposit;
 pub mod drop;
