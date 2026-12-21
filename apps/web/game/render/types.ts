@@ -1,3 +1,5 @@
+import type { MutationId, RarityId, SpeciesId } from "shared";
+
 export type {
   ArenaBase,
   ArenaBelt,
@@ -38,4 +40,19 @@ export interface BaseRenderState {
   readonly lockDurationMs?: number;
   readonly occupiedPedestals?: readonly number[];
   readonly insuredPedestals?: readonly number[];
+}
+
+/** One creature to draw. Ids stay the same while it rides, is carried or stands on a pedestal. */
+export interface CreatureRenderState {
+  readonly id: string;
+  readonly placement: "belt" | "pedestal" | "carried";
+  readonly speciesId: SpeciesId;
+  readonly rarityId: RarityId;
+  readonly mutationId: MutationId;
+  /** Whole cash. */
+  readonly price: number;
+  readonly x: number;
+  readonly y: number;
+  /** Time since it dropped onto the belt. Belt creatures only. */
+  readonly ageMs?: number;
 }

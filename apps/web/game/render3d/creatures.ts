@@ -9,7 +9,7 @@ import {
   type RarityId,
   type SpeciesId,
 } from "shared";
-import type { ArenaContract } from "../render/types";
+import type { ArenaContract, CreatureRenderState } from "../render/types";
 import {
   CreatureBillboardBatch3D,
   createCreatureSharedAssets3D,
@@ -59,6 +59,11 @@ interface PedestalPlacement {
   readonly rarityId: RarityId;
   readonly mutationId: MutationId;
   readonly showTag: boolean;
+}
+
+interface LiveVisual {
+  readonly visual: CreatureVisual3DHandle;
+  readonly tagObject: CSS2DObject | null;
 }
 
 interface ActiveBeltVisual {
@@ -176,6 +181,8 @@ const PEDESTAL_PLACEMENTS: readonly PedestalPlacement[] = [
 const BELT_TOP_Y = 0.29;
 const PEDESTAL_TOP_Y = 0.24;
 const CREATURE_SCALE = 1.25;
+/** Above the raised arms of the player who carries it. */
+const CARRIED_Y = 1.02;
 
 export interface Creature3DManagerOptions {
   readonly showcase?: boolean;
@@ -192,6 +199,8 @@ export class Creature3DManager {
   private readonly root = new THREE.Group();
   private readonly pedestalVisuals: CreatureVisual3DHandle[] = [];
   private readonly beltVisuals = new Map<string, ActiveBeltVisual>();
+  private readonly liveVisuals = new Map<string, LiveVisual>();
+  private liveCreatures: readonly CreatureRenderState[] = [];
   private readonly tagObjects: CSS2DObject[] = [];
   private readonly particleSystem: RarityParticleSystem3D;
 
@@ -240,6 +249,97 @@ export class Creature3DManager {
     for (const active of this.beltVisuals.values()) {
       active.visual.setReducedMotion(reduced);
     }
+    for (const live of this.liveVisuals.values()) {
+      live.visual.setReducedMotion(reduced);
+    }
+  }
+
+  /** Replaces the creatures of a live round. Call it every frame; it does nothing in showcases. */
+  public setLiveCreatures(creatures: readonly CreatureRenderState[]): void {
+    this.liveCreatures = creatures;
+  }
+
+  private createLiveVisual(creature: CreatureRenderState): LiveVisual {
+    const { id, placement, speciesId, rarityId } = creature;
+    const scale =
+      CREATURE_SCALE * (placement === "belt" ? (rarityId === 3 ? 1.12 : 1) : 0.94);
+    const visual = createCreatureVisual3D({
+      speciesId,
+      rarity: rarityId,
+      mutation: creature.mutationId,
+      scale,
+      motionMode: placement === "belt" ? "belt" : "idle",
+      reducedMotion: this.reducedMotion,
+      sharedAssets: this.sharedAssets ?? undefined,
+      particleSystem: this.particleSystem,
+      emitterId: id,
+    });
+    let tagObject: CSS2DObject | null = null;
+    if (placement !== "carried") {
+      tagObject = new CSS2DObject(
+        createShippingTagElement({
+          id,
+          speciesId,
+          rarityId,
+          price: creature.price,
+          compact: placement === "pedestal",
+        }),
+      );
+      tagObject.position.set(0, scale * 1.08, 0);
+      visual.object3d.add(tagObject);
+    }
+    this.root.add(visual.object3d);
+    return { visual, tagObject };
+  }
+
+  private destroyLiveVisual({ visual, tagObject }: LiveVisual): void {
+    if (tagObject) {
+      tagObject.element.remove();
+      visual.object3d.remove(tagObject);
+    }
+    visual.dispose();
+  }
+
+  private updateLive(elapsedMs: number, dtMs: number): void {
+    const present = new Set<string>();
+    const { startPx, lengthPx } = this.arena.belt;
+    for (const creature of this.liveCreatures) {
+      present.add(creature.id);
+      let live = this.liveVisuals.get(creature.id);
+      if (!live) {
+        live = this.createLiveVisual(creature);
+        this.liveVisuals.set(creature.id, live);
+      }
+      const { object3d } = live.visual;
+      if (creature.placement === "belt") {
+        // Creatures ride from the center to either end, so both ends count as the exit.
+        const fromCenter = Math.abs(creature.x - startPx.x - lengthPx / 2) / (lengthPx / 2);
+        const motion = computeBeltCreatureMotion(
+          creature.ageMs ?? Number.POSITIVE_INFINITY,
+          fromCenter,
+          this.reducedMotion,
+        );
+        const at = worldPxToScene(creature, BELT_TOP_Y + motion.offsetY, this.arena.tileSize);
+        object3d.position.set(at.x, at.y, at.z);
+        object3d.scale.set(motion.scaleX, motion.scaleY, motion.scaleX);
+        if (live.tagObject) {
+          live.tagObject.element.style.opacity =
+            motion.tagOpacity >= 0.999 ? "" : motion.tagOpacity.toFixed(3);
+        }
+      } else {
+        const height = creature.placement === "carried" ? CARRIED_Y : PEDESTAL_TOP_Y;
+        const at = worldPxToScene(creature, height, this.arena.tileSize);
+        object3d.position.set(at.x, at.y, at.z);
+      }
+      object3d.updateMatrixWorld(true);
+      live.visual.update(dtMs);
+    }
+    for (const [id, live] of this.liveVisuals) {
+      if (present.has(id)) continue;
+      this.destroyLiveVisual(live);
+      this.liveVisuals.delete(id);
+    }
+    this.particleSystem.update(elapsedMs / 1000);
   }
 
   private async loadAtlas(): Promise<void> {
@@ -363,14 +463,14 @@ export class Creature3DManager {
       return;
     }
 
-    if (!this.showcase) {
-      this.lastElapsedMs = elapsedMs;
-      return;
-    }
-
     const dtMs =
       this.lastElapsedMs === null ? 0 : Math.min(100, Math.max(0, elapsedMs - this.lastElapsedMs));
     this.lastElapsedMs = elapsedMs;
+
+    if (!this.showcase) {
+      this.updateLive(elapsedMs, dtMs);
+      return;
+    }
 
     // Pedestal idle squash-and-stretch bob + shader time
     for (const visual of this.pedestalVisuals) {
@@ -439,6 +539,11 @@ export class Creature3DManager {
       this.destroyBeltVisual(active);
     }
     this.beltVisuals.clear();
+
+    for (const live of this.liveVisuals.values()) {
+      this.destroyLiveVisual(live);
+    }
+    this.liveVisuals.clear();
 
     for (const visual of this.pedestalVisuals) {
       visual.dispose();

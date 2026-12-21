@@ -2,7 +2,7 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
-  transpilePackages: ["shared", "sdk"],
+  transpilePackages: ["shared", "sdk", "bots"],
 };
 
 export default nextConfig;

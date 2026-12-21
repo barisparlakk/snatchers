@@ -40,9 +40,18 @@ export const ROOM_SEED: Uint8Array = encoder.encode("room");
 export const PLAYER_SEED: Uint8Array = encoder.encode("player");
 export const BASE_SEED: Uint8Array = encoder.encode("base");
 export const BOT_AUTHORITY_SEED: Uint8Array = encoder.encode("bot_authority");
+export const COLLECTION_SEED: Uint8Array = encoder.encode("collection");
+export const COLLECTION_AUTHORITY_SEED: Uint8Array = encoder.encode("collection_authority");
+export const CREATURE_ASSET_SEED: Uint8Array = encoder.encode("creature");
 export const VRF_IDENTITY_SEED: Uint8Array = encoder.encode("identity");
 export const HYDRA_CRANK_SEED: Uint8Array = encoder.encode("crank");
 export const BUFFER_SEED: Uint8Array = encoder.encode("buffer");
 export const DELEGATION_RECORD_SEED: Uint8Array = encoder.encode("delegation");
 export const DELEGATION_METADATA_SEED: Uint8Array = encoder.encode("delegation-metadata");
 export const UNDELEGATE_BUFFER_SEED: Uint8Array = encoder.encode("undelegate-buffer");
+
+/**
+ * Steals per base that the rollup commits to L1 right away (`MAX_SPONSORED_COMMITS` in the
+ * program). Later ones reach L1 when the round settles.
+ */
+export const MAX_SPONSORED_COMMITS = 10;

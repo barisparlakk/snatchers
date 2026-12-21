@@ -187,6 +187,241 @@ export type Snatchers = {
       ];
     },
     {
+      name: "buy";
+      discriminator: [102, 6, 61, 18, 1, 218, 235, 234];
+      accounts: [
+        {
+          name: "payer";
+          signer: true;
+        },
+        {
+          name: "room";
+          writable: true;
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [114, 111, 111, 109];
+              },
+              {
+                kind: "account";
+                path: "room.id";
+                account: "room";
+              },
+            ];
+          };
+          relations: ["player"];
+        },
+        {
+          name: "player";
+          writable: true;
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [112, 108, 97, 121, 101, 114];
+              },
+              {
+                kind: "account";
+                path: "room";
+              },
+              {
+                kind: "account";
+                path: "player.authority";
+                account: "playerState";
+              },
+            ];
+          };
+        },
+        {
+          name: "sessionToken";
+          optional: true;
+        },
+      ];
+      args: [
+        {
+          name: "beltSlot";
+          type: "u8";
+        },
+        {
+          name: "expectedCreatureId";
+          type: "u64";
+        },
+      ];
+    },
+    {
+      name: "buyInsurance";
+      discriminator: [20, 118, 1, 239, 176, 123, 243, 50];
+      accounts: [
+        {
+          name: "payer";
+          signer: true;
+        },
+        {
+          name: "room";
+          writable: true;
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [114, 111, 111, 109];
+              },
+              {
+                kind: "account";
+                path: "room.id";
+                account: "room";
+              },
+            ];
+          };
+          relations: ["player", "base"];
+        },
+        {
+          name: "player";
+          writable: true;
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [112, 108, 97, 121, 101, 114];
+              },
+              {
+                kind: "account";
+                path: "room";
+              },
+              {
+                kind: "account";
+                path: "player.authority";
+                account: "playerState";
+              },
+            ];
+          };
+        },
+        {
+          name: "sessionToken";
+          optional: true;
+        },
+        {
+          name: "base";
+          writable: true;
+        },
+      ];
+      args: [
+        {
+          name: "pedestalIdx";
+          type: "u8";
+        },
+      ];
+    },
+    {
+      name: "cashOut";
+      discriminator: [1, 110, 57, 58, 159, 157, 243, 192];
+      accounts: [
+        {
+          name: "payer";
+          docs: [
+            "Pays for the NFT. It can differ from `owner`, whose guest wallet may be almost empty.",
+          ];
+          writable: true;
+          signer: true;
+        },
+        {
+          name: "owner";
+          docs: ["The player's own wallet. Session keys can't cash out."];
+          signer: true;
+          relations: ["base"];
+        },
+        {
+          name: "recipient";
+        },
+        {
+          name: "room";
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [114, 111, 111, 109];
+              },
+              {
+                kind: "account";
+                path: "room.id";
+                account: "room";
+              },
+            ];
+          };
+          relations: ["base"];
+        },
+        {
+          name: "base";
+          writable: true;
+        },
+        {
+          name: "config";
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [99, 111, 110, 102, 105, 103];
+              },
+            ];
+          };
+        },
+        {
+          name: "collection";
+          writable: true;
+        },
+        {
+          name: "collectionAuthority";
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [
+                  99,
+                  111,
+                  108,
+                  108,
+                  101,
+                  99,
+                  116,
+                  105,
+                  111,
+                  110,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121,
+                ];
+              },
+            ];
+          };
+        },
+        {
+          name: "asset";
+          writable: true;
+        },
+        {
+          name: "mplCoreProgram";
+          address: "CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d";
+        },
+        {
+          name: "systemProgram";
+          address: "11111111111111111111111111111111";
+        },
+      ];
+      args: [
+        {
+          name: "pedestalIdx";
+          type: "u8";
+        },
+      ];
+    },
+    {
       name: "crankTick";
       discriminator: [150, 187, 23, 252, 153, 201, 51, 133];
       accounts: [
@@ -747,6 +982,151 @@ export type Snatchers = {
       args: [];
     },
     {
+      name: "deposit";
+      discriminator: [242, 35, 198, 137, 82, 225, 242, 182];
+      accounts: [
+        {
+          name: "payer";
+          writable: true;
+          signer: true;
+        },
+        {
+          name: "room";
+          writable: true;
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [114, 111, 111, 109];
+              },
+              {
+                kind: "account";
+                path: "room.id";
+                account: "room";
+              },
+            ];
+          };
+          relations: ["player", "base"];
+        },
+        {
+          name: "player";
+          writable: true;
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [112, 108, 97, 121, 101, 114];
+              },
+              {
+                kind: "account";
+                path: "room";
+              },
+              {
+                kind: "account";
+                path: "player.authority";
+                account: "playerState";
+              },
+            ];
+          };
+        },
+        {
+          name: "sessionToken";
+          optional: true;
+        },
+        {
+          name: "base";
+          writable: true;
+        },
+        {
+          name: "victimPlayer";
+          writable: true;
+          optional: true;
+        },
+        {
+          name: "victimBase";
+          writable: true;
+          optional: true;
+        },
+        {
+          name: "magicProgram";
+          address: "Magic11111111111111111111111111111111111111";
+        },
+        {
+          name: "magicContext";
+          writable: true;
+          address: "MagicContext1111111111111111111111111111111";
+        },
+      ];
+      args: [];
+    },
+    {
+      name: "drop";
+      discriminator: [91, 71, 28, 206, 130, 176, 162, 145];
+      accounts: [
+        {
+          name: "payer";
+          signer: true;
+        },
+        {
+          name: "room";
+          writable: true;
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [114, 111, 111, 109];
+              },
+              {
+                kind: "account";
+                path: "room.id";
+                account: "room";
+              },
+            ];
+          };
+          relations: ["player", "base"];
+        },
+        {
+          name: "player";
+          writable: true;
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [112, 108, 97, 121, 101, 114];
+              },
+              {
+                kind: "account";
+                path: "room";
+              },
+              {
+                kind: "account";
+                path: "player.authority";
+                account: "playerState";
+              },
+            ];
+          };
+        },
+        {
+          name: "sessionToken";
+          optional: true;
+        },
+        {
+          name: "base";
+        },
+        {
+          name: "victimPlayer";
+          writable: true;
+          optional: true;
+        },
+        {
+          name: "victimBase";
+          writable: true;
+          optional: true;
+        },
+      ];
+      args: [];
+    },
+    {
       name: "endRound";
       discriminator: [54, 47, 1, 200, 250, 6, 144, 63];
       accounts: [
@@ -802,6 +1182,81 @@ export type Snatchers = {
         },
       ];
       args: [];
+    },
+    {
+      name: "grab";
+      discriminator: [166, 108, 246, 251, 19, 39, 76, 111];
+      accounts: [
+        {
+          name: "payer";
+          signer: true;
+        },
+        {
+          name: "room";
+          writable: true;
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [114, 111, 111, 109];
+              },
+              {
+                kind: "account";
+                path: "room.id";
+                account: "room";
+              },
+            ];
+          };
+          relations: ["player", "base"];
+        },
+        {
+          name: "player";
+          writable: true;
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [112, 108, 97, 121, 101, 114];
+              },
+              {
+                kind: "account";
+                path: "room";
+              },
+              {
+                kind: "account";
+                path: "player.authority";
+                account: "playerState";
+              },
+            ];
+          };
+        },
+        {
+          name: "sessionToken";
+          optional: true;
+        },
+        {
+          name: "base";
+          writable: true;
+        },
+        {
+          name: "rivalPlayer";
+          writable: true;
+        },
+        {
+          name: "rivalBase";
+          writable: true;
+        },
+      ];
+      args: [
+        {
+          name: "baseIdx";
+          type: "u8";
+        },
+        {
+          name: "pedestalIdx";
+          type: "u8";
+        },
+      ];
     },
     {
       name: "initConfig";
@@ -984,6 +1439,62 @@ export type Snatchers = {
       ];
     },
     {
+      name: "lockDoor";
+      discriminator: [30, 104, 3, 78, 192, 50, 249, 192];
+      accounts: [
+        {
+          name: "payer";
+          signer: true;
+        },
+        {
+          name: "room";
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [114, 111, 111, 109];
+              },
+              {
+                kind: "account";
+                path: "room.id";
+                account: "room";
+              },
+            ];
+          };
+          relations: ["player", "base"];
+        },
+        {
+          name: "player";
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [112, 108, 97, 121, 101, 114];
+              },
+              {
+                kind: "account";
+                path: "room";
+              },
+              {
+                kind: "account";
+                path: "player.authority";
+                account: "playerState";
+              },
+            ];
+          };
+        },
+        {
+          name: "sessionToken";
+          optional: true;
+        },
+        {
+          name: "base";
+          writable: true;
+        },
+      ];
+      args: [];
+    },
+    {
       name: "movePlayer";
       discriminator: [17, 58, 68, 221, 186, 117, 140, 231];
       accounts: [
@@ -1051,6 +1562,69 @@ export type Snatchers = {
         {
           name: "clientSequence";
           type: "u64";
+        },
+      ];
+    },
+    {
+      name: "place";
+      discriminator: [143, 53, 56, 40, 41, 16, 5, 75];
+      accounts: [
+        {
+          name: "payer";
+          signer: true;
+        },
+        {
+          name: "room";
+          writable: true;
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [114, 111, 111, 109];
+              },
+              {
+                kind: "account";
+                path: "room.id";
+                account: "room";
+              },
+            ];
+          };
+          relations: ["player", "base"];
+        },
+        {
+          name: "player";
+          writable: true;
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [112, 108, 97, 121, 101, 114];
+              },
+              {
+                kind: "account";
+                path: "room";
+              },
+              {
+                kind: "account";
+                path: "player.authority";
+                account: "playerState";
+              },
+            ];
+          };
+        },
+        {
+          name: "sessionToken";
+          optional: true;
+        },
+        {
+          name: "base";
+          writable: true;
+        },
+      ];
+      args: [
+        {
+          name: "pedestalIdx";
+          type: "u8";
         },
       ];
     },
@@ -1243,6 +1817,151 @@ export type Snatchers = {
       args: [];
     },
     {
+      name: "sellToBank";
+      discriminator: [190, 197, 194, 186, 69, 189, 46, 70];
+      accounts: [
+        {
+          name: "payer";
+          signer: true;
+        },
+        {
+          name: "room";
+          writable: true;
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [114, 111, 111, 109];
+              },
+              {
+                kind: "account";
+                path: "room.id";
+                account: "room";
+              },
+            ];
+          };
+          relations: ["player", "base"];
+        },
+        {
+          name: "player";
+          writable: true;
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [112, 108, 97, 121, 101, 114];
+              },
+              {
+                kind: "account";
+                path: "room";
+              },
+              {
+                kind: "account";
+                path: "player.authority";
+                account: "playerState";
+              },
+            ];
+          };
+        },
+        {
+          name: "sessionToken";
+          optional: true;
+        },
+        {
+          name: "base";
+          writable: true;
+        },
+      ];
+      args: [
+        {
+          name: "pedestalIdx";
+          type: "u8";
+        },
+      ];
+    },
+    {
+      name: "setCollection";
+      discriminator: [192, 254, 206, 76, 168, 182, 59, 223];
+      accounts: [
+        {
+          name: "admin";
+          writable: true;
+          signer: true;
+          relations: ["config"];
+        },
+        {
+          name: "config";
+          writable: true;
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [99, 111, 110, 102, 105, 103];
+              },
+            ];
+          };
+        },
+        {
+          name: "collection";
+          writable: true;
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [99, 111, 108, 108, 101, 99, 116, 105, 111, 110];
+              },
+            ];
+          };
+        },
+        {
+          name: "collectionAuthority";
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [
+                  99,
+                  111,
+                  108,
+                  108,
+                  101,
+                  99,
+                  116,
+                  105,
+                  111,
+                  110,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121,
+                ];
+              },
+            ];
+          };
+        },
+        {
+          name: "mplCoreProgram";
+          address: "CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d";
+        },
+        {
+          name: "systemProgram";
+          address: "11111111111111111111111111111111";
+        },
+      ];
+      args: [
+        {
+          name: "uri";
+          type: "string";
+        },
+      ];
+    },
+    {
       name: "settleRound";
       discriminator: [40, 101, 18, 1, 31, 129, 52, 77];
       accounts: [
@@ -1318,6 +2037,77 @@ export type Snatchers = {
       args: [];
     },
     {
+      name: "tag";
+      discriminator: [62, 126, 95, 189, 228, 237, 42, 150];
+      accounts: [
+        {
+          name: "payer";
+          signer: true;
+        },
+        {
+          name: "room";
+          writable: true;
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [114, 111, 111, 109];
+              },
+              {
+                kind: "account";
+                path: "room.id";
+                account: "room";
+              },
+            ];
+          };
+          relations: ["player", "base"];
+        },
+        {
+          name: "player";
+          writable: true;
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [112, 108, 97, 121, 101, 114];
+              },
+              {
+                kind: "account";
+                path: "room";
+              },
+              {
+                kind: "account";
+                path: "player.authority";
+                account: "playerState";
+              },
+            ];
+          };
+        },
+        {
+          name: "sessionToken";
+          optional: true;
+        },
+        {
+          name: "base";
+          writable: true;
+        },
+        {
+          name: "rivalPlayer";
+          writable: true;
+        },
+        {
+          name: "rivalBase";
+          writable: true;
+        },
+      ];
+      args: [
+        {
+          name: "carrierBaseIdx";
+          type: "u8";
+        },
+      ];
+    },
+    {
       name: "vrfCallback";
       discriminator: [248, 224, 55, 227, 56, 10, 108, 36];
       accounts: [
@@ -1378,6 +2168,16 @@ export type Snatchers = {
     {
       name: "room";
       discriminator: [156, 199, 67, 27, 222, 23, 185, 94];
+    },
+  ];
+  events: [
+    {
+      name: "creatureCashedOut";
+      discriminator: [13, 212, 91, 123, 49, 146, 240, 167];
+    },
+    {
+      name: "creatureStolen";
+      discriminator: [213, 218, 183, 248, 197, 199, 2, 0];
     },
   ];
   errors: [
@@ -1551,6 +2351,56 @@ export type Snatchers = {
       name: "crankAlreadyScheduled";
       msg: "The room already has a Hydra crank";
     },
+    {
+      code: 6034;
+      name: "emptyBeltSlot";
+      msg: "The selected conveyor slot has no active creature";
+    },
+    {
+      code: 6035;
+      name: "notCarrying";
+      msg: "The player is not carrying a creature";
+    },
+    {
+      code: 6036;
+      name: "invalidPedestal";
+      msg: "The pedestal index is outside the base";
+    },
+    {
+      code: 6037;
+      name: "emptyPedestal";
+      msg: "The selected pedestal has no creature";
+    },
+    {
+      code: 6038;
+      name: "depositCrossingRequired";
+      msg: "Cross your own door inward while carrying this creature";
+    },
+    {
+      code: 6039;
+      name: "lockRecharging";
+      msg: "The door lock is still active or recharging";
+    },
+    {
+      code: 6040;
+      name: "slotDurationMismatch";
+      msg: "The room's slot duration does not match the selected validator";
+    },
+    {
+      code: 6041;
+      name: "beltFull";
+      msg: "The conveyor has no free slot for the dropped creature";
+    },
+    {
+      code: 6042;
+      name: "roundNotEnded";
+      msg: "The round has not ended and returned to L1 yet";
+    },
+    {
+      code: 6043;
+      name: "invalidCollection";
+      msg: "The creature collection or its metadata URI is invalid";
+    },
   ];
   types: [
     {
@@ -1600,6 +2450,11 @@ export type Snatchers = {
             docs: ["Bit per pedestal kept for its owner while a grabbed creature is carried."];
             type: "u8";
           },
+          {
+            name: "commitCount";
+            docs: ["Commits to L1 since delegation. `deposit` stops at `MAX_SPONSORED_COMMITS`."];
+            type: "u8";
+          },
         ];
       };
     },
@@ -1622,7 +2477,13 @@ export type Snatchers = {
           },
           {
             name: "position";
+            docs: ["Initial horizontal offset in pixels from the start of the belt."];
             type: "u16";
+          },
+          {
+            name: "fromRight";
+            docs: ["The item rides from right to left, toward the start of the belt."];
+            type: "bool";
           },
         ];
       };
@@ -1725,6 +2586,34 @@ export type Snatchers = {
       };
     },
     {
+      name: "creatureCashedOut";
+      type: {
+        kind: "struct";
+        fields: [
+          {
+            name: "room";
+            type: "pubkey";
+          },
+          {
+            name: "creatureId";
+            type: "u64";
+          },
+          {
+            name: "owner";
+            type: "pubkey";
+          },
+          {
+            name: "recipient";
+            type: "pubkey";
+          },
+          {
+            name: "asset";
+            type: "pubkey";
+          },
+        ];
+      };
+    },
+    {
       name: "creatureRec";
       type: {
         kind: "struct";
@@ -1760,6 +2649,50 @@ export type Snatchers = {
           {
             name: "stealCount";
             type: "u8";
+          },
+        ];
+      };
+    },
+    {
+      name: "creatureStolen";
+      type: {
+        kind: "struct";
+        fields: [
+          {
+            name: "room";
+            type: "pubkey";
+          },
+          {
+            name: "creatureId";
+            type: "u64";
+          },
+          {
+            name: "fromBase";
+            type: "u8";
+          },
+          {
+            name: "toBase";
+            type: "u8";
+          },
+          {
+            name: "thief";
+            type: "pubkey";
+          },
+          {
+            name: "victim";
+            type: "pubkey";
+          },
+          {
+            name: "stealCount";
+            type: "u8";
+          },
+          {
+            name: "committed";
+            docs: [
+              "This transaction also commits both bases to L1. When false, the steal reaches L1 with",
+              "a later commit or at settlement.",
+            ];
+            type: "bool";
           },
         ];
       };
@@ -2009,6 +2942,13 @@ export type Snatchers = {
           {
             name: "vrfRequestPending";
             type: "bool";
+          },
+          {
+            name: "vrfRequestSlot";
+            docs: [
+              "Slot of the outstanding VRF request. A lost request is sent again after a timeout.",
+            ];
+            type: "u64";
           },
         ];
       };

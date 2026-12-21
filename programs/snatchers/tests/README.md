@@ -8,6 +8,8 @@ The lifecycle test runs six players through delegation, movement, and batched se
 NODE_PATH=/path/to/node_modules bash programs/snatchers/tests/run-local-lifecycle.sh
 ```
 
+Rooms run only on MagicBlock's public devnet validators. For the local rollup, build the program with `pnpm build:program -- --features local-validator`, and never deploy that build: the local validator's keypair is public.
+
 The script starts and stops its own validators. Set `MB_STACK_BASE_PORT`, `MB_STACK_ER_PORT`, and `MB_STACK_PUBLIC_PORT` to free ports if the defaults are occupied. Leave each port's successor free for WebSocket connections and the base port plus two free for the faucet. The stack writes logs to `target/lifecycle-stack.log`. The local test verifies that the ER freezes the room and accepts its commit-and-undelegate intents. On the pinned stack, Agave 3.1.10 rejects the ER 2.0.3 settlement transactions with `failed to deserialize VersionedTransaction`. Set `SNATCHERS_REQUIRE_L1=1` to require L1 ownership restoration when testing a compatible local stack.
 
 For the full settlement check against the deployed devnet program, use the matching local IDL and a funded wallet. If Config is absent, use the program upgrade authority wallet and set `SNATCHERS_E2E_CORE_COLLECTION` to the collection address. Config defaults the treasury to that wallet unless `SNATCHERS_E2E_TREASURY` is supplied. The program uses real round timing on devnet.
@@ -36,3 +38,14 @@ The devnet test defaults to the EU rollup, MagicBlock's devnet L1 RPC, and `~/.c
 - `vrf_callback(randomness)` takes the scoped VRF signer PDA (`["identity", snatchers_program_id]` under the VRF program) and the writable room. A room accepts one fulfillment per outstanding request. With no available roll the belt waits.
 
 The LiteSVM tests run the keeper path without either MagicBlock program and model the VRF callback signature separately. New room accounts hold five conveyor items. A room created under the smaller pre-crank layout can hold four items with the new income fields.
+
+## Live steal and cash-out
+
+`live-steal.mjs` plays one round on devnet through the SDK: lock, buy, place, insure, steal with a session key, deposit, bell, settlement and an NFT cash-out. It prints every transaction and the movement latency.
+
+```sh
+pnpm -F shared build && pnpm -F sdk build && pnpm -F bots build
+node programs/snatchers/tests/live-steal.mjs
+```
+
+It needs a funded devnet wallet, costs about 0.05 SOL and takes about 6 minutes.

@@ -87,4 +87,8 @@ pub enum SnatchersError {
     SlotDurationMismatch,
     #[msg("The conveyor has no free slot for the dropped creature")]
     BeltFull,
+    #[msg("The round has not ended and returned to L1 yet")]
+    RoundNotEnded,
+    #[msg("The creature collection or its metadata URI is invalid")]
+    InvalidCollection,
 }

@@ -14,6 +14,7 @@
     "@fontsource-variable/atkinson-hyperlegible-next": "5.3.1",
     "@fontsource-variable/big-shoulders": "5.3.1",
     "@solana/web3.js": "1.98.4",
+    "bots": "workspace:*",
     "next": "^16.5.3",
     "phaser": "^3.90.0",
     "react": "^19.3.1",

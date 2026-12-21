@@ -45,6 +45,11 @@ function makeRoomData(id: number, players: PublicKey[]): RoomAccount {
     delegationComplete: true,
     nextCreatureSeq: 0,
     delegationDeadlineUnixTs: new BN(0),
+    lastIncomeSlot: new BN(0),
+    incomeRemainders: [0, 0, 0, 0, 0, 0],
+    crankScheduled: false,
+    vrfRequestPending: false,
+    vrfRequestSlot: new BN(0),
   };
 }
 
@@ -81,6 +86,7 @@ function makeBaseData(room: PublicKey, owner: PublicKey): BaseAccount {
     lockUntilSlot: new BN(0),
     lockReadySlot: new BN(0),
     reservedPedestals: 0,
+    commitCount: 0,
   };
 }
 
@@ -248,6 +254,12 @@ describe("subscribeRoom", () => {
     first.socket.emit("open");
     expect(snapshots).toHaveLength(1);
 
+    // A change made before the first subscriptions were active arrives with a later read.
+    await putPlayer(110);
+    slot = 11;
+    await vi.waitFor(() => expect(snapshots).toHaveLength(2), 2_000);
+    expect(snapshots.pop()?.players.get(0)?.state.x).toBe(110);
+
     first.socket.emit("close");
     await putPlayer(150);
     slot = 20;
@@ -265,12 +277,27 @@ describe("subscribeRoom", () => {
     expect(first.listeners.size).toBe(0);
     expect(second.listeners.size).toBe(3);
 
+    // One more read follows for changes made before the new subscriptions were active.
+    await putPlayer(190);
+    slot = 31;
+    await vi.waitFor(() => expect(snapshots).toHaveLength(4), 2_000);
+    expect(snapshots[3]?.players.get(0)?.state.x).toBe(190);
+
+    // A failed read after a reconnect is retried.
+    second.conn.getAccountInfoAndContext.mockRejectedValueOnce(new Error("503"));
+    second.socket.emit("close");
+    await putPlayer(210);
+    slot = 40;
+    second.socket.emit("open");
+    await vi.waitFor(() => expect(snapshots).toHaveLength(5), 2_000);
+    expect(snapshots[4]?.players.get(0)?.state.x).toBe(210);
+
     await subscription.resync();
-    expect(snapshots).toHaveLength(4);
+    expect(snapshots).toHaveLength(6);
     await subscription();
     expect(second.listeners.size).toBe(0);
     connections.rotateEr();
     await subscription.resync();
-    expect(snapshots).toHaveLength(4);
+    expect(snapshots).toHaveLength(6);
   });
 });

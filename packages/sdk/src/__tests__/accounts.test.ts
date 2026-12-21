@@ -80,9 +80,9 @@ describe("Account decoders (round-trip with Anchor coder)", () => {
       startSlot: new BN(1000),
       endSlot: new BN(7000),
       conveyor: [
-        { creature: sampleCreature(101), spawnSlot: new BN(1020), position: 42 },
+        { creature: sampleCreature(101), spawnSlot: new BN(1020), position: 42, fromRight: false },
         null,
-        { creature: sampleCreature(102), spawnSlot: new BN(1080), position: 150 },
+        { creature: sampleCreature(102), spawnSlot: new BN(1080), position: 150, fromRight: true },
         null,
         null,
       ],
@@ -98,6 +98,11 @@ describe("Account decoders (round-trip with Anchor coder)", () => {
       delegationComplete: true,
       nextCreatureSeq: 3,
       delegationDeadlineUnixTs: new BN(1_760_000_120),
+      lastIncomeSlot: new BN(0),
+      incomeRemainders: [0, 0, 0, 0, 0, 0],
+      crankScheduled: false,
+      vrfRequestPending: false,
+      vrfRequestSlot: new BN(990),
     };
 
     const encoded = await program.coder.accounts.encode("room", original);
@@ -112,6 +117,8 @@ describe("Account decoders (round-trip with Anchor coder)", () => {
     expect(decoded.players[2]?.equals(p2)).toBe(true);
     expect(decoded.conveyor[0]?.creature.id.toString()).toBe("101");
     expect(decoded.conveyor[1]).toBeNull();
+    expect(decoded.conveyor[2]?.fromRight).toBe(true);
+    expect(decoded.vrfRequestSlot.toString()).toBe("990");
     expect(decoded.pendingRoll).toEqual({ species: 9, rarity: 3, mutation: 2 });
     expect(decoded.delegationComplete).toBe(true);
     expect(decoded.delegationDeadlineUnixTs.toString()).toBe("1760000120");
@@ -181,6 +188,7 @@ describe("Account decoders (round-trip with Anchor coder)", () => {
       lockUntilSlot: new BN(2800),
       lockReadySlot: new BN(3200),
       reservedPedestals: 0b000010,
+      commitCount: 3,
     };
 
     const encoded = await program.coder.accounts.encode("base", original);
@@ -196,5 +204,6 @@ describe("Account decoders (round-trip with Anchor coder)", () => {
     expect(decoded.lockUntilSlot.toString()).toBe("2800");
     expect(decoded.lockReadySlot.toString()).toBe("3200");
     expect(decoded.reservedPedestals).toBe(0b000010);
+    expect(decoded.commitCount).toBe(3);
   });
 });
