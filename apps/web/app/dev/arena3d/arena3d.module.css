@@ -1,0 +1,337 @@
+.viewport {
+  position: relative;
+  width: 100vw;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--ink);
+  color: var(--chalk);
+}
+
+.stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  touch-action: none;
+}
+
+/* Dev-only corner stats readout (flat depot panel, no gradients) */
+.statsPanel {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 20;
+  min-width: 212px;
+  max-width: calc(100vw - 24px);
+  padding: 10px 12px;
+  background: var(--panel);
+  border: 1px solid var(--yard-line);
+  border-radius: 3px;
+  color: var(--chalk);
+  font-family: var(--font-ui);
+  font-size: var(--text-caption);
+}
+
+.statsHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.statsTitle {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.03em;
+  color: var(--sodium);
+}
+
+.qualityButton {
+  min-height: 44px;
+  padding: 0 10px;
+  background: var(--ink);
+  color: var(--chalk);
+  border: 1px solid var(--yard-line);
+  border-radius: 3px;
+  font-family: var(--font-ui);
+  font-size: var(--text-caption);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.qualityButton:hover {
+  border-color: var(--sodium);
+}
+
+.statsGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 6px 0;
+  border-top: 1px solid var(--yard-line);
+  border-bottom: 1px solid var(--yard-line);
+}
+
+.statCell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.statCell dt {
+  margin: 0;
+  color: var(--chalk-muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.statCell dd {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--chalk);
+  font-variant-numeric: tabular-nums;
+}
+
+.statsFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  color: var(--chalk-muted);
+  font-size: 11px;
+}
+
+.coords {
+  font-variant-numeric: tabular-nums;
+  color: var(--chalk);
+}
+
+.errorBanner {
+  position: fixed;
+  bottom: 16px;
+  left: 16px;
+  right: 16px;
+  z-index: 30;
+  padding: 12px 14px;
+  background: var(--panel);
+  border: 2px solid var(--alarm);
+  border-radius: 3px;
+  color: var(--chalk);
+  font-size: var(--text-small);
+}
+
+/* ==========================================================================
+   CSS2DRenderer DOM labels (global classes attached to CSS2DObject elements)
+   ========================================================================== */
+
+/* Signature shipping tag from TAG_SPEC */
+:global(.depot-tag-root) {
+  pointer-events: none;
+  user-select: none;
+}
+
+:global(.depot-tag-wrap) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transform: translateY(-50%);
+}
+
+:global(.depot-tag-card) {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: 4px 7px 4px calc(var(--tag-notch, 10px) + 10px);
+  background: var(--tag-paper);
+  color: var(--tag-ink);
+  border-radius: 0 var(--tag-radius, 3px) var(--tag-radius, 3px) 0;
+  clip-path: polygon(
+    var(--tag-notch, 10px) 0%,
+    100% 0%,
+    100% 100%,
+    var(--tag-notch, 10px) 100%,
+    0% 50%
+  );
+  transform: rotate(var(--tag-tilt, 0deg));
+  outline: 1px solid rgba(42, 30, 18, 0.35);
+}
+
+:global(.depot-tag-wrap--compact .depot-tag-card) {
+  padding: 2px 5px 3px calc(var(--tag-notch, 10px) + 8px);
+}
+
+:global(.depot-tag-eyelet) {
+  position: absolute;
+  left: 6px;
+  top: 50%;
+  width: var(--tag-eyelet, 7px);
+  height: var(--tag-eyelet, 7px);
+  border-radius: 50%;
+  background: var(--ink);
+  border: 1.5px solid var(--tag-ink);
+  transform: translateY(-50%);
+}
+
+:global(.depot-tag-body) {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 50px;
+}
+
+:global(.depot-tag-wrap--compact .depot-tag-body) {
+  min-width: 40px;
+}
+
+:global(.depot-tag-top) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+:global(.depot-tag-price) {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 0.95;
+  color: var(--tag-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+:global(.depot-tag-wrap--compact .depot-tag-price) {
+  font-size: 15px;
+}
+
+:global(.depot-tag-stamp) {
+  padding: 1px 4px;
+  border: 1.5px solid var(--tag-stamp);
+  border-radius: 2px;
+  color: var(--tag-stamp);
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  transform: rotate(-4deg);
+}
+
+:global(.depot-tag-species) {
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--tag-ink);
+  white-space: nowrap;
+}
+
+:global(.depot-tag-barcode) {
+  display: block;
+  width: 100%;
+  height: var(--tag-barcode-h, 10px);
+  margin-top: 1px;
+}
+
+:global(.depot-tag-wrap--compact .depot-tag-barcode) {
+  height: 7px;
+}
+
+:global(.depot-tag-string) {
+  display: block;
+  width: 1.5px;
+  height: 10px;
+  background: var(--tag-paper);
+  opacity: 0.85;
+}
+
+/* Player name pills (chalk on panel) */
+:global(.depot-name-pill) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  background: var(--panel);
+  border: 1px solid var(--yard-line);
+  border-radius: 3px;
+  color: var(--chalk);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+}
+
+:global(.depot-name-pill--local) {
+  border-color: var(--chalk);
+}
+
+:global(.depot-name-dot) {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+:global(.depot-name-text) {
+  color: var(--chalk);
+}
+
+/* Locked doorway countdown label */
+:global(.depot-lock-badge) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  background: var(--panel);
+  border: 1.5px solid var(--sodium);
+  border-radius: 3px;
+  color: var(--chalk);
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+}
+
+:global(.depot-lock-badge--urgent) {
+  border-color: var(--alarm);
+}
+
+:global(.depot-lock-badge-status) {
+  color: var(--sodium);
+}
+
+:global(.depot-lock-badge--urgent .depot-lock-badge-status) {
+  color: var(--alarm);
+}
+
+:global(.depot-lock-badge-time) {
+  color: var(--chalk);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 480px) {
+  .statsPanel {
+    top: 8px;
+    left: 8px;
+    min-width: 190px;
+    padding: 8px 10px;
+  }
+
+  .statCell dd {
+    font-size: 19px;
+  }
+}
