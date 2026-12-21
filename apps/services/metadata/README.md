@@ -44,7 +44,7 @@ Optional flags:
 
 | Variable | Default | Description |
 |---|---|---|
-| `METADATA_BASE_URL` | `https://snatchers.gg/metadata` | Public base URL prefixed to `images/<variant>.png` and `creatures/<creatureId>.json`. |
+| `METADATA_BASE_URL` | *(required for URI generation)* | Public base URL prefixed to `images/<variant>.png` and `creatures/<creatureId>.json` (e.g. `https://example.com/metadata`). Not required for local `metadata:build`. |
 | `METADATA_SUPABASE_BUCKET` | `creature-metadata` | Supabase Storage bucket name used by `SupabaseStorage`. |
 | `SUPABASE_URL` or `NEXT_PUBLIC_SUPABASE_URL` | — | Supabase project URL (required only when instantiating `SupabaseStorage` without an injected client). |
 | `SUPABASE_SERVICE_ROLE_KEY` | — | Supabase service-role key for server-side uploads (never commit). |
@@ -52,6 +52,6 @@ Optional flags:
 ## Tests & Typecheck
 
 ```bash
-pnpm -F services exec vitest run --config metadata/vitest.config.ts
-pnpm -F services exec tsc -p metadata/tsconfig.typecheck.json --noEmit
+pnpm -F services test
+pnpm -F services typecheck
 ```

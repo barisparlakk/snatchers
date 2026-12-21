@@ -3,7 +3,6 @@ import { parseVariantKey, type CreatureVariant } from "./variants.ts";
 export type U64Input = bigint | string;
 
 export const MAX_U64 = (1n << 64n) - 1n;
-export const DEFAULT_METADATA_BASE_URL = "https://snatchers.gg/metadata";
 
 const CANONICAL_UNSIGNED_INT_RE = /^(0|[1-9][0-9]*)$/;
 
@@ -72,10 +71,12 @@ export function resolveMetadataBaseUrl(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): string {
   const configured = env.METADATA_BASE_URL?.trim();
-  if (configured && configured.length > 0) {
-    return normalizeBaseUrl(configured);
+  if (!configured || configured.length === 0) {
+    throw new Error(
+      "Missing METADATA_BASE_URL environment variable. Configure an explicit public base URL for permanent NFT metadata.",
+    );
   }
-  return DEFAULT_METADATA_BASE_URL;
+  return normalizeBaseUrl(configured);
 }
 
 /**
@@ -103,7 +104,7 @@ export function creatureMetadataPath(creatureId: U64Input): string {
  */
 export function variantImageUri(
   variantOrKey: CreatureVariant | string,
-  baseUrl: string = DEFAULT_METADATA_BASE_URL,
+  baseUrl: string,
 ): string {
   return `${normalizeBaseUrl(baseUrl)}/${variantImagePath(variantOrKey)}`;
 }
@@ -111,9 +112,6 @@ export function variantImageUri(
 /**
  * Builds the full deterministic metadata JSON URI for a cashed-out creature id.
  */
-export function creatureMetadataUri(
-  creatureId: U64Input,
-  baseUrl: string = DEFAULT_METADATA_BASE_URL,
-): string {
+export function creatureMetadataUri(creatureId: U64Input, baseUrl: string): string {
   return `${normalizeBaseUrl(baseUrl)}/${creatureMetadataPath(creatureId)}`;
 }

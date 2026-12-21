@@ -1,14 +1,14 @@
-import { calcCreatureIncomeMilliPerSec } from "../../../packages/shared/dist/index.js";
 import {
-  DEFAULT_METADATA_BASE_URL,
+  CASH_SCALE,
+  calcCreatureIncomeMilliPerSec,
+} from "../../../packages/shared/dist/index.js";
+import {
   formatU64,
   normalizeBaseUrl,
   variantImageUri,
   type U64Input,
 } from "./uri.ts";
 import { variantFor, type CreatureVariant, type VariantIds } from "./variants.ts";
-
-export const DEFAULT_EXTERNAL_BASE_URL = "https://snatchers.gg";
 
 export interface CreatureProvenance {
   readonly creatureId?: U64Input;
@@ -19,7 +19,7 @@ export interface CreatureProvenance {
 
 export interface BuildCreatureMetadataOptions {
   readonly variant: CreatureVariant | VariantIds;
-  readonly baseUrl?: string;
+  readonly baseUrl: string;
   readonly externalUrl?: string;
   readonly provenance?: CreatureProvenance;
 }
@@ -38,7 +38,7 @@ export interface CreatureMetadataJson {
   readonly name: string;
   readonly description: string;
   readonly image: string;
-  readonly external_url: string;
+  readonly external_url?: string;
   readonly attributes: readonly MetaplexAttribute[];
   readonly properties: {
     readonly files: readonly MetaplexPropertyFile[];
@@ -116,7 +116,7 @@ export function buildCreatureMetadata(
   options: BuildCreatureMetadataOptions,
 ): CreatureMetadataJson {
   const variant = resolveVariant(options.variant);
-  const baseUrl = normalizeBaseUrl(options.baseUrl ?? DEFAULT_METADATA_BASE_URL);
+  const baseUrl = normalizeBaseUrl(options.baseUrl);
   const image = variantImageUri(variant, baseUrl);
   const provenance = options.provenance;
 
@@ -138,17 +138,20 @@ export function buildCreatureMetadata(
       : undefined;
 
   const externalUrl =
-    options.externalUrl !== undefined
-      ? normalizeBaseUrl(options.externalUrl)
-      : creatureIdStr !== undefined
-        ? `${DEFAULT_EXTERNAL_BASE_URL}/creatures/${creatureIdStr}`
-        : DEFAULT_EXTERNAL_BASE_URL;
+    options.externalUrl !== undefined ? normalizeBaseUrl(options.externalUrl) : undefined;
+
+  const incomeMilliPerSec = calcCreatureIncomeMilliPerSec(
+    variant.speciesId,
+    variant.rarityId,
+    variant.mutationId,
+  );
+  const incomePerSec = incomeMilliPerSec / CASH_SCALE;
 
   const attributes: MetaplexAttribute[] = [
     { trait_type: "Species", value: variant.species.name },
     { trait_type: "Rarity", value: variant.rarity.name },
     { trait_type: "Mutation", value: variant.mutation.name },
-    { trait_type: "Base Income Per Second", value: variant.species.baseIncomePerSec },
+    { trait_type: "Income Per Second", value: incomePerSec },
   ];
 
   if (creatureIdStr !== undefined) {
@@ -168,7 +171,7 @@ export function buildCreatureMetadata(
     name: buildCreatureName(variant, creatureIdStr),
     description: buildCreatureDescription(variant),
     image,
-    external_url: externalUrl,
+    ...(externalUrl !== undefined ? { external_url: externalUrl } : {}),
     attributes,
     properties: {
       files: [

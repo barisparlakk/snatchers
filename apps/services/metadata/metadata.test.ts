@@ -6,7 +6,6 @@ import { describe, expect, it } from "vitest";
 import {
   ALL_VARIANTS,
   CARD_SIZE,
-  DEFAULT_METADATA_BASE_URL,
   IMAGE_CACHE_CONTROL,
   IMAGE_CONTENT_TYPE,
   JSON_CONTENT_TYPE,
@@ -27,6 +26,7 @@ import {
   parseVariantKey,
   readPngHeader,
   renderVariantPng,
+  resolveMetadataBaseUrl,
   serializeCreatureMetadata,
   toSupabaseCacheControlSeconds,
   variantFor,
@@ -162,18 +162,27 @@ describe("uri and u64 validation", () => {
     expect(variantImagePath("sprinkle-shark-rare-gold")).toBe(
       "images/sprinkle-shark-rare-gold.png",
     );
-    expect(variantImageUri(variant, "https://cdn.snatchers.gg/nft/")).toBe(
-      "https://cdn.snatchers.gg/nft/images/sprinkle-shark-rare-gold.png",
-    );
-    expect(variantImageUri(variant)).toBe(
-      `${DEFAULT_METADATA_BASE_URL}/images/sprinkle-shark-rare-gold.png`,
+    expect(variantImageUri(variant, "https://example.com/nft/")).toBe(
+      "https://example.com/nft/images/sprinkle-shark-rare-gold.png",
     );
 
     expect(creatureMetadataPath(0n)).toBe("creatures/0.json");
     expect(creatureMetadataPath("42")).toBe("creatures/42.json");
-    expect(creatureMetadataUri(9007199254740993n, "https://cdn.snatchers.gg/nft///")).toBe(
-      "https://cdn.snatchers.gg/nft/creatures/9007199254740993.json",
+    expect(creatureMetadataUri(9007199254740993n, "https://example.com/nft///")).toBe(
+      "https://example.com/nft/creatures/9007199254740993.json",
     );
+  });
+
+  it("requires an explicit METADATA_BASE_URL and rejects missing values", () => {
+    expect(resolveMetadataBaseUrl({ METADATA_BASE_URL: "https://example.com/meta/" })).toBe(
+      "https://example.com/meta",
+    );
+    expect(() => resolveMetadataBaseUrl({})).toThrow(/METADATA_BASE_URL/);
+    expect(() => resolveMetadataBaseUrl({ METADATA_BASE_URL: "   " })).toThrow(
+      /METADATA_BASE_URL/,
+    );
+    expect(() => variantImageUri("pebblehog-common-none", "")).toThrow(/Base URL/);
+    expect(() => creatureMetadataUri(1n, "ftp://example.com")).toThrow(/protocol/);
   });
 
   it("preserves u64 ids above 2^53 and rejects JS numbers or out-of-range values", () => {
@@ -194,33 +203,33 @@ describe("uri and u64 validation", () => {
 });
 
 describe("metadata JSON builder", () => {
-  it("emits Metaplex Core compatible JSON and omits unknown provenance", () => {
+  it("emits Metaplex Core compatible JSON and omits unknown provenance and external_url", () => {
     const metadata = buildCreatureMetadata({
       variant: { speciesId: 10, rarityId: 2, mutationId: 0 },
-      baseUrl: "https://assets.snatchers.gg/v1/",
+      baseUrl: "https://example.com/v1/",
     });
 
     expect(metadata).toEqual({
       name: "Sprinkle Shark",
       description: "An Epic Sprinkle Shark from Snatchers. Earns 48 cash/s on a base pedestal.",
-      image: "https://assets.snatchers.gg/v1/images/sprinkle-shark-epic-none.png",
-      external_url: "https://snatchers.gg",
+      image: "https://example.com/v1/images/sprinkle-shark-epic-none.png",
       attributes: [
         { trait_type: "Species", value: "Sprinkle Shark" },
         { trait_type: "Rarity", value: "Epic" },
         { trait_type: "Mutation", value: "None" },
-        { trait_type: "Base Income Per Second", value: 12 },
+        { trait_type: "Income Per Second", value: 48 },
       ],
       properties: {
         files: [
           {
-            uri: "https://assets.snatchers.gg/v1/images/sprinkle-shark-epic-none.png",
+            uri: "https://example.com/v1/images/sprinkle-shark-epic-none.png",
             type: "image/png",
           },
         ],
         category: "image",
       },
     });
+    expect("external_url" in metadata).toBe(false);
   });
 
   it("preserves u64 creatureId and roomId above 2^53 verbatim through JSON serialization", () => {
@@ -230,7 +239,8 @@ describe("metadata JSON builder", () => {
 
     const metadata = buildCreatureMetadata({
       variant: { speciesId: 11, rarityId: 3, mutationId: 3 },
-      baseUrl: "https://cdn.snatchers.gg",
+      baseUrl: "https://example.com/assets",
+      externalUrl: "https://example.com/creatures/18446744073709551615/",
       provenance: {
         creatureId: hugeCreatureId,
         roomId: hugeRoomId,
@@ -243,11 +253,11 @@ describe("metadata JSON builder", () => {
     const parsed = JSON.parse(jsonText) as typeof metadata;
 
     expect(parsed.name).toBe("Rainbow Quackazoid #18446744073709551615");
-    expect(parsed.external_url).toBe("https://snatchers.gg/creatures/18446744073709551615");
+    expect(parsed.external_url).toBe("https://example.com/creatures/18446744073709551615");
     expect(parsed.properties.category).toBe("image");
     expect(parsed.properties.files).toEqual([
       {
-        uri: "https://cdn.snatchers.gg/images/quackazoid-legendary-rainbow.png",
+        uri: "https://example.com/assets/images/quackazoid-legendary-rainbow.png",
         type: "image/png",
       },
     ]);
@@ -256,7 +266,7 @@ describe("metadata JSON builder", () => {
     expect(attrMap.get("Species")).toBe("Quackazoid");
     expect(attrMap.get("Rarity")).toBe("Legendary");
     expect(attrMap.get("Mutation")).toBe("Rainbow");
-    expect(attrMap.get("Base Income Per Second")).toBe(16.8);
+    expect(attrMap.get("Income Per Second")).toBe(588);
     expect(attrMap.get("Creature ID")).toBe("18446744073709551615");
     expect(typeof attrMap.get("Creature ID")).toBe("string");
     expect(attrMap.get("Room ID")).toBe("9007199254740999");
@@ -269,6 +279,7 @@ describe("metadata JSON builder", () => {
     expect(() =>
       buildCreatureMetadata({
         variant: { speciesId: 0, rarityId: 0, mutationId: 0 },
+        baseUrl: "https://example.com",
         provenance: { creatureId: 123 as unknown as string },
       }),
     ).toThrow(TypeError);

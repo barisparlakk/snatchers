@@ -15,7 +15,6 @@ export {
   measureTextWidth,
 } from "./font.ts";
 export {
-  DEFAULT_EXTERNAL_BASE_URL,
   buildCreatureMetadata,
   serializeCreatureMetadata,
   type BuildCreatureMetadataOptions,
@@ -73,7 +72,6 @@ export {
   type SupabaseStorageUploadOptions,
 } from "./storage.ts";
 export {
-  DEFAULT_METADATA_BASE_URL,
   MAX_U64,
   creatureMetadataPath,
   creatureMetadataUri,

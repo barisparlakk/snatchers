@@ -6,11 +6,11 @@
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.json && tsc -p faucet/tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p faucet/tsconfig.typecheck.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p faucet/tsconfig.typecheck.json --noEmit && tsc -p metadata/tsconfig.typecheck.json --noEmit",
     "start": "node dist/index.js",
     "start:faucet": "node dist/faucet/server.js",
     "metadata:build": "node metadata/cli.ts",
-    "test": "vitest run --config faucet/vitest.config.ts"
+    "test": "vitest run --config faucet/vitest.config.ts && vitest run --config metadata/vitest.config.ts"
   },
   "dependencies": {
     "@solana/web3.js": "^3.2.1",
