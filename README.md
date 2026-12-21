@@ -12,7 +12,7 @@ Built for **MagicBlock Solana Blitz v11 ("Play the Market")**.
 
 | Person | Owns |
 |---|---|
-| **Barış Parlak** | Game client (Phaser), real-time netcode, bots (A* + behaviour state machine), economy simulation, art pipeline, Supabase backend, infra, demo video; Anchor: bot seats + `snatchers-market` program; landing, results, my-creatures and market pages |
+| **Barış Parlak** | Game client (Three.js 3D arena), real-time netcode, bots (A* + behaviour state machine), economy simulation, art pipeline, Supabase backend, infra, demo video; Anchor: bot seats + `snatchers-market` program; landing, results, my-creatures and market pages |
 | **Mehmet Selim Suna** | Game Anchor program, all MagicBlock integration (ER, VRF, crank, session keys, Magic Actions, PER), TypeScript SDK, wallet/burner onboarding, error handling, devnet deployment, security review |
 
 ## Docs

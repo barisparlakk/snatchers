@@ -1,0 +1,143 @@
+.viewport {
+  position: relative;
+  width: 100vw;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--ink);
+  color: var(--chalk);
+}
+
+.stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  touch-action: none;
+}
+
+/* Dev-only bottom-left stats readout (shown only with ?stats=1, clears HUD pedestal rack) */
+.statsPanel {
+  position: fixed;
+  bottom: 108px;
+  left: 16px;
+  z-index: 30;
+  min-width: 212px;
+  max-width: calc(100vw - 32px);
+  padding: 10px 12px;
+  background: var(--panel);
+  border: 1px solid var(--yard-line);
+  border-radius: 3px;
+  color: var(--chalk);
+  font-family: var(--font-ui);
+  font-size: var(--text-caption);
+}
+
+.statsHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.statsTitle {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.03em;
+  color: var(--sodium);
+}
+
+.qualityButton {
+  min-height: 44px;
+  padding: 0 10px;
+  background: var(--ink);
+  color: var(--chalk);
+  border: 1px solid var(--yard-line);
+  border-radius: 3px;
+  font-family: var(--font-ui);
+  font-size: var(--text-caption);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.qualityButton:hover {
+  border-color: var(--sodium);
+}
+
+.statsGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 6px 0;
+  border-top: 1px solid var(--yard-line);
+  border-bottom: 1px solid var(--yard-line);
+}
+
+.statCell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.statCell dt {
+  margin: 0;
+  color: var(--chalk-muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.statCell dd {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--chalk);
+  font-variant-numeric: tabular-nums;
+}
+
+.statsFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  color: var(--chalk-muted);
+  font-size: 11px;
+}
+
+.coords {
+  font-variant-numeric: tabular-nums;
+  color: var(--chalk);
+}
+
+.errorBanner {
+  position: fixed;
+  bottom: 16px;
+  left: 16px;
+  right: 16px;
+  z-index: 40;
+  padding: 12px 14px;
+  background: var(--panel);
+  border: 2px solid var(--alarm);
+  border-radius: 3px;
+  color: var(--chalk);
+  font-size: var(--text-small);
+}
+
+@media (max-width: 640px) {
+  .statsPanel {
+    bottom: 76px;
+    left: 10px;
+    min-width: 196px;
+    max-width: calc(100vw - 20px);
+    padding: 8px 10px;
+  }
+
+  .statCell dd {
+    font-size: 19px;
+  }
+}

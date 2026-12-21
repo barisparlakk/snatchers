@@ -33,6 +33,7 @@ export type {
 } from "./types";
 export {
   crossedBaseLineInward,
+  crossesWall,
   isBaseLocked,
   isInsideBase,
   isPointInRect,

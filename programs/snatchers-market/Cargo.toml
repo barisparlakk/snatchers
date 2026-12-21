@@ -1,0 +1,37 @@
+[package]
+name = "snatchers-market"
+version = "0.1.0"
+description = "Snatchers L1 Metaplex Core NFT marketplace program"
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "snatchers_market"
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build", "snatchers/idl-build"]
+anchor-debug = []
+custom-heap = []
+custom-panic = []
+
+[dependencies]
+anchor-lang = "1.2.2"
+mpl-core = "0.12.1"
+snatchers = { path = "../snatchers", features = ["cpi"] }
+
+[dev-dependencies]
+litesvm = "0.12.0"
+solana-account = "3.0"
+solana-instruction-error = "2.4.0"
+solana-keypair = "3.1.2"
+solana-signer = "3.0.1"
+solana-transaction = { version = "3.0", features = ["bincode"] }
+solana-transaction-error = "3.2"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }

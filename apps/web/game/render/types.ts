@@ -114,16 +114,3 @@ export interface BaseRenderState {
   readonly occupiedPedestals?: readonly number[];
   readonly insuredPedestals?: readonly number[];
 }
-
-export const RENDER_DEPTH = {
-  GROUND: 0,
-  BELT_TILE: 1,
-  BELT_ANIM: 2,
-  BASE_OVERLAY: 3,
-  PROPS_TILE: 4,
-  PEDESTALS: 5,
-  WALLS_TILE: 6,
-  DOOR_LOCK: 8,
-  PLAYERS_BASE: 100,
-  HUD: 10000,
-} as const;
