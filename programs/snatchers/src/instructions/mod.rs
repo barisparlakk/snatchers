@@ -110,3 +110,9 @@ pub(crate) use {
     deposit::__cpi_client_accounts_deposit, drop::__cpi_client_accounts_drop_creature,
     raid::__cpi_client_accounts_raid,
 };
+
+pub mod cash_out;
+pub use cash_out::{CashOut, SetCollection};
+pub(crate) use cash_out::{__client_accounts_cash_out, __client_accounts_set_collection};
+#[cfg(feature = "cpi")]
+pub(crate) use cash_out::{__cpi_client_accounts_cash_out, __cpi_client_accounts_set_collection};
