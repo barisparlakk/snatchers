@@ -13,12 +13,16 @@ use hydra_api::instruction::SchedMeta;
 
 use crate::{
     constants::{
-        MUTATIONS, MUTATION_TOTAL_CHANCE_BPS, RARITIES, RARITY_TOTAL_CHANCE_BPS, SPECIES,
-        SPECIES_TOTAL_SPAWN_WEIGHT,
+        ms_to_slots, MUTATIONS, MUTATION_TOTAL_CHANCE_BPS, RARITIES, RARITY_TOTAL_CHANCE_BPS,
+        SPECIES, SPECIES_TOTAL_SPAWN_WEIGHT,
     },
     errors::SnatchersError,
     state::{PendingRoll, Room, RoomState, ROOM_SEED},
 };
+
+/// The oracle normally answers within a second. Ask again when a request has been open this
+/// long, so one lost callback can't leave the belt empty for the rest of the round.
+const VRF_RETRY_MS: u64 = 15_000;
 
 const PROGRAM_IDENTITY: Pubkey = program_identity_pubkey(&crate::ID);
 
@@ -55,15 +59,17 @@ pub(super) fn scheduled_metas() -> [SchedMeta; 5] {
 
 pub(super) fn request_next_roll<'info>(
     room: &mut Account<'info, Room>,
+    now: u64,
     mut accounts: &'info [AccountInfo<'info>],
 ) -> Result<()> {
     require!(
         accounts.is_empty() || accounts.len() == 5,
         SnatchersError::InvalidRoomAccounts
     );
+    let retry_slots = ms_to_slots(VRF_RETRY_MS, u64::from(room.ms_per_slot));
     if accounts.is_empty()
         || room.pending_roll.is_some()
-        || room.vrf_request_pending
+        || (room.vrf_request_pending && now < room.vrf_request_slot.saturating_add(retry_slots))
         || room.next_spawn_slot >= room.end_slot
     {
         return Ok(());
@@ -78,6 +84,8 @@ pub(super) fn request_next_roll<'info>(
     let mut caller_seed = [0; 32];
     caller_seed[..8].copy_from_slice(&room.id.to_le_bytes());
     caller_seed[8..12].copy_from_slice(&room.next_creature_seq.to_le_bytes());
+    // A repeated request for the same creature needs its own seed.
+    caller_seed[12..20].copy_from_slice(&now.to_le_bytes());
     let mut ix = create_request_randomness_ix_const(
         RequestRandomnessParams {
             payer: PROGRAM_IDENTITY,
@@ -98,9 +106,12 @@ pub(super) fn request_next_roll<'info>(
     ix.accounts[0] = AccountMeta::new_readonly(PROGRAM_IDENTITY, true);
     vrf.invoke_signed_vrf(&vrf.program_identity.to_account_info(), &ix)?;
     room.vrf_request_pending = true;
+    room.vrf_request_slot = now;
     Ok(())
 }
 
+/// Fills the next roll. After a retry two answers can arrive. Both are verified randomness, so
+/// the first one wins and the second is ignored.
 pub fn callback(ctx: Context<VrfCallback>, randomness: [u8; 32]) -> Result<()> {
     let room = &mut ctx.accounts.room;
     if room.state == RoomState::Running

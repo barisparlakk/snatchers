@@ -3079,6 +3079,7 @@ name = "snatchers"
 version = "0.1.0"
 dependencies = [
  "anchor-lang",
+ "base64 0.22.1",
  "bincode",
  "ephemeral-rollups-sdk",
  "hydra-api",

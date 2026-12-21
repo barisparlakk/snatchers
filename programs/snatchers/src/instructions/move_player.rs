@@ -52,12 +52,7 @@ pub fn handle(ctx: Context<MovePlayer>, x: u16, y: u16, client_sequence: u64) ->
     }
     let room = &accounts.room;
     let player = &mut accounts.player;
-    let now = Clock::get()?.slot;
-    require!(
-        room.state == RoomState::Running && now < room.end_slot,
-        SnatchersError::RoundNotRunning
-    );
-    require!(now >= player.stunned_until_slot, SnatchersError::Stunned);
+    let now = active_slot(room, player)?;
     require!(
         client_sequence > player.last_move_sequence,
         SnatchersError::StaleMove
@@ -95,6 +90,14 @@ pub fn handle(ctx: Context<MovePlayer>, x: u16, y: u16, client_sequence: u64) ->
     let distance_px = distance_squared.isqrt() as u16;
     let window_slots = ms_to_slots(MOVE_WINDOW_MS, u64::from(room.ms_per_slot));
     record_move(player, now, window_slots, distance_px, budget)?;
+    let own_base = &BASES[usize::from(player.base_idx)];
+    if let Some(carry) = player.carrying.filter(|_| inside_base(to, own_base)) {
+        if !inside_base(from, own_base) && crosses_door_inward(from, to, own_base) {
+            player.deposit_crossing_creature_id = Some(carry.creature.id);
+        }
+    } else {
+        player.deposit_crossing_creature_id = None;
+    }
     player.x = x;
     player.y = y;
     player.last_move_slot = now;
@@ -130,7 +133,22 @@ fn record_move(
     Ok(())
 }
 
-fn squared_distance(from: PointPx, to: PointPx) -> u64 {
+pub(super) fn running_slot(room: &Room) -> Result<u64> {
+    let now = Clock::get()?.slot;
+    require!(
+        room.state == RoomState::Running && now < room.end_slot,
+        SnatchersError::RoundNotRunning
+    );
+    Ok(now)
+}
+
+pub(super) fn active_slot(room: &Room, player: &PlayerState) -> Result<u64> {
+    let now = running_slot(room)?;
+    require!(now >= player.stunned_until_slot, SnatchersError::Stunned);
+    Ok(now)
+}
+
+pub(super) fn squared_distance(from: PointPx, to: PointPx) -> u64 {
     let dx = u64::from(from.x.abs_diff(to.x));
     let dy = u64::from(from.y.abs_diff(to.y));
     dx * dx + dy * dy
@@ -160,7 +178,7 @@ fn crosses_wall(from: PointPx, to: PointPx, distance_squared: u64) -> bool {
         || (y_crossing <= x_crossing && is_wall_tile(from_x, to_y))
 }
 
-fn inside_base(point: PointPx, base: &BaseDef) -> bool {
+pub(super) fn inside_base(point: PointPx, base: &BaseDef) -> bool {
     base.interior_px_rect.contains_px(point.x, point.y)
         || (base.door.px_rect.contains_px(point.x, point.y)
             && if base.door.inward_normal_y < 0 {
@@ -168,6 +186,25 @@ fn inside_base(point: PointPx, base: &BaseDef) -> bool {
             } else {
                 point.y >= base.door.line.y1
             })
+}
+
+fn crosses_door_inward(from: PointPx, to: PointPx, base: &BaseDef) -> bool {
+    let line = base.door.line;
+    let crosses_y = if base.door.inward_normal_y < 0 {
+        from.y > line.y1 && to.y <= line.y1
+    } else {
+        from.y < line.y1 && to.y >= line.y1
+    };
+    if !crosses_y {
+        return false;
+    }
+
+    // Compare against the door endpoints at the intersection of the move
+    // segment and the horizontal door line, without rounding that coordinate.
+    let height = i64::from(from.y.abs_diff(to.y));
+    let rise = i64::from(from.y.abs_diff(line.y1));
+    let x = i64::from(from.x) * (height - rise) + i64::from(to.x) * rise;
+    x >= i64::from(line.x1) * height && x < i64::from(line.x2) * height
 }
 
 fn validate_base_entry(

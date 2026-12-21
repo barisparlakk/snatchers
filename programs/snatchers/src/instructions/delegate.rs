@@ -9,6 +9,14 @@ use crate::{
 
 pub const LOBBY_DELEGATION_TIMEOUT_SECONDS: i64 = 120;
 
+/// Slot durations of the public rollups. A room delegated to one of these validators must
+/// declare the matching value, because timers and movement limits are derived from it.
+/// Other validators (a local rollup) keep the creator's value.
+const VALIDATOR_MS_PER_SLOT: [(Pubkey, u16); 1] = [
+    // devnet-eu.magicblock.app
+    (pubkey!("MEUGGrYPxKk17hCr7wpT6s8dtNokZj5U2L57vjYMS8e"), 10),
+];
+
 #[delegate]
 #[derive(Accounts)]
 pub struct DelegateRoom<'info> {
@@ -139,6 +147,16 @@ fn seal_roster(room: &mut Room, validator: Pubkey) -> Result<DelegateConfig> {
         validator != Pubkey::default(),
         SnatchersError::InvalidValidator
     );
+    if let Some((_, ms_per_slot)) = VALIDATOR_MS_PER_SLOT
+        .iter()
+        .find(|(key, _)| *key == validator)
+    {
+        require_eq!(
+            room.ms_per_slot,
+            *ms_per_slot,
+            SnatchersError::SlotDurationMismatch
+        );
+    }
     let now = Clock::get()?.unix_timestamp;
     if !room.roster_sealed() {
         room.validator = validator;

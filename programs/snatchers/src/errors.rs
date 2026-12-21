@@ -71,4 +71,20 @@ pub enum SnatchersError {
     InvalidBotAuthority,
     #[msg("The room already has a Hydra crank")]
     CrankAlreadyScheduled,
+    #[msg("The selected conveyor slot has no active creature")]
+    EmptyBeltSlot,
+    #[msg("The player is not carrying a creature")]
+    NotCarrying,
+    #[msg("The pedestal index is outside the base")]
+    InvalidPedestal,
+    #[msg("The selected pedestal has no creature")]
+    EmptyPedestal,
+    #[msg("Cross your own door inward while carrying this creature")]
+    DepositCrossingRequired,
+    #[msg("The door lock is still active or recharging")]
+    LockRecharging,
+    #[msg("The room's slot duration does not match the selected validator")]
+    SlotDurationMismatch,
+    #[msg("The conveyor has no free slot for the dropped creature")]
+    BeltFull,
 }
