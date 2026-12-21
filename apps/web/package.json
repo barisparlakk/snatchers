@@ -20,6 +20,7 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "sdk": "workspace:*",
+    "services": "workspace:*",
     "shared": "workspace:*",
     "three": "^0.188.0"
   },
