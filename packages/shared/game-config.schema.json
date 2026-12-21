@@ -1,0 +1,359 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://snatchers.game/schemas/game-config.schema.json",
+  "title": "Snatchers Game Configuration",
+  "description": "Single source of truth for gameplay constants shared across the Anchor program, TypeScript SDK, Phaser client, bots, and economy simulation.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "timing",
+    "session",
+    "map",
+    "movement",
+    "conveyor",
+    "economy",
+    "rarities",
+    "mutations",
+    "species",
+    "stealing",
+    "doorLock",
+    "insurance",
+    "bots",
+    "feedback"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "minLength": 1
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "timing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["erSlotTimeMs", "crankIntervalMs"],
+      "properties": {
+        "erSlotTimeMs": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Ephemeral Rollup slot duration in milliseconds (measured in S-SP1); used by codegen to convert millisecond durations into ER slots."
+        },
+        "crankIntervalMs": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Scheduled crank tick interval in milliseconds."
+        }
+      }
+    },
+    "session": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "minPlayers",
+        "maxPlayers",
+        "roundDurationMs",
+        "netWorthIncludesCarried"
+      ],
+      "properties": {
+        "minPlayers": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 6
+        },
+        "maxPlayers": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 6
+        },
+        "roundDurationMs": {
+          "type": "integer",
+          "minimum": 1000
+        },
+        "netWorthIncludesCarried": {
+          "type": "boolean"
+        }
+      }
+    },
+    "map": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "worldWidthPx",
+        "worldHeightPx",
+        "tileSizePx",
+        "gridWidthTiles",
+        "gridHeightTiles",
+        "baseSlotCount",
+        "baseTopCount",
+        "baseBottomCount",
+        "baseWidthTiles",
+        "baseHeightTiles",
+        "baseWallThicknessTiles",
+        "doorWidthTiles",
+        "pedestalsPerBase"
+      ],
+      "properties": {
+        "worldWidthPx": { "type": "integer", "minimum": 1 },
+        "worldHeightPx": { "type": "integer", "minimum": 1 },
+        "tileSizePx": { "type": "integer", "minimum": 1 },
+        "gridWidthTiles": { "type": "integer", "minimum": 1 },
+        "gridHeightTiles": { "type": "integer", "minimum": 1 },
+        "baseSlotCount": { "type": "integer", "minimum": 1, "maximum": 16 },
+        "baseTopCount": { "type": "integer", "minimum": 0 },
+        "baseBottomCount": { "type": "integer", "minimum": 0 },
+        "baseWidthTiles": { "type": "integer", "minimum": 3 },
+        "baseHeightTiles": { "type": "integer", "minimum": 3 },
+        "baseWallThicknessTiles": { "type": "integer", "minimum": 1 },
+        "doorWidthTiles": { "type": "integer", "minimum": 1 },
+        "pedestalsPerBase": { "type": "integer", "minimum": 1, "maximum": 32 }
+      }
+    },
+    "movement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "baseSpeedPxPerSec",
+        "carryingSpeedPxPerSec",
+        "carryingSpeedRatio",
+        "clientSendRateHz",
+        "clientSendIntervalMs",
+        "maxStepPx"
+      ],
+      "properties": {
+        "baseSpeedPxPerSec": { "type": "number", "exclusiveMinimum": 0 },
+        "carryingSpeedPxPerSec": { "type": "number", "exclusiveMinimum": 0 },
+        "carryingSpeedRatio": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
+        },
+        "clientSendRateHz": { "type": "integer", "minimum": 1 },
+        "clientSendIntervalMs": { "type": "integer", "minimum": 1 },
+        "maxStepPx": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "conveyor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["spawnIntervalMs", "rideDurationMs", "maxVisibleItems"],
+      "properties": {
+        "spawnIntervalMs": { "type": "integer", "minimum": 1 },
+        "rideDurationMs": { "type": "integer", "minimum": 1 },
+        "maxVisibleItems": { "type": "integer", "minimum": 1, "maximum": 16 }
+      }
+    },
+    "economy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cashUnit",
+        "cashScale",
+        "startingCash",
+        "incomeSettleIntervalMs",
+        "bankValueRatePct",
+        "mutationAffectsBuyPrice",
+        "carriedEarnsIncome"
+      ],
+      "properties": {
+        "cashUnit": {
+          "type": "string",
+          "const": "whole",
+          "description": "Prices, cash, and income in game-config.json are whole cash units as written in GAME_DESIGN.md; multiply by cashScale for onchain milli-cash."
+        },
+        "cashScale": {
+          "type": "integer",
+          "const": 1000,
+          "description": "Milli-cash units per 1 whole cash unit."
+        },
+        "startingCash": { "type": "number", "minimum": 0 },
+        "incomeSettleIntervalMs": { "type": "integer", "minimum": 1 },
+        "bankValueRatePct": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "mutationAffectsBuyPrice": { "type": "boolean" },
+        "carriedEarnsIncome": { "type": "boolean" }
+      }
+    },
+    "rarities": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 255,
+      "items": { "$ref": "#/definitions/rarity" }
+    },
+    "mutations": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 255,
+      "items": { "$ref": "#/definitions/mutation" }
+    },
+    "species": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 255,
+      "items": { "$ref": "#/definitions/species" }
+    },
+    "stealing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tagRangePx",
+        "tagStunDurationMs",
+        "maxCarriedCreatures",
+        "onlyOriginalOwnerCanTag"
+      ],
+      "properties": {
+        "tagRangePx": { "type": "integer", "minimum": 1 },
+        "tagStunDurationMs": { "type": "integer", "minimum": 0 },
+        "maxCarriedCreatures": { "type": "integer", "minimum": 1 },
+        "onlyOriginalOwnerCanTag": { "type": "boolean" }
+      }
+    },
+    "doorLock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "durationMs",
+        "rechargeMs",
+        "expelsIntruders",
+        "remoteActivation"
+      ],
+      "properties": {
+        "durationMs": { "type": "integer", "minimum": 1 },
+        "rechargeMs": { "type": "integer", "minimum": 0 },
+        "expelsIntruders": { "type": "boolean" },
+        "remoteActivation": { "type": "boolean" }
+      }
+    },
+    "insurance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cost",
+        "durationMs",
+        "pedestalsPerPurchase",
+        "payoutBankValuePct"
+      ],
+      "properties": {
+        "cost": { "type": "number", "minimum": 0 },
+        "durationMs": { "type": "integer", "minimum": 1 },
+        "pedestalsPerPurchase": { "type": "integer", "minimum": 1 },
+        "payoutBankValuePct": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        }
+      }
+    },
+    "bots": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fillEmptySeatsWithinMs",
+        "firstHumanRaidWithinMs",
+        "difficulties",
+        "defaultDifficulty"
+      ],
+      "properties": {
+        "fillEmptySeatsWithinMs": { "type": "integer", "minimum": 1 },
+        "firstHumanRaidWithinMs": { "type": "integer", "minimum": 1 },
+        "difficulties": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$"
+          }
+        },
+        "defaultDifficulty": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        }
+      }
+    },
+    "feedback": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tagFreezeFrameMs",
+        "lockCountdownThresholdMs",
+        "incomeParticleIntervalMs"
+      ],
+      "properties": {
+        "tagFreezeFrameMs": { "type": "integer", "minimum": 0 },
+        "lockCountdownThresholdMs": { "type": "integer", "minimum": 0 },
+        "incomeParticleIntervalMs": { "type": "integer", "minimum": 1 }
+      }
+    }
+  },
+  "definitions": {
+    "rarity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "key",
+        "name",
+        "chancePct",
+        "priceMultiplier",
+        "incomeMultiplier",
+        "visual"
+      ],
+      "properties": {
+        "id": { "type": "integer", "minimum": 0, "maximum": 255 },
+        "key": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+        "name": { "type": "string", "minLength": 1 },
+        "chancePct": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 100
+        },
+        "priceMultiplier": { "type": "integer", "minimum": 1 },
+        "incomeMultiplier": { "type": "integer", "minimum": 1 },
+        "visual": { "type": ["string", "null"] }
+      }
+    },
+    "mutation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "key", "name", "chancePct", "incomeMultiplier", "visual"],
+      "properties": {
+        "id": { "type": "integer", "minimum": 0, "maximum": 255 },
+        "key": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+        "name": { "type": "string", "minLength": 1 },
+        "chancePct": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 100
+        },
+        "incomeMultiplier": { "type": "integer", "minimum": 1 },
+        "visual": { "type": ["string", "null"] }
+      }
+    },
+    "species": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "key",
+        "name",
+        "basePrice",
+        "baseIncomePerSec",
+        "spawnWeight"
+      ],
+      "properties": {
+        "id": { "type": "integer", "minimum": 0, "maximum": 255 },
+        "key": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+        "name": { "type": "string", "minLength": 1 },
+        "basePrice": { "type": "integer", "minimum": 1 },
+        "baseIncomePerSec": { "type": "number", "exclusiveMinimum": 0 },
+        "spawnWeight": { "type": "integer", "minimum": 1 }
+      }
+    }
+  }
+}

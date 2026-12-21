@@ -1,33 +1,47 @@
-# Dependencies
-node_modules/
-.pnpm-store/
-
-# Build output
-dist/
-.next/
-out/
-coverage/
-*.tsbuildinfo
-next-env.d.ts
-
-# Rust / Anchor
-target/
-.anchor/
-test-ledger/
-**/*.rs.bk
-
-# Keypairs (never commit any key)
-id.json
-*-keypair.json
-*keypair*.json
-target/deploy/
-
-# Environment files (only .env.example is committed)
-.env
-.env.*
-!.env.example
+# Assistant / tooling notes (never committed)
+CLAUDE.md
+AGENTS.md
+GEMINI.md
+.claude/
+.agents/
+.orchestration/
 
 # OS / editor
 .DS_Store
+*.swp
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Node
+node_modules/
+.pnpm-store/
+dist/
+*.tsbuildinfo
+coverage/
+npm-debug.log*
+pnpm-debug.log*
 *.log
+
+# Next.js
+.next/
+out/
+next-env.d.ts
 .vercel/
+
+# Rust / Anchor / Solana
+target/
+**/*.rs.bk
+.anchor/
+test-ledger/
+**/test-ledger*/
+
+# Keys and secrets
+*.keypair.json
+*-keypair.json
+*keypair*.json
+target/deploy/
+id.json
+*.pem
+.env*
+!.env.example

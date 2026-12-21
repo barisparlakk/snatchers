@@ -1,20 +1,24 @@
 {
-  "name": "@snatchers/shared",
+  "name": "shared",
   "version": "0.0.0",
   "private": true,
+  "description": "Game config, map data and generated constants shared by program, client and bots",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
-    }
+      "import": "./dist/index.js"
+    },
+    "./game-config.json": "./game-config.json",
+    "./game-config.schema.json": "./game-config.schema.json"
   },
+  "files": ["dist", "game-config.json", "game-config.schema.json"],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "lint": "eslint .",
-    "test": "vitest run",
-    "codegen": "node codegen/codegen.mjs"
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.codegen.json --noEmit",
+    "codegen": "node codegen/index.ts",
+    "codegen:check": "node codegen/index.ts --check"
   }
 }

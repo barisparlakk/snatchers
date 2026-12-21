@@ -1,33 +1,65 @@
 name: CI
 
 on:
-  pull_request:
   push:
     branches: [main]
+  pull_request:
+  workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
-env:
-  SOLANA_VERSION: "3.1.10"
-  ANCHOR_VERSION: "1.2.2"
-  PLATFORM_TOOLS_VERSION: "v1.52"
-  NEXT_TELEMETRY_DISABLED: "1"
-  NO_DNA: "1"
-  CARGO_TERM_COLOR: always
+permissions:
+  contents: read
 
 jobs:
-  ci:
-    name: Lint, build, test
+  typescript:
+    name: TypeScript (build, lint, test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Codegen
+        run: pnpm codegen
+
+      - name: Build
+        run: pnpm build
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Test
+        run: pnpm test
+
+  program:
+    name: Anchor build + Rust checks
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      SOLANA_VERSION: "3.1.10"
+      ANCHOR_VERSION: "1.2.2"
+      PLATFORM_TOOLS_VERSION: "v1.52"
+      CARGO_TERM_COLOR: always
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v4
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@v4
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -36,22 +68,12 @@ jobs:
         run: |
           rustup show active-toolchain || rustup toolchain install
           rustc --version
-          cargo --version
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Install JS dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Lint
-        run: pnpm lint
-
-      - name: Build TS packages and web
-        run: pnpm build:ts
-
       - name: Cache Solana, Anchor and platform-tools
         id: solana-cache
-        uses: actions/cache@v6
+        uses: actions/cache@v4
         with:
           path: |
             ~/.local/share/solana-release
@@ -79,11 +101,24 @@ jobs:
         run: |
           solana --version
           anchor --version
-          node --version
-          pnpm --version
+
+      - name: Install JS dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Rust fmt + clippy
+        run: pnpm lint:rust
 
       - name: Anchor build
         run: pnpm build:program
 
-      - name: Test
-        run: pnpm test
+      - name: Rust tests
+        run: pnpm test:program
+
+      - name: Upload IDL
+        uses: actions/upload-artifact@v4
+        with:
+          name: idl
+          path: |
+            target/idl/*.json
+            target/types/*.ts
+          if-no-files-found: warn

@@ -1,19 +1,20 @@
 {
-  "name": "@snatchers/sdk",
+  "name": "sdk",
   "version": "0.0.0",
   "private": true,
+  "description": "TypeScript SDK for the snatchers program: PDAs, decoders, tx builders, connections",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
+      "import": "./dist/index.js"
     }
   },
+  "files": ["dist"],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "lint": "eslint .",
-    "test": "vitest run"
+    "typecheck": "tsc -p tsconfig.json --noEmit"
   }
 }
