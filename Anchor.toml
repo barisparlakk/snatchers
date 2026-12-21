@@ -1,0 +1,24 @@
+[toolchain]
+anchor_version = "1.0.2"
+solana_version = "3.1.9"
+package_manager = "pnpm"
+
+[features]
+resolution = true
+skip-lint = false
+
+[programs.localnet]
+snatchers = "8hZra6YjFTCS9igv3F6NcUUd8PbzkvkTWVWMYP9UPuQ1"
+
+[programs.devnet]
+snatchers = "8hZra6YjFTCS9igv3F6NcUUd8PbzkvkTWVWMYP9UPuQ1"
+
+[registry]
+url = "https://api.apr.dev"
+
+[provider]
+cluster = "localnet"
+wallet = "~/.config/solana/id.json"
+
+[scripts]
+test = "echo 'no program tests yet'"

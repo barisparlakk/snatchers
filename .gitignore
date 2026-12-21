@@ -1,0 +1,43 @@
+# Assistant / tooling notes (never committed)
+CLAUDE.md
+AGENTS.md
+GEMINI.md
+.claude/
+.agents/
+.orchestration/
+
+# OS / editor
+.DS_Store
+*.swp
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Node
+node_modules/
+dist/
+*.tsbuildinfo
+coverage/
+npm-debug.log*
+pnpm-debug.log*
+
+# Next.js
+.next/
+out/
+next-env.d.ts
+.vercel/
+
+# Rust / Anchor / Solana
+target/
+**/*.rs.bk
+.anchor/
+test-ledger/
+**/test-ledger*/
+
+# Keys and secrets
+*.keypair.json
+*-keypair.json
+id.json
+*.pem
+.env*
+!.env.example
