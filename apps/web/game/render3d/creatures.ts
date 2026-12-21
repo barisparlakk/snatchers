@@ -173,14 +173,18 @@ const BELT_TOP_Y = 0.29;
 const PEDESTAL_TOP_Y = 0.24;
 const CREATURE_SCALE = 1.25;
 
+export interface Creature3DManagerOptions {
+  readonly showcase?: boolean;
+}
+
 /**
- * Loads the `/creatures/creatures.png` + `creatures.json` atlas once, populates
- * pedestal billboard sprites with rarity & mutation shaders, and runs the live
- * conveyor belt creature spawner with shipping tags, shared particles, and
- * legendary vertical light beams.
+ * Loads the `/creatures/creatures.png` + `creatures.json` atlas once, and when
+ * `showcase` is enabled populates pedestal billboard sprites with rarity &
+ * mutation shaders plus the demo conveyor belt creature spawner.
  */
 export class Creature3DManager {
   private readonly arena: ArenaContract;
+  private readonly showcase: boolean;
   private readonly root = new THREE.Group();
   private readonly pedestalVisuals: CreatureVisual3DHandle[] = [];
   private readonly beltVisuals = new Map<string, ActiveBeltVisual>();
@@ -197,8 +201,13 @@ export class Creature3DManager {
   private ready = false;
   private disposed = false;
 
-  constructor(scene: THREE.Scene, arena: ArenaContract) {
+  constructor(
+    scene: THREE.Scene,
+    arena: ArenaContract,
+    options: Creature3DManagerOptions = {},
+  ) {
     this.arena = arena;
+    this.showcase = options.showcase ?? true;
     this.root.name = "creatures-root";
     scene.add(this.root);
 
@@ -239,7 +248,9 @@ export class Creature3DManager {
 
       this.atlas = loadedAtlas;
       this.sharedAssets = createCreatureSharedAssets3D(loadedAtlas);
-      this.spawnPedestalCreatures();
+      if (this.showcase) {
+        this.spawnPedestalCreatures();
+      }
       this.ready = true;
       this.update(this.lastElapsedMs ?? 0);
     } catch {
@@ -344,6 +355,11 @@ export class Creature3DManager {
 
   public update(elapsedMs: number): void {
     if (!this.ready || this.disposed) {
+      this.lastElapsedMs = elapsedMs;
+      return;
+    }
+
+    if (!this.showcase) {
       this.lastElapsedMs = elapsedMs;
       return;
     }

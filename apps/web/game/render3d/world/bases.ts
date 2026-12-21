@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { CSS2DObject } from "three/examples/jsm/renderers/CSS2DRenderer.js";
 import { DOOR_LOCK_DURATION_MS, LOCK_COUNTDOWN_THRESHOLD_MS } from "shared";
 import { BASE_PALETTE, DEPOT_COLORS, getBaseColorTheme } from "../../render/palette";
-import type { ArenaContract } from "../../render/types";
+import type { ArenaContract, BaseRenderState } from "../../render/types";
 import { worldPxToScene, worldRectToScene } from "../math";
 import { createLockCountdownElement } from "../tags";
 import {
@@ -14,6 +14,7 @@ import {
 import type { ResourceBag } from "./resources";
 
 export interface BasesHandle {
+  setBases(bases: readonly BaseRenderState[]): void;
   update(elapsedMs: number): void;
   dispose(): void;
 }
@@ -33,7 +34,7 @@ export function buildBases(
   opts: {
     readonly anisotropy: number;
     readonly shadowsEnabled: boolean;
-    readonly lockedBaseIndex: number;
+    readonly lockedBaseIndex: number | null;
   },
 ): BasesHandle {
   const baseCount = arena.bases.length;
@@ -220,25 +221,41 @@ export function buildBases(
     pedRimMesh,
   );
 
-  // 5. Locked rival doorway security barrier + countdown badge
-  let lockBarrierMat: THREE.MeshBasicMaterial | null = null;
-  let lockBadgeHandle: {
-    element: HTMLDivElement;
-    update: (remainingMs: number, urgent: boolean) => void;
-  } | null = null;
-  let lockBadgeObject: CSS2DObject | null = null;
+  // 5. Doorway security barriers + countdown badges (demo lock in diorama mode, dynamic via setBases in live mode)
+  interface LockVisualEntry {
+    readonly barrierMesh: THREE.Mesh;
+    readonly barrierMat: THREE.MeshBasicMaterial;
+    readonly badgeHandle: {
+      element: HTMLDivElement;
+      update: (remainingMs: number, urgent: boolean) => void;
+    };
+    readonly badgeObj: CSS2DObject;
+    remainingMs: number;
+    visible: boolean;
+  }
 
-  const lockedBase = arena.bases[opts.lockedBaseIndex];
-  if (lockedBase) {
-    const doorRect = worldRectToScene(lockedBase.door.pxRect, arena.tileSize);
-    const barrierTex = resources.trackTexture(createBarrierTexture());
+  let sharedBarrierTex: THREE.Texture | null = null;
+  const lockVisuals = new Map<number, LockVisualEntry>();
+  let useLiveLocks = false;
 
+  const ensureLockVisual = (baseIndex: number): LockVisualEntry | null => {
+    const existing = lockVisuals.get(baseIndex);
+    if (existing) return existing;
+
+    const base = arena.bases.find((candidate) => candidate.index === baseIndex);
+    if (!base) return null;
+
+    if (!sharedBarrierTex) {
+      sharedBarrierTex = resources.trackTexture(createBarrierTexture());
+    }
+
+    const doorRect = worldRectToScene(base.door.pxRect, arena.tileSize);
     const barrierGeo = resources.trackGeometry(
       new THREE.BoxGeometry(doorRect.w - 0.08, 1.18, 0.12),
     );
-    lockBarrierMat = resources.trackMaterial(
+    const barrierMat = resources.trackMaterial(
       new THREE.MeshBasicMaterial({
-        map: barrierTex,
+        map: sharedBarrierTex,
         color: DEPOT_COLORS.alarm,
         transparent: true,
         opacity: 0.62,
@@ -247,42 +264,105 @@ export function buildBases(
       }),
     );
 
-    const barrierMesh = new THREE.Mesh(barrierGeo, lockBarrierMat);
+    const barrierMesh = new THREE.Mesh(barrierGeo, barrierMat);
     barrierMesh.position.set(doorRect.cx, 0.59, doorRect.cz);
     scene.add(barrierMesh);
 
-    const badge = createLockCountdownElement(DOOR_LOCK_DURATION_MS / 1000);
-    const badgeObj = new CSS2DObject(badge.element);
+    const badgeHandle = createLockCountdownElement(DOOR_LOCK_DURATION_MS / 1000);
+    const badgeObj = new CSS2DObject(badgeHandle.element);
     badgeObj.position.set(doorRect.cx, 1.52, doorRect.cz);
     scene.add(badgeObj);
 
-    lockBadgeHandle = badge;
-    lockBadgeObject = badgeObj;
+    const entry: LockVisualEntry = {
+      barrierMesh,
+      barrierMat,
+      badgeHandle,
+      badgeObj,
+      remainingMs: 0,
+      visible: true,
+    };
+    lockVisuals.set(baseIndex, entry);
+    return entry;
+  };
+
+  const applyLockAppearance = (
+    entry: LockVisualEntry,
+    remainingMs: number,
+    elapsedMs: number,
+  ): void => {
+    const urgent = remainingMs <= LOCK_COUNTDOWN_THRESHOLD_MS;
+    entry.badgeHandle.update(remainingMs, urgent);
+    const pulse = 0.54 + Math.sin((elapsedMs / 1000) * (urgent ? 7.5 : 3.0)) * 0.12;
+    entry.barrierMat.opacity = pulse;
+    entry.barrierMat.color.setHex(
+      urgent ? DEPOT_COLORS.alarm : DEPOT_COLORS.sodium,
+    );
+  };
+
+  const demoLockedBaseIndex = opts.lockedBaseIndex;
+  if (demoLockedBaseIndex !== null) {
+    ensureLockVisual(demoLockedBaseIndex);
   }
 
   return {
-    update(elapsedMs: number) {
-      if (!lockBarrierMat || !lockBadgeHandle) return;
-      // Loop a 30s lock countdown starting at 24s remaining so the demo stays live
-      const cycleElapsed = (elapsedMs + 6000) % DOOR_LOCK_DURATION_MS;
-      const remainingMs = DOOR_LOCK_DURATION_MS - cycleElapsed;
-      const urgent = remainingMs <= LOCK_COUNTDOWN_THRESHOLD_MS;
+    setBases(bases: readonly BaseRenderState[]) {
+      useLiveLocks = true;
+      const incoming = new Map<number, BaseRenderState>();
+      for (const state of bases) {
+        incoming.set(state.baseIndex, state);
+      }
 
-      lockBadgeHandle.update(remainingMs, urgent);
-      const pulse = 0.54 + Math.sin((elapsedMs / 1000) * (urgent ? 7.5 : 3.0)) * 0.12;
-      lockBarrierMat.opacity = pulse;
-      lockBarrierMat.color.setHex(
-        urgent ? DEPOT_COLORS.alarm : DEPOT_COLORS.sodium,
-      );
+      for (const base of arena.bases) {
+        const state = incoming.get(base.index);
+        const remainingMs =
+          state && state.active !== false ? Math.max(0, state.lockRemainingMs ?? 0) : 0;
+
+        if (remainingMs > 0) {
+          const entry = ensureLockVisual(base.index);
+          if (!entry) continue;
+          entry.remainingMs = remainingMs;
+          entry.visible = true;
+          entry.barrierMesh.visible = true;
+          entry.badgeObj.visible = true;
+          entry.badgeHandle.element.style.display = "";
+          applyLockAppearance(entry, remainingMs, 0);
+        } else {
+          const existing = lockVisuals.get(base.index);
+          if (existing) {
+            existing.remainingMs = 0;
+            existing.visible = false;
+            existing.barrierMesh.visible = false;
+            existing.badgeObj.visible = false;
+            existing.badgeHandle.element.style.display = "none";
+          }
+        }
+      }
+    },
+    update(elapsedMs: number) {
+      if (!useLiveLocks) {
+        if (demoLockedBaseIndex === null) return;
+        const demoEntry = lockVisuals.get(demoLockedBaseIndex);
+        if (!demoEntry) return;
+        // Loop a 30s lock countdown starting at 24s remaining so the demo stays live
+        const cycleElapsed = (elapsedMs + 6000) % DOOR_LOCK_DURATION_MS;
+        const remainingMs = DOOR_LOCK_DURATION_MS - cycleElapsed;
+        applyLockAppearance(demoEntry, remainingMs, elapsedMs);
+        return;
+      }
+
+      for (const entry of lockVisuals.values()) {
+        if (!entry.visible || entry.remainingMs <= 0) continue;
+        applyLockAppearance(entry, entry.remainingMs, elapsedMs);
+      }
     },
     dispose() {
-      if (lockBadgeObject) {
-        lockBadgeObject.element.remove();
-        lockBadgeObject.removeFromParent();
-        lockBadgeObject = null;
+      for (const entry of lockVisuals.values()) {
+        entry.badgeObj.element.remove();
+        entry.badgeObj.removeFromParent();
+        entry.barrierMesh.removeFromParent();
       }
-      lockBadgeHandle = null;
-      lockBarrierMat = null;
+      lockVisuals.clear();
+      sharedBarrierTex = null;
     },
   };
 }

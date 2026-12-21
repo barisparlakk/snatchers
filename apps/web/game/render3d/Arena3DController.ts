@@ -9,8 +9,20 @@ import { LocalMovementController } from "../physics/localMovement";
 import type { BaseAccessState, MoveRejectReason } from "../physics/types";
 import { ARENA_CONTRACT, assertArenaMatchesSharedConfig } from "../render/arenaData";
 import { MockPlayerSimulation } from "../render/mockSimulation";
-import type { ArenaContract, PlayerRenderState } from "../render/types";
+import type {
+  ArenaContract,
+  ArenaPx,
+  BaseRenderState,
+  PlayerRenderState,
+} from "../render/types";
 import { Creature3DManager } from "./creatures";
+import {
+  getPlazaCenterPx,
+  resolveBaseLockStates,
+  resolveLocalPlayer,
+  resolvePlayersWithLocal,
+  stepFreeCameraPan,
+} from "./liveCamera";
 import { worldPxToScene } from "./math";
 import {
   computeVisibleTagIds,
@@ -28,6 +40,7 @@ import { buildProps } from "./world/props";
 import { ResourceBag } from "./world/resources";
 import { buildWalls } from "./world/walls";
 
+export type Arena3DMode = "diorama" | "live";
 export type Arena3DQuality = "high" | "low";
 
 export interface Arena3DStats {
@@ -43,6 +56,7 @@ export interface Arena3DStats {
 }
 
 export interface Arena3DOptions {
+  readonly mode: Arena3DMode;
   readonly quality: Arena3DQuality;
   readonly arena?: ArenaContract;
   readonly onStats?: (stats: Arena3DStats) => void;
@@ -60,15 +74,20 @@ const WANDERING_BASE_INDICES = new Set([2, 3, 5]);
 // Spawn in the open plaza south of Base 0 / Base 1 and north of the conveyor belt
 // so both lockups and the unloading line frame cleanly at 1280x800.
 const LOCAL_SPAWN_PX = { x: 704, y: 496 } as const;
+const ZERO_MOVE_VEC = { x: 0, y: 0 } as const;
 
 /**
- * Composes the night-depot Three.js 3D arena diorama from modular world builders.
- * Reuses `InputState` + `LocalMovementController` (`validateMove`) for exact 2D
- * wall/door collision parity and disposes every GPU and DOM resource on unmount.
+ * Composes the night-depot Three.js 3D arena from modular world builders.
+ * - `"diorama"` mode runs the self-contained demo (local Vex + wandering rivals,
+ *   base 1 locked countdown, showcase pedestal & belt creatures).
+ * - `"live"` mode renders only externally supplied players/bases via `setPlayers`,
+ *   `setLocalPlayerId`, and `setBases`, with free WASD/arrow camera pan when no
+ *   local player is active.
  */
 export class Arena3DController {
   private readonly container: HTMLElement;
   private readonly arena: ArenaContract;
+  private readonly mode: Arena3DMode;
   private readonly quality: Arena3DQuality;
   private readonly onStats?: (stats: Arena3DStats) => void;
 
@@ -83,9 +102,17 @@ export class Arena3DController {
   private readonly creatureManager: Creature3DManager;
 
   private readonly inputState = new InputState();
-  private readonly localMovement: LocalMovementController;
-  private readonly mockSim: MockPlayerSimulation;
+  private readonly localMovement: LocalMovementController | null;
+  private readonly mockSim: MockPlayerSimulation | null;
   private readonly baseAccessStates: readonly BaseAccessState[];
+
+  // Shared rendered state (maintained in both diorama and live modes)
+  private rawLivePlayers: readonly PlayerRenderState[] = [];
+  private renderedPlayers: readonly PlayerRenderState[] = [];
+  private localPlayerId: string | null = null;
+  private localPlayerExplicitlyCleared = false;
+  private liveBaseStates: Map<number, BaseRenderState> | null = null;
+  private freeCameraPx: ArenaPx;
 
   private readonly tagWorldPos = new THREE.Vector3();
   private viewportWidthPx: number;
@@ -113,11 +140,13 @@ export class Arena3DController {
   constructor(container: HTMLElement, options: Arena3DOptions) {
     this.container = container;
     this.arena = options.arena ?? ARENA_CONTRACT;
+    this.mode = options.mode;
     this.quality = options.quality;
     this.onStats = options.onStats;
 
     assertArenaMatchesSharedConfig(this.arena);
 
+    const isDiorama = this.mode === "diorama";
     const lowQuality = this.quality === "low";
     const width = Math.max(1, container.clientWidth || window.innerWidth);
     const height = Math.max(1, container.clientHeight || window.innerHeight);
@@ -171,7 +200,7 @@ export class Arena3DController {
     this.basesHandle = buildBases(this.scene, this.arena, this.resources, {
       anisotropy,
       shadowsEnabled: !lowQuality,
-      lockedBaseIndex: LOCKED_BASE_INDEX,
+      lockedBaseIndex: isDiorama ? LOCKED_BASE_INDEX : null,
     });
     this.beltHandle = buildBelt(this.scene, this.arena, this.resources, {
       anisotropy,
@@ -190,25 +219,36 @@ export class Arena3DController {
       shadowsEnabled: !lowQuality,
       reducedMotion,
     });
-    this.creatureManager = new Creature3DManager(this.scene, this.arena);
+    this.creatureManager = new Creature3DManager(this.scene, this.arena, {
+      showcase: isDiorama,
+    });
 
-    // Local movement + read-only mock rival simulation
-    this.localMovement = new LocalMovementController(
-      LOCAL_SPAWN_PX.x,
-      LOCAL_SPAWN_PX.y,
-      0,
-      1,
-    );
     this.baseAccessStates = this.arena.bases.map((base) => ({
       baseIndex: base.index,
       active: true,
-      locked: base.index === LOCKED_BASE_INDEX,
+      locked: isDiorama && base.index === LOCKED_BASE_INDEX,
     }));
-    this.mockSim = new MockPlayerSimulation(this.arena);
 
-    this.syncPlayers(0);
-    this.cameraRig.snapTo(LOCAL_SPAWN_PX);
+    this.freeCameraPx = getPlazaCenterPx(this.arena);
 
+    if (isDiorama) {
+      this.localMovement = new LocalMovementController(
+        LOCAL_SPAWN_PX.x,
+        LOCAL_SPAWN_PX.y,
+        0,
+        1,
+      );
+      this.mockSim = new MockPlayerSimulation(this.arena);
+      this.syncDioramaPlayers(0);
+      this.cameraRig.snapTo(LOCAL_SPAWN_PX);
+    } else {
+      this.localMovement = null;
+      this.mockSim = null;
+      this.playerManager.sync([], 0, 0);
+      this.cameraRig.snapTo(this.freeCameraPx);
+    }
+
+    const initialFocus = this.getFocusWorldPx();
     this.lastStats = {
       fps: 60,
       calls: 0,
@@ -216,7 +256,7 @@ export class Arena3DController {
       quality: this.quality,
       dpr,
       shadowsEnabled: !lowQuality,
-      playerPx: { x: LOCAL_SPAWN_PX.x, y: LOCAL_SPAWN_PX.y },
+      playerPx: { x: initialFocus.x, y: initialFocus.y },
       blockedReason: null,
       carrying: false,
     };
@@ -227,7 +267,11 @@ export class Arena3DController {
       if (shouldPreventDefaultKey(event.code, event.key)) {
         event.preventDefault();
       }
-      if (!event.repeat && (event.code === "KeyC" || event.key.toLowerCase() === "c")) {
+      if (
+        isDiorama &&
+        !event.repeat &&
+        (event.code === "KeyC" || event.key.toLowerCase() === "c")
+      ) {
         this.localCarrying = !this.localCarrying;
       }
       this.inputState.handleKeyDown({
@@ -283,7 +327,109 @@ export class Arena3DController {
     this.rafId = window.requestAnimationFrame(this.tick);
   }
 
-  private syncPlayers(deltaMs: number): { readonly x: number; readonly y: number } {
+  /**
+   * Feeds decoded player states into the 3D arena renderer (live mode / netcode).
+   */
+  public setPlayers(players: readonly PlayerRenderState[], deltaMs = 16.67): void {
+    if (this.disposed) return;
+    this.rawLivePlayers = players;
+    this.renderedPlayers = resolvePlayersWithLocal(
+      players,
+      this.localPlayerId,
+      this.localPlayerExplicitlyCleared,
+    );
+
+    const local = resolveLocalPlayer(this.renderedPlayers);
+    if (local) {
+      this.freeCameraPx = { x: local.x, y: local.y };
+    }
+
+    this.playerManager.sync(this.renderedPlayers, deltaMs, this.elapsedMs);
+  }
+
+  /**
+   * Sets which player ID the camera follows and receives local-player highlights.
+   */
+  public setLocalPlayerId(id: string | null): void {
+    if (this.disposed) return;
+    this.localPlayerId = id;
+    this.localPlayerExplicitlyCleared = id === null;
+    if (this.mode === "live") {
+      this.renderedPlayers = resolvePlayersWithLocal(
+        this.rawLivePlayers,
+        this.localPlayerId,
+        this.localPlayerExplicitlyCleared,
+      );
+      const local = resolveLocalPlayer(this.renderedPlayers);
+      if (local) {
+        this.freeCameraPx = { x: local.x, y: local.y };
+      }
+      this.playerManager.sync(this.renderedPlayers, 0, this.elapsedMs);
+    }
+  }
+
+  /**
+   * Updates per-base visual states (lock barriers & countdown badges where `lockRemainingMs > 0`).
+   */
+  public setBases(bases: readonly BaseRenderState[]): void {
+    if (this.disposed) return;
+    const map = new Map<number, BaseRenderState>();
+    for (const base of bases) {
+      map.set(base.baseIndex, base);
+    }
+    this.liveBaseStates = map;
+    this.basesHandle.setBases(bases);
+  }
+
+  /**
+   * Read-only snapshot of players currently rendered, with local player flagged `isLocal`.
+   */
+  public getPlayersSnapshot(): readonly PlayerRenderState[] {
+    return this.renderedPlayers;
+  }
+
+  /**
+   * Read-only lock state for every base in arena order.
+   */
+  public getBaseLockStates(): readonly { baseIndex: number; locked: boolean }[] {
+    return resolveBaseLockStates(
+      this.arena,
+      this.liveBaseStates,
+      this.mode === "diorama" ? LOCKED_BASE_INDEX : null,
+    );
+  }
+
+  /**
+   * Exposes the shared keyboard/touch input state machine for external HUD/touch controls.
+   */
+  public getInputState(): InputState {
+    return this.inputState;
+  }
+
+  /**
+   * Returns the local player's base index if a local player is active, else `null`.
+   */
+  public getLocalBaseIndex(): number | null {
+    const local = resolveLocalPlayer(this.renderedPlayers);
+    return local ? local.baseIndex : null;
+  }
+
+  private getFocusWorldPx(): ArenaPx {
+    if (this.localMovement) {
+      return this.localMovement.getPosition();
+    }
+    const local = resolveLocalPlayer(this.renderedPlayers);
+    if (local) {
+      return { x: local.x, y: local.y };
+    }
+    return this.freeCameraPx;
+  }
+
+  private syncDioramaPlayers(deltaMs: number): { readonly x: number; readonly y: number } {
+    if (!this.localMovement || !this.mockSim) {
+      return ZERO_MOVE_VEC;
+    }
+
     const moveVec = this.inputState.getMoveVector();
     const moveResult = this.localMovement.step(moveVec, deltaMs, {
       playerBaseIndex: LOCAL_BASE_INDEX,
@@ -318,17 +464,18 @@ export class Arena3DController {
       }
     }
 
+    this.renderedPlayers = activePlayers;
     this.playerManager.sync(activePlayers, deltaMs, this.elapsedMs);
     return moveVec;
   }
 
   /**
    * Enforces shipping-tag visibility rules across every creature tag in the scene:
-   * - pedestal tags appear only within ~3 tiles of the local player
+   * - pedestal tags appear only within ~3 tiles of the focus point / local player
    * - on <= 480 px viewports only the 3 nearest belt tags are shown
    */
   private updateShippingTagVisibility(): void {
-    const posPx = this.localMovement.getPosition();
+    const posPx = this.getFocusWorldPx();
     const playerScene = worldPxToScene(posPx, 0, this.arena.tileSize);
 
     const tagObjects: Array<{ readonly id: string; readonly obj: CSS2DObject }> = [];
@@ -377,11 +524,36 @@ export class Arena3DController {
     this.lastFrameMs = nowMs;
     this.elapsedMs += deltaMs;
 
-    const moveVec = this.syncPlayers(deltaMs);
-    this.beltHandle.update(deltaMs);
-    this.basesHandle.update(this.elapsedMs);
-    this.creatureManager.update(this.elapsedMs);
-    this.cameraRig.update(this.localMovement.getPosition(), moveVec, deltaMs);
+    if (this.mode === "diorama") {
+      const moveVec = this.syncDioramaPlayers(deltaMs);
+      this.beltHandle.update(deltaMs);
+      this.basesHandle.update(this.elapsedMs);
+      this.creatureManager.update(this.elapsedMs);
+      this.cameraRig.update(this.getFocusWorldPx(), moveVec, deltaMs);
+    } else {
+      const moveVec = this.inputState.getMoveVector();
+      this.playerManager.sync(this.renderedPlayers, deltaMs, this.elapsedMs);
+      this.beltHandle.update(deltaMs);
+      this.basesHandle.update(this.elapsedMs);
+      this.creatureManager.update(this.elapsedMs);
+
+      const localPlayer = resolveLocalPlayer(this.renderedPlayers);
+      if (localPlayer) {
+        this.freeCameraPx = { x: localPlayer.x, y: localPlayer.y };
+        this.cameraRig.update(this.freeCameraPx, moveVec, deltaMs);
+      } else {
+        if (moveVec.x !== 0 || moveVec.y !== 0) {
+          this.freeCameraPx = stepFreeCameraPan(
+            this.freeCameraPx,
+            moveVec,
+            deltaMs,
+            this.arena,
+          );
+        }
+        this.cameraRig.update(this.freeCameraPx, ZERO_MOVE_VEC, deltaMs);
+      }
+    }
+
     this.updateShippingTagVisibility();
 
     this.renderer.render(this.scene, this.cameraRig.camera);
@@ -395,7 +567,8 @@ export class Arena3DController {
       this.framesSinceSample = 0;
       this.sampleStartMs = nowMs;
 
-      const pos = this.localMovement.getPosition();
+      const pos = this.getFocusWorldPx();
+      const local = resolveLocalPlayer(this.renderedPlayers);
       this.lastStats = {
         fps: this.currentFps,
         calls: this.renderer.info.render.calls,
@@ -403,9 +576,9 @@ export class Arena3DController {
         quality: this.quality,
         dpr: this.renderer.getPixelRatio(),
         shadowsEnabled: this.renderer.shadowMap.enabled,
-        playerPx: { x: pos.x, y: pos.y },
+        playerPx: { x: Math.round(pos.x), y: Math.round(pos.y) },
         blockedReason: this.lastBlockedReason,
-        carrying: this.localCarrying,
+        carrying: this.mode === "diorama" ? this.localCarrying : Boolean(local?.carrying),
       };
       window.__ARENA3D_STATS__ = this.lastStats;
       this.onStats?.(this.lastStats);

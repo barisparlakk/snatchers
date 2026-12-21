@@ -52,6 +52,7 @@ export function Arena3DClient() {
       .then(({ Arena3DController: Controller }) => {
         if (cancelled) return;
         controller = new Controller(container, {
+          mode: "diorama",
           quality,
           onStats: (nextStats) => {
             if (!cancelled) {
