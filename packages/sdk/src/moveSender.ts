@@ -12,25 +12,25 @@ import { findBasePda, resolveRoomAddress, type U64Input } from "./pda.js";
 import type { SendMoveResult } from "./sender.js";
 
 /**
- * Index of the rival base that the step `from` -> `to` enters, or null. `move_player` needs that
- * base account as `rivalBase`; without it the program answers `InvalidRoomAccounts`.
+ * Index of the rival base that contains `point`, or null. `move_player` needs that base account as
+ * `rivalBase` for the step that enters it, or it answers `InvalidRoomAccounts`. Pass it for every
+ * step that ends inside: the entering step can get lost, and the program ignores a spare account.
  */
-export function enteredRivalBase(from: PointPx, to: PointPx, ownBaseIdx: number): number | null {
-  const entered = ARENA_CONTRACT.bases.find(
-    (base) => base.index !== ownBaseIdx && isInsideBase(to, base) && !isInsideBase(from, base),
+export function rivalBaseAt(point: PointPx, ownBaseIdx: number): number | null {
+  const base = ARENA_CONTRACT.bases.find(
+    (candidate) => candidate.index !== ownBaseIdx && isInsideBase(point, candidate),
   );
-  return entered?.index ?? null;
+  return base?.index ?? null;
 }
 
-/** The `rivalBase` account for a step, or null when the step enters no rival base. */
+/** The `rivalBase` account for a step to `to`, or null when `to` is in no rival base. */
 export function rivalBaseForMove(params: {
   room: U64Input | PublicKey;
-  from: PointPx;
   to: PointPx;
   ownBaseIdx: number;
   programId?: PublicKey;
 }): PublicKey | null {
-  const index = enteredRivalBase(params.from, params.to, params.ownBaseIdx);
+  const index = rivalBaseAt(params.to, params.ownBaseIdx);
   if (index === null) return null;
   const programId = params.programId ?? SNATCHERS_PROGRAM_ID;
   return findBasePda(resolveRoomAddress(params.room, programId), index, programId)[0];
@@ -41,7 +41,7 @@ export interface MoveSenderOptions {
   start: PointPx;
   ownBaseIdx: number;
   /** Sends one step. `SnatchersClient.createMoveSender` wires this to `sendMove`. */
-  send: (to: PointPx, enteredRivalBaseIdx: number | null) => Promise<SendMoveResult>;
+  send: (to: PointPx, rivalBaseIdx: number | null) => Promise<SendMoveResult>;
   /** Minimum time between two sends. Defaults to `CLIENT_SEND_INTERVAL_MS` (10 per second). */
   intervalMs?: number;
   /** Carry state, stun and door locks right now, so that no step is sent that can only fail. */
@@ -134,7 +134,7 @@ export class MoveSender {
     }
     this.lastSent = to;
     this.nextSendAt = Date.now() + this.intervalMs;
-    this.options.send(to, enteredRivalBase(from, to, this.options.ownBaseIdx)).then(
+    this.options.send(to, rivalBaseAt(to, this.options.ownBaseIdx)).then(
       (result) => this.options.onSent?.(to, result),
       (error: unknown) => this.options.onError?.(error, to),
     );

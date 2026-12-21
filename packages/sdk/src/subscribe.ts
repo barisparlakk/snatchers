@@ -144,7 +144,8 @@ export async function fetchRoomSnapshot(
  * room on the ER WebSocket and invokes `cb` with decoded `RoomSnapshot` updates.
  * Automatically attaches listeners for newly joined seats as `Room.players` grows.
  * After a dropped WebSocket reconnects, or the `ConnectionManager` switches its ER endpoint, it
- * reads every account again, because updates sent in between are lost.
+ * reads every account again, because updates sent in between are lost. A second read follows about
+ * a second later, so expect two `resync` snapshots.
  * Returns an idempotent `unsubscribe` function with a `resync` method.
  */
 export function subscribeRoom(
@@ -344,10 +345,10 @@ export function subscribeRoom(
     }
   };
 
-  const load = async (kind: "initial" | "resync"): Promise<void> => {
+  const load = async (kind: "initial" | "resync"): Promise<boolean> => {
     try {
       const roomResp = await connection.getAccountInfoAndContext(roomAddress, commitment);
-      if (closed) return;
+      if (closed) return true;
 
       let slot = roomResp.context.slot;
       if (roomResp.value && isNewer(roomAddress, slot)) {
@@ -365,9 +366,28 @@ export function subscribeRoom(
       if (!closed && (kind === "resync" || options.emitInitial !== false)) {
         emit(kind, roomAddress, slot);
       }
+      return true;
     } catch (err) {
       reportError(err);
+      return false;
     }
+  };
+
+  let recoveries = 0;
+  /**
+   * Reads everything after a reconnect, and retries a failed read. The socket opens before web3.js
+   * has subscribed again, so one more read a second later picks up a change made in between.
+   */
+  const recover = async (): Promise<void> => {
+    const current = ++recoveries;
+    const pause = () => new Promise((resolve) => setTimeout(resolve, HYDRATE_RETRY_MS));
+    const isCurrent = () => !closed && current === recoveries;
+    for (let attempt = 0; !(await load("resync")) && attempt < HYDRATE_RETRIES; attempt++) {
+      await pause();
+      if (!isCurrent()) return;
+    }
+    await pause();
+    if (isCurrent()) await load("resync");
   };
 
   const removeListeners = async (source: Connection): Promise<void> => {
@@ -383,7 +403,7 @@ export function subscribeRoom(
     let dropped = false;
     const onOpen = (): void => {
       options.onConnectionState?.("connected");
-      if (dropped) void load("resync");
+      if (dropped) void recover();
       dropped = false;
     };
     const onClose = (): void => {
@@ -413,7 +433,7 @@ export function subscribeRoom(
         connection = next;
         unwatchSocket = watchSocket(next);
         subscribeAccount(roomAddress, onRoomChange);
-        void load("resync");
+        void recover();
       });
 
   const unsubscribe = async (): Promise<void> => {
