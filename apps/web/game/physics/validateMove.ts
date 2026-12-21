@@ -1,6 +1,6 @@
 import { ER_SLOT_TIME_MS } from "shared";
-import { ARENA_CONTRACT, isWallPx } from "../render/arenaData";
-import type { ArenaBase, ArenaRect } from "../render/types";
+import { ARENA_CONTRACT, isWallPx, isWallTile } from "../render/arenaData";
+import type { ArenaBase, ArenaContract, ArenaRect } from "../render/types";
 import {
   MAX_MOVES_PER_WINDOW,
   getMaxRollingDistancePx,
@@ -142,6 +142,46 @@ function isPlayerStunned(ctx: MoveValidationContext, nowSlot?: number): boolean 
 }
 
 /**
+ * Exact integer port of the onchain `crosses_wall` helper
+ * (`programs/snatchers/src/instructions/move_player.rs`).
+ *
+ * Rejects segments whose midpoint falls in a wall when longer than one tile, or
+ * diagonal tile transitions that enter a wall tile first (or hit the corner tie).
+ */
+export function crossesWall(
+  from: PointPx,
+  to: PointPx,
+  distSq: number,
+  arena: ArenaContract = ARENA_CONTRACT,
+): boolean {
+  const tile = arena.tileSize;
+  if (distSq > tile * tile) {
+    const midpointX = Math.floor((from.x + to.x) / 2);
+    const midpointY = Math.floor((from.y + to.y) / 2);
+    return isWallPx(midpointX, midpointY, arena);
+  }
+
+  const fromX = Math.floor(from.x / tile);
+  const fromY = Math.floor(from.y / tile);
+  const toX = Math.floor(to.x / tile);
+  const toY = Math.floor(to.y / tile);
+  if (fromX === toX || fromY === toY) {
+    return false;
+  }
+
+  // At most one boundary on each axis. Check the tile entered first when crossing
+  // diagonally, including both adjacent tiles if the segment hits the corner.
+  const xBoundary = Math.max(fromX, toX) * tile;
+  const yBoundary = Math.max(fromY, toY) * tile;
+  const xCrossing = Math.abs(from.x - xBoundary) * Math.abs(from.y - to.y);
+  const yCrossing = Math.abs(from.y - yBoundary) * Math.abs(from.x - to.x);
+  return (
+    (xCrossing <= yCrossing && isWallTile(toX, fromY, arena)) ||
+    (yCrossing <= xCrossing && isWallTile(fromX, toY, arena))
+  );
+}
+
+/**
  * Pure, deterministic move validator mirroring the onchain `move(x, y)` instruction
  * (docs/ARCHITECTURE.md §4, docs/GAME_DESIGN.md §4 & §9, and spike S-SP1 §5).
  *
@@ -172,7 +212,18 @@ export function validateMove(
     return { ok: false, reason: "InWall" };
   }
 
-  // 2. Max single-step distance (integer squared Euclidean distance; S-SP1 §5.2)
+  // 2. Destination static wall bitmap & world bounds check
+  if (
+    to.x < 0 ||
+    to.y < 0 ||
+    to.x >= arena.widthPx ||
+    to.y >= arena.heightPx ||
+    isWallPx(to.x, to.y, arena)
+  ) {
+    return { ok: false, reason: "InWall" };
+  }
+
+  // 3. Max single-step distance (integer squared Euclidean distance; S-SP1 §5.2)
   const dx = to.x - from.x;
   const dy = to.y - from.y;
   const distSq = dx * dx + dy * dy;
@@ -181,37 +232,8 @@ export function validateMove(
     return { ok: false, reason: "TooFast" };
   }
 
-  // 3. Optional S-SP1 §5.3 rolling 1.0 s move-count & distance budget
-  if (ctx.rateLimit) {
-    const { rateLimit } = ctx;
-    const windowSlots =
-      rateLimit.windowSlots ??
-      getMoveWindowSlots(rateLimit.msPerSlot ?? ER_SLOT_TIME_MS);
-    const maxMoves = rateLimit.maxMovesPerWindow ?? MAX_MOVES_PER_WINDOW;
-    const active = pruneMoveWindow(rateLimit.recentMoves, rateLimit.nowSlot, windowSlots);
-
-    if (active.length + 1 > maxMoves) {
-      return { ok: false, reason: "TooFast" };
-    }
-
-    let rollingDist = isqrt(distSq);
-    for (const entry of active) {
-      rollingDist += entry.distPx;
-    }
-    const maxRollingDist = getMaxRollingDistancePx(carrying);
-    if (rollingDist > maxRollingDist) {
-      return { ok: false, reason: "TooFast" };
-    }
-  }
-
-  // 4. Static wall bitmap & world bounds check
-  if (
-    to.x < 0 ||
-    to.y < 0 ||
-    to.x >= arena.widthPx ||
-    to.y >= arena.heightPx ||
-    isWallPx(to.x, to.y, arena)
-  ) {
+  // 4. Segment wall-corner crossing check (mirrors program's `crosses_wall`)
+  if (crossesWall(from, to, distSq, arena)) {
     return { ok: false, reason: "InWall" };
   }
 
@@ -240,6 +262,29 @@ export function validateMove(
       if (!isActive || (!isOwnBase && isBaseLocked(state, nowSlot))) {
         return { ok: false, reason: "DoorLocked" };
       }
+    }
+  }
+
+  // 6. Optional S-SP1 §5.3 rolling 1.0 s move-count & distance budget
+  if (ctx.rateLimit) {
+    const { rateLimit } = ctx;
+    const windowSlots =
+      rateLimit.windowSlots ??
+      getMoveWindowSlots(rateLimit.msPerSlot ?? ER_SLOT_TIME_MS);
+    const maxMoves = rateLimit.maxMovesPerWindow ?? MAX_MOVES_PER_WINDOW;
+    const active = pruneMoveWindow(rateLimit.recentMoves, rateLimit.nowSlot, windowSlots);
+
+    if (active.length + 1 > maxMoves) {
+      return { ok: false, reason: "TooFast" };
+    }
+
+    let rollingDist = isqrt(distSq);
+    for (const entry of active) {
+      rollingDist += entry.distPx;
+    }
+    const maxRollingDist = getMaxRollingDistancePx(carrying);
+    if (rollingDist > maxRollingDist) {
+      return { ok: false, reason: "TooFast" };
     }
   }
 

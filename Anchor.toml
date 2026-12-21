@@ -9,9 +9,11 @@ skip-lint = false
 
 [programs.localnet]
 snatchers = "DksrHYcu5MKkbMowXK4XRD5ZWLgSiEBTR2rnTnS9VQry"
+snatchers_market = "6zYuE4cn78CebrK7JYd3nuXL5oornweJQqzF8sfRD867"
 
 [programs.devnet]
 snatchers = "DksrHYcu5MKkbMowXK4XRD5ZWLgSiEBTR2rnTnS9VQry"
+snatchers_market = "6zYuE4cn78CebrK7JYd3nuXL5oornweJQqzF8sfRD867"
 
 [provider]
 cluster = "localnet"

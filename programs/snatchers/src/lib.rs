@@ -38,6 +38,18 @@ pub mod snatchers {
         instructions::join_room::handle(ctx, base_idx)
     }
 
+    pub fn add_bot_authority(ctx: Context<AddBotAuthority>, authority: Pubkey) -> Result<()> {
+        instructions::assign_bot::add_bot_authority(ctx, authority)
+    }
+
+    pub fn remove_bot_authority(ctx: Context<RemoveBotAuthority>) -> Result<()> {
+        instructions::assign_bot::remove_bot_authority(ctx)
+    }
+
+    pub fn assign_bot(ctx: Context<AssignBot>, base_idx: u8) -> Result<()> {
+        instructions::assign_bot::assign_bot(ctx, base_idx)
+    }
+
     pub fn delegate_room<'info>(ctx: Context<'info, DelegateRoom<'info>>) -> Result<()> {
         instructions::delegate::room(ctx)
     }
