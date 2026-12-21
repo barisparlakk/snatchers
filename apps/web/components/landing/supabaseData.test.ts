@@ -4,7 +4,7 @@ import {
   SUPABASE_REVALIDATE_SECONDS,
   fetchLandingDepotData,
   formatPlayerLabel,
-  formatWholeCash,
+  formatMilliCash,
   parseLeaderboardDaily,
   parsePublicRooms,
   type FetchLike,
@@ -170,8 +170,9 @@ describe("parseLeaderboardDaily", () => {
       }),
     ).toBe("7xKX...gAsU");
 
-    expect(formatWholeCash(12450)).toBe("12,450");
-    expect(formatWholeCash(0)).toBe("0");
+    expect(formatMilliCash(1_420_000)).toBe("1,420");
+    expect(formatMilliCash(999)).toBe("0");
+    expect(formatMilliCash(0)).toBe("0");
   });
 });
 
