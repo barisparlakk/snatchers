@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { Hud, isHudMockEnabled, useMockHud } from "@/game/hud";
 import type { GameHandle, SceneKey } from "@/game/types";
 import styles from "./play.module.css";
 
@@ -12,6 +13,13 @@ export function PlayClient({ roomId }: PlayClientProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [activeScene, setActiveScene] = useState<SceneKey | "Mounting">("Mounting");
   const [paused, setPaused] = useState(false);
+  const [mockEnabled, setMockEnabled] = useState(false);
+
+  useEffect(() => {
+    setMockEnabled(isHudMockEnabled(window.location.search));
+  }, []);
+
+  const mockHud = useMockHud(activeScene === "Game" && mockEnabled);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -56,6 +64,9 @@ export function PlayClient({ roomId }: PlayClientProps) {
       aria-label={`Snatchers room ${roomId}`}
     >
       <div ref={containerRef} className={styles.canvasHost} />
+      {activeScene === "Game" && mockEnabled && mockHud.model !== null && (
+        <Hud model={mockHud.model} onLock={mockHud.onLock} tagId={roomId} />
+      )}
       <span className={styles.srOnly} aria-live="polite">
         Scene: {activeScene}
         {paused ? " (paused)" : ""}
