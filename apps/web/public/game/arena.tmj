@@ -13506,7 +13506,7 @@
             {
               "name": "direction",
               "type": "string",
-              "value": "left-to-right"
+              "value": "center-out"
             },
             {
               "name": "tileHeight",
