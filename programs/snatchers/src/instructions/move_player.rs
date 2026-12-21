@@ -1,5 +1,5 @@
 use anchor_lang::prelude::*;
-use session_keys::{Session, SessionError, SessionTokenV2, SessionV2};
+use session_keys::{Session, SessionTokenV2, SessionV2};
 
 use crate::{
     constants::{
@@ -38,7 +38,8 @@ pub struct MovePlayer<'info> {
 pub fn handle(ctx: Context<MovePlayer>, x: u16, y: u16, client_sequence: u64) -> Result<()> {
     let accounts = ctx.accounts;
     if accounts.payer.key() != accounts.player.authority {
-        require!(accounts.is_valid()?, SessionError::InvalidToken);
+        let valid = accounts.is_valid().map_err(|_| SnatchersError::NotOwner)?;
+        require!(valid, SnatchersError::NotOwner);
     }
     let room = &accounts.room;
     let player = &mut accounts.player;
