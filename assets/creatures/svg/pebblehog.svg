@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="stoneGrad" cx="35%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#B9C1D1"/>
+      <stop offset="55%" stop-color="#8792A8"/>
+      <stop offset="100%" stop-color="#5E687E"/>
+    </radialGradient>
+    <linearGradient id="mossGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#9BE268"/>
+      <stop offset="100%" stop-color="#4FA348"/>
+    </linearGradient>
+    <linearGradient id="snoutGrad" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#FCE7C8"/>
+      <stop offset="100%" stop-color="#E2B98A"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Back paws -->
+  <ellipse cx="176" cy="412" rx="34" ry="22" fill="#D5A678" stroke="#1C1524" stroke-width="10"/>
+  <ellipse cx="336" cy="412" rx="34" ry="22" fill="#D5A678" stroke="#1C1524" stroke-width="10"/>
+
+  <!-- Pebble spine spikes (outer halo of mossy river stones) -->
+  <g stroke="#1C1524" stroke-width="10" stroke-linejoin="round">
+    <path d="M126 218 L86 164 L158 170 Z" fill="url(#mossGrad)"/>
+    <path d="M168 158 L148 92 L212 130 Z" fill="url(#mossGrad)"/>
+    <path d="M226 126 L256 64 L290 126 Z" fill="url(#mossGrad)"/>
+    <path d="M300 130 L364 92 L344 158 Z" fill="url(#mossGrad)"/>
+    <path d="M354 170 L426 164 L386 218 Z" fill="url(#mossGrad)"/>
+  </g>
+
+  <!-- Main river-stone body -->
+  <path d="M106 312 C96 206 160 124 256 124 C352 124 416 206 406 312 C398 394 342 426 256 426 C170 426 114 394 106 312 Z"
+        fill="url(#stoneGrad)" stroke="#1C1524" stroke-width="12" stroke-linejoin="round"/>
+
+  <!-- Pebble facets & moss patch -->
+  <path d="M150 174 C178 148 214 138 242 146 C220 170 184 190 144 196 Z" fill="#FFF8E7" opacity="0.32"/>
+  <ellipse cx="334" cy="196" rx="34" ry="18" transform="rotate(24 334 196)" fill="url(#mossGrad)" stroke="#1C1524" stroke-width="7"/>
+  <ellipse cx="164" cy="242" rx="18" ry="11" transform="rotate(-18 164 242)" fill="#748099" opacity="0.7"/>
+  <ellipse cx="352" cy="272" rx="20" ry="13" transform="rotate(14 352 272)" fill="#566076" opacity="0.65"/>
+
+  <!-- Soft bottom-right bounce shadow -->
+  <path d="M138 378 C196 416 322 414 388 334 C378 394 330 420 256 420 C196 420 156 404 138 378 Z" fill="#1C1524" opacity="0.18"/>
+
+  <!-- Face / creamy snout shield -->
+  <path d="M168 318 C168 244 206 208 256 208 C306 208 344 244 344 318 C344 378 306 404 256 404 C206 404 168 378 168 318 Z"
+        fill="url(#snoutGrad)" stroke="#1C1524" stroke-width="10"/>
+
+  <!-- Snout highlight -->
+  <ellipse cx="232" cy="248" rx="36" ry="18" transform="rotate(-12 232 248)" fill="#FFF8E7" opacity="0.45"/>
+
+  <!-- Small rounded ears -->
+  <circle cx="174" cy="222" r="26" fill="#E8C297" stroke="#1C1524" stroke-width="10"/>
+  <circle cx="176" cy="224" r="12" fill="#F09EA6"/>
+  <circle cx="338" cy="222" r="26" fill="#E8C297" stroke="#1C1524" stroke-width="10"/>
+  <circle cx="336" cy="224" r="12" fill="#F09EA6"/>
+
+  <!-- Glossy button eyes -->
+  <ellipse cx="216" cy="288" rx="22" ry="26" fill="#1C1524"/>
+  <circle cx="209" cy="278" r="8" fill="#FFFFFF"/>
+  <circle cx="222" cy="297" r="4" fill="#FFFFFF" opacity="0.8"/>
+
+  <ellipse cx="296" cy="288" rx="22" ry="26" fill="#1C1524"/>
+  <circle cx="289" cy="278" r="8" fill="#FFFFFF"/>
+  <circle cx="302" cy="297" r="4" fill="#FFFFFF" opacity="0.8"/>
+
+  <!-- Rosy cheeks -->
+  <ellipse cx="192" cy="322" rx="18" ry="11" fill="#F48B94" opacity="0.7"/>
+  <ellipse cx="320" cy="322" rx="18" ry="11" fill="#F48B94" opacity="0.7"/>
+
+  <!-- Button nose & cheerful smile -->
+  <ellipse cx="256" cy="316" rx="20" ry="14" fill="#3B2B3F" stroke="#1C1524" stroke-width="6"/>
+  <ellipse cx="250" cy="312" rx="6" ry="3.5" fill="#FFF8E7" opacity="0.75"/>
+  <path d="M236 340 Q256 356 276 340" fill="none" stroke="#1C1524" stroke-width="8" stroke-linecap="round"/>
+
+  <!-- Front paws tucked on belly -->
+  <ellipse cx="214" cy="396" rx="26" ry="20" fill="#F6D7B0" stroke="#1C1524" stroke-width="9"/>
+  <ellipse cx="298" cy="396" rx="26" ry="20" fill="#F6D7B0" stroke="#1C1524" stroke-width="9"/>
+</svg>

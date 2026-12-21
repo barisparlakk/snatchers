@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="lanternHull" cx="38%" cy="32%" r="72%">
+      <stop offset="0%" stop-color="#8B9EFF"/>
+      <stop offset="52%" stop-color="#4B5BD9"/>
+      <stop offset="100%" stop-color="#282B82"/>
+    </radialGradient>
+    <radialGradient id="amberCore" cx="50%" cy="45%" r="55%">
+      <stop offset="0%" stop-color="#FFFCE0"/>
+      <stop offset="50%" stop-color="#FFD152"/>
+      <stop offset="100%" stop-color="#F28522"/>
+    </radialGradient>
+    <linearGradient id="brassRing" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFE699"/>
+      <stop offset="55%" stop-color="#D99B2E"/>
+      <stop offset="100%" stop-color="#8A5714"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Top brass lantern crown finial -->
+  <circle cx="256" cy="84" r="22" fill="none" stroke="#1C1524" stroke-width="12"/>
+  <circle cx="256" cy="84" r="14" fill="none" stroke="#F6C85F" stroke-width="6"/>
+  <rect x="224" y="102" width="64" height="28" rx="10" fill="url(#brassRing)" stroke="#1C1524" stroke-width="9"/>
+
+  <!-- Side stubby airship stabilizer fins -->
+  <path d="M114 236 L68 206 L76 266 L114 276 Z" fill="#F2994A" stroke="#1C1524" stroke-width="10" stroke-linejoin="round"/>
+  <path d="M398 236 L444 206 L436 266 L398 276 Z" fill="#F2994A" stroke="#1C1524" stroke-width="10" stroke-linejoin="round"/>
+
+  <!-- Hanging lantern gondola + spinning brass tail propeller -->
+  <path d="M196 362 L214 414 C224 426 288 426 298 414 L316 362 Z" fill="url(#brassRing)" stroke="#1C1524" stroke-width="10" stroke-linejoin="round"/>
+  <ellipse cx="256" cy="436" rx="54" ry="12" fill="#E8C268" stroke="#1C1524" stroke-width="8"/>
+  <circle cx="256" cy="436" r="10" fill="#8A5714" stroke="#1C1524" stroke-width="6"/>
+
+  <!-- Main bulbous lantern-blimp hull -->
+  <ellipse cx="256" cy="248" rx="154" ry="126" fill="url(#lanternHull)" stroke="#1C1524" stroke-width="12"/>
+
+  <!-- Warm glowing lantern core belly window -->
+  <ellipse cx="256" cy="264" rx="106" ry="86" fill="url(#amberCore)" stroke="#1C1524" stroke-width="9"/>
+
+  <!-- Brass meridian bands curving across the blimp -->
+  <path d="M174 142 C142 206 142 292 174 356" fill="none" stroke="#1C1524" stroke-width="16" stroke-linecap="round"/>
+  <path d="M174 142 C142 206 142 292 174 356" fill="none" stroke="url(#brassRing)" stroke-width="8" stroke-linecap="round"/>
+
+  <path d="M338 142 C370 206 370 292 338 356" fill="none" stroke="#1C1524" stroke-width="16" stroke-linecap="round"/>
+  <path d="M338 142 C370 206 370 292 338 356" fill="none" stroke="url(#brassRing)" stroke-width="8" stroke-linecap="round"/>
+
+  <!-- Glass dome specular highlight -->
+  <ellipse cx="196" cy="184" rx="34" ry="18" transform="rotate(-24 196 184)" fill="#FFF8E7" opacity="0.55"/>
+
+  <!-- Glowing warm filament swirl & happy cheeks inside lantern core -->
+  <ellipse cx="186" cy="278" rx="14" ry="8" fill="#FF8566" opacity="0.55"/>
+  <ellipse cx="326" cy="278" rx="14" ry="8" fill="#FF8566" opacity="0.55"/>
+  <path d="M234 314 Q256 334 278 314" fill="none" stroke="#FFFCE0" stroke-width="9" stroke-linecap="round"/>
+
+  <!-- Wide curious eyes -->
+  <ellipse cx="214" cy="246" rx="24" ry="28" fill="#1C1524"/>
+  <circle cx="206" cy="236" r="9" fill="#FFFFFF"/>
+  <circle cx="222" cy="256" r="4.5" fill="#FFFFFF" opacity="0.85"/>
+
+  <ellipse cx="298" cy="246" rx="24" ry="28" fill="#1C1524"/>
+  <circle cx="290" cy="236" r="9" fill="#FFFFFF"/>
+  <circle cx="306" cy="256" r="4.5" fill="#FFFFFF" opacity="0.85"/>
+
+  <!-- Cheerful little smile -->
+  <path d="M240 280 Q256 296 272 280" fill="none" stroke="#1C1524" stroke-width="8" stroke-linecap="round"/>
+</svg>

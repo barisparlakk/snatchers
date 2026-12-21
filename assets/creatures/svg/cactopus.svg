@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="cactusGrad" cx="35%" cy="30%" r="72%">
+      <stop offset="0%" stop-color="#6EE787"/>
+      <stop offset="55%" stop-color="#2FB568"/>
+      <stop offset="100%" stop-color="#197848"/>
+    </radialGradient>
+    <linearGradient id="bloomGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FF8AD4"/>
+      <stop offset="100%" stop-color="#D92687"/>
+    </linearGradient>
+    <linearGradient id="terraGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#E88B5B"/>
+      <stop offset="100%" stop-color="#AD4E2B"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Six wavy cactus tentacles at the base -->
+  <g fill="url(#cactusGrad)" stroke="#1C1524" stroke-width="10" stroke-linejoin="round">
+    <path d="M148 342 C102 332 72 362 84 396 C94 422 138 416 154 388 Z"/>
+    <path d="M364 342 C410 332 440 362 428 396 C418 422 374 416 358 388 Z"/>
+    <path d="M188 370 C142 384 128 426 154 440 C178 450 206 426 212 392 Z"/>
+    <path d="M324 370 C370 384 384 426 358 440 C334 450 306 426 300 392 Z"/>
+    <path d="M236 382 C216 416 226 446 250 444 C268 442 272 414 268 384 Z"/>
+    <path d="M276 382 C296 416 286 446 262 444 C244 442 240 414 244 384 Z"/>
+  </g>
+  <!-- Little pale tentacle suction pads -->
+  <circle cx="108" cy="392" r="8" fill="#A7F3C0"/>
+  <circle cx="404" cy="392" r="8" fill="#A7F3C0"/>
+  <circle cx="164" cy="422" r="8" fill="#A7F3C0"/>
+  <circle cx="348" cy="422" r="8" fill="#A7F3C0"/>
+
+  <!-- Terracotta collar rim -->
+  <rect x="134" y="344" width="244" height="44" rx="20" fill="url(#terraGrad)" stroke="#1C1524" stroke-width="10"/>
+
+  <!-- Ribbed cactus octopus dome -->
+  <path d="M132 272 C132 164 186 122 256 122 C326 122 380 164 380 272 C380 332 346 364 256 364 C166 364 132 332 132 272 Z"
+        fill="url(#cactusGrad)" stroke="#1C1524" stroke-width="12"/>
+
+  <!-- Cactus vertical ribs -->
+  <path d="M206 136 C188 198 186 284 202 356" fill="none" stroke="#16653D" stroke-width="7" stroke-linecap="round"/>
+  <path d="M306 136 C324 198 326 284 310 356" fill="none" stroke="#16653D" stroke-width="7" stroke-linecap="round"/>
+  <path d="M256 130 V356" fill="none" stroke="#16653D" stroke-width="6" opacity="0.45"/>
+
+  <!-- Top-left key highlight -->
+  <ellipse cx="190" cy="186" rx="24" ry="40" transform="rotate(18 190 186)" fill="#FFF8E7" opacity="0.32"/>
+
+  <!-- Tiny cactus prickle tufts -->
+  <g stroke="#FFF4C2" stroke-width="5" stroke-linecap="round">
+    <line x1="154" y1="224" x2="140" y2="216"/>
+    <line x1="154" y1="224" x2="140" y2="232"/>
+    <line x1="358" y1="224" x2="372" y2="216"/>
+    <line x1="358" y1="224" x2="372" y2="232"/>
+    <line x1="158" y1="292" x2="144" y2="288"/>
+    <line x1="354" y1="292" x2="368" y2="288"/>
+  </g>
+
+  <!-- Magenta desert flower crown -->
+  <g stroke="#1C1524" stroke-width="9" stroke-linejoin="round">
+    <ellipse cx="212" cy="112" rx="34" ry="22" transform="rotate(-24 212 112)" fill="url(#bloomGrad)"/>
+    <ellipse cx="300" cy="112" rx="34" ry="22" transform="rotate(24 300 112)" fill="url(#bloomGrad)"/>
+    <ellipse cx="256" cy="90" rx="26" ry="34" fill="url(#bloomGrad)"/>
+    <circle cx="256" cy="112" r="20" fill="#FFE066"/>
+  </g>
+
+  <!-- Expressive button eyes -->
+  <ellipse cx="214" cy="256" rx="23" ry="26" fill="#1C1524"/>
+  <circle cx="207" cy="246" r="8" fill="#FFFFFF"/>
+  <circle cx="220" cy="265" r="4" fill="#FFFFFF" opacity="0.8"/>
+
+  <ellipse cx="298" cy="256" rx="23" ry="26" fill="#1C1524"/>
+  <circle cx="291" cy="246" r="8" fill="#FFFFFF"/>
+  <circle cx="304" cy="265" r="4" fill="#FFFFFF" opacity="0.8"/>
+
+  <!-- Rosy coral cheeks & cheeky smile -->
+  <ellipse cx="184" cy="292" rx="16" ry="10" fill="#FF85A2" opacity="0.75"/>
+  <ellipse cx="328" cy="292" rx="16" ry="10" fill="#FF85A2" opacity="0.75"/>
+  <path d="M234 294 Q256 318 278 294" fill="none" stroke="#1C1524" stroke-width="9" stroke-linecap="round"/>
+</svg>

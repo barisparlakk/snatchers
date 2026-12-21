@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="frogGreen" cx="35%" cy="30%" r="72%">
+      <stop offset="0%" stop-color="#8EF086"/>
+      <stop offset="55%" stop-color="#3DB864"/>
+      <stop offset="100%" stop-color="#1E7B44"/>
+    </radialGradient>
+    <linearGradient id="plumHat" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#7E4DA8"/>
+      <stop offset="100%" stop-color="#3C1E59"/>
+    </linearGradient>
+    <linearGradient id="bellyCream" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFBE0"/>
+      <stop offset="100%" stop-color="#DCE8A8"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Folded webbed frog feet -->
+  <path d="M110 404 C98 378 134 368 164 388 L194 426 L124 428 Z" fill="#2E9D55" stroke="#1C1524" stroke-width="10" stroke-linejoin="round"/>
+  <path d="M402 404 C414 378 378 368 348 388 L318 426 L388 428 Z" fill="#2E9D55" stroke="#1C1524" stroke-width="10" stroke-linejoin="round"/>
+
+  <!-- Plump gentleman tree-frog body -->
+  <path d="M114 316 C114 214 166 172 256 172 C346 172 398 214 398 316 C398 394 344 426 256 426 C168 426 114 394 114 316 Z"
+        fill="url(#frogGreen)" stroke="#1C1524" stroke-width="12"/>
+
+  <!-- High bulging frog eye turrets -->
+  <circle cx="192" cy="196" r="52" fill="url(#frogGreen)" stroke="#1C1524" stroke-width="11"/>
+  <circle cx="320" cy="196" r="52" fill="url(#frogGreen)" stroke="#1C1524" stroke-width="11"/>
+
+  <!-- Cream waistcoat belly -->
+  <ellipse cx="256" cy="354" rx="92" ry="62" fill="url(#bellyCream)" stroke="#1C1524" stroke-width="9"/>
+  <!-- Waistcoat buttons -->
+  <circle cx="256" cy="358" r="7" fill="#D99B2E" stroke="#1C1524" stroke-width="4"/>
+  <circle cx="256" cy="386" r="7" fill="#D99B2E" stroke="#1C1524" stroke-width="4"/>
+
+  <!-- Crisp ivory bow-tie -->
+  <g stroke="#1C1524" stroke-width="8" stroke-linejoin="round">
+    <path d="M256 322 L212 300 L212 344 Z" fill="#FFFDF5"/>
+    <path d="M256 322 L300 300 L300 344 Z" fill="#FFFDF5"/>
+    <circle cx="256" cy="322" r="14" fill="#F0C04A"/>
+  </g>
+
+  <!-- Big bright frog eyes -->
+  <circle cx="192" cy="196" r="32" fill="#FFFFFF" stroke="#1C1524" stroke-width="8"/>
+  <circle cx="196" cy="196" r="18" fill="#1C1524"/>
+  <circle cx="189" cy="188" r="7" fill="#FFFFFF"/>
+
+  <circle cx="320" cy="196" r="32" fill="#FFFFFF" stroke="#1C1524" stroke-width="8"/>
+  <circle cx="316" cy="196" r="18" fill="#1C1524"/>
+  <circle cx="309" cy="188" r="7" fill="#FFFFFF"/>
+
+  <!-- Brass monocle & chain over right eye -->
+  <circle cx="320" cy="196" r="38" fill="#A5F3FC" fill-opacity="0.28" stroke="#F4C44E" stroke-width="9"/>
+  <circle cx="320" cy="196" r="42" fill="none" stroke="#1C1524" stroke-width="4"/>
+  <path d="M358 206 C384 246 376 296 344 334" fill="none" stroke="#F4C44E" stroke-width="7" stroke-dasharray="6 8" stroke-linecap="round"/>
+
+  <!-- Dignified broad frog smile + rosy cheeks -->
+  <ellipse cx="164" cy="264" rx="18" ry="10" fill="#FF8FA3" opacity="0.65"/>
+  <ellipse cx="348" cy="264" rx="18" ry="10" fill="#FF8FA3" opacity="0.65"/>
+  <path d="M186 266 Q256 296 326 266" fill="none" stroke="#1C1524" stroke-width="9" stroke-linecap="round"/>
+
+  <!-- Dapper miniature plum top hat tilted jauntily -->
+  <g transform="rotate(-8 256 116)">
+    <rect x="206" y="62" width="100" height="84" rx="14" fill="url(#plumHat)" stroke="#1C1524" stroke-width="10"/>
+    <rect x="206" y="114" width="100" height="22" fill="#F4C44E" stroke="#1C1524" stroke-width="7"/>
+    <ellipse cx="256" cy="144" rx="76" ry="18" fill="url(#plumHat)" stroke="#1C1524" stroke-width="10"/>
+    <line x1="224" y1="78" x2="224" y2="108" stroke="#FFF8E7" stroke-width="8" stroke-linecap="round" opacity="0.4"/>
+  </g>
+</svg>

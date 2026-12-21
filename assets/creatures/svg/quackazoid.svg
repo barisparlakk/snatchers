@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="cobaltArmor" x1="15%" y1="10%" x2="85%" y2="95%">
+      <stop offset="0%" stop-color="#60A5FA"/>
+      <stop offset="52%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#1E3A8A"/>
+    </linearGradient>
+    <linearGradient id="marigoldBeak" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFE066"/>
+      <stop offset="55%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#D97706"/>
+    </linearGradient>
+    <linearGradient id="visorCyan" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#22D3EE"/>
+      <stop offset="50%" stop-color="#A5F3FC"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Twin lightning-crest mecha antennae -->
+  <path d="M214 142 L182 68 L228 96 L240 132 Z" fill="url(#marigoldBeak)" stroke="#1C1524" stroke-width="10" stroke-linejoin="round"/>
+  <path d="M298 142 L330 68 L284 96 L272 132 Z" fill="url(#marigoldBeak)" stroke="#1C1524" stroke-width="10" stroke-linejoin="round"/>
+
+  <!-- Armored wing-shields flanking the torso -->
+  <path d="M138 258 L70 236 L82 326 L146 350 Z" fill="url(#cobaltArmor)" stroke="#1C1524" stroke-width="11" stroke-linejoin="round"/>
+  <path d="M374 258 L442 236 L430 326 L366 350 Z" fill="url(#cobaltArmor)" stroke="#1C1524" stroke-width="11" stroke-linejoin="round"/>
+  <line x1="92" y1="274" x2="132" y2="288" stroke="#38BDF8" stroke-width="8" stroke-linecap="round"/>
+  <line x1="420" y1="274" x2="380" y2="288" stroke="#38BDF8" stroke-width="8" stroke-linecap="round"/>
+
+  <!-- Chunky marigold rocket-webbed boots -->
+  <path d="M150 388 L128 432 L222 432 L214 388 Z" fill="url(#marigoldBeak)" stroke="#1C1524" stroke-width="10" stroke-linejoin="round"/>
+  <path d="M362 388 L384 432 L290 432 L298 388 Z" fill="url(#marigoldBeak)" stroke="#1C1524" stroke-width="10" stroke-linejoin="round"/>
+
+  <!-- Armored mecha-duck torso + head silhouette -->
+  <path d="M142 292 C142 178 184 126 256 126 C328 126 370 178 370 292 C370 368 330 402 256 402 C182 402 142 368 142 292 Z"
+        fill="url(#cobaltArmor)" stroke="#1C1524" stroke-width="12"/>
+
+  <!-- Gold chest power-core plate -->
+  <path d="M188 308 H324 L306 378 H206 Z" fill="#1E293B" stroke="#1C1524" stroke-width="9" stroke-linejoin="round"/>
+  <polygon points="256,318 282,344 256,370 230,344" fill="url(#visorCyan)" stroke="#1C1524" stroke-width="7" stroke-linejoin="round"/>
+
+  <!-- Top helmet specular highlight -->
+  <path d="M184 166 C206 144 246 140 278 148" fill="none" stroke="#FFF8E7" stroke-width="14" stroke-linecap="round" opacity="0.45"/>
+
+  <!-- Glowing turquoise wraparound cyber-visor -->
+  <path d="M154 202 C188 188 324 188 358 202 C366 234 352 256 318 258 L256 248 L194 258 C160 256 146 234 154 202 Z"
+        fill="#0F172A" stroke="#1C1524" stroke-width="10" stroke-linejoin="round"/>
+  <path d="M170 212 C200 202 312 202 342 212 C346 232 336 244 314 246 L256 238 L198 246 C176 244 166 232 170 212 Z"
+        fill="url(#visorCyan)"/>
+  <!-- Visor glowing eyes & glare slash -->
+  <rect x="196" y="216" width="24" height="14" rx="7" fill="#FFFFFF"/>
+  <rect x="292" y="216" width="24" height="14" rx="7" fill="#FFFFFF"/>
+  <line x1="242" y1="206" x2="262" y2="238" stroke="#FFFFFF" stroke-width="7" stroke-linecap="round" opacity="0.55"/>
+
+  <!-- Bold sculpted marigold mecha-duck bill -->
+  <path d="M194 268 C194 248 318 248 318 268 C326 296 296 314 256 314 C216 314 186 296 194 268 Z"
+        fill="url(#marigoldBeak)" stroke="#1C1524" stroke-width="10" stroke-linejoin="round"/>
+  <path d="M210 284 Q256 298 302 284" fill="none" stroke="#1C1524" stroke-width="7" stroke-linecap="round"/>
+  <ellipse cx="228" cy="264" rx="14" ry="5" fill="#FFF8E7" opacity="0.6"/>
+</svg>

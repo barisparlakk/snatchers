@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="jellyGrad" cx="35%" cy="28%" r="74%">
+      <stop offset="0%" stop-color="#D9FF7A"/>
+      <stop offset="52%" stop-color="#8DE63A"/>
+      <stop offset="100%" stop-color="#3E9E29"/>
+    </radialGradient>
+    <linearGradient id="brassBase" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFE082"/>
+      <stop offset="55%" stop-color="#D89A32"/>
+      <stop offset="100%" stop-color="#8F5A16"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Weighted brass roly-poly tumbler base -->
+  <path d="M168 378 C184 434 328 434 344 378 Z" fill="url(#brassBase)" stroke="#1C1524" stroke-width="11" stroke-linejoin="round"/>
+  <ellipse cx="256" cy="382" rx="92" ry="18" fill="#F6C85F" stroke="#1C1524" stroke-width="9"/>
+
+  <!-- Long floppy goblin ears -->
+  <path d="M164 214 C96 184 68 142 96 122 C122 104 174 148 202 184 Z"
+        fill="url(#jellyGrad)" stroke="#1C1524" stroke-width="11" stroke-linejoin="round"/>
+  <path d="M348 214 C416 184 444 142 416 122 C390 104 338 148 310 184 Z"
+        fill="url(#jellyGrad)" stroke="#1C1524" stroke-width="11" stroke-linejoin="round"/>
+
+  <!-- Wobbly pear-shaped gelatin body -->
+  <path d="M174 176 C188 124 222 104 256 104 C290 104 324 124 338 176 C356 232 396 276 382 342 C372 384 326 394 256 394 C186 394 140 384 130 342 C116 276 156 232 174 176 Z"
+        fill="url(#jellyGrad)" stroke="#1C1524" stroke-width="12" stroke-linejoin="round"/>
+
+  <!-- Suspended glowing bubbles inside translucent jelly -->
+  <circle cx="192" cy="336" r="16" fill="#F2FF9C" opacity="0.65"/>
+  <circle cx="324" cy="316" r="22" fill="#F2FF9C" opacity="0.55"/>
+  <circle cx="298" cy="176" r="12" fill="#F2FF9C" opacity="0.65"/>
+  <circle cx="176" cy="264" r="10" fill="#F2FF9C" opacity="0.6"/>
+
+  <!-- Glossy gelatin highlights -->
+  <path d="M190 162 C204 132 228 122 248 126" fill="none" stroke="#FFF8E7" stroke-width="16" stroke-linecap="round" opacity="0.7"/>
+  <ellipse cx="164" cy="306" rx="14" ry="30" transform="rotate(-12 164 306)" fill="#FFF8E7" opacity="0.45"/>
+
+  <!-- Bottom-right cel shadow -->
+  <path d="M196 384 C272 396 364 378 378 314 C382 362 344 390 256 390 C232 390 212 388 196 384 Z" fill="#1C1524" opacity="0.18"/>
+
+  <!-- Little jelly stub arms -->
+  <ellipse cx="132" cy="298" rx="22" ry="15" transform="rotate(-18 132 298)" fill="#9BF046" stroke="#1C1524" stroke-width="9"/>
+  <ellipse cx="380" cy="298" rx="22" ry="15" transform="rotate(18 380 298)" fill="#9BF046" stroke="#1C1524" stroke-width="9"/>
+
+  <!-- Huge mischievous eyes -->
+  <ellipse cx="216" cy="238" rx="24" ry="27" fill="#1C1524"/>
+  <circle cx="209" cy="228" r="8.5" fill="#FFFFFF"/>
+  <circle cx="223" cy="247" r="4" fill="#FFFFFF" opacity="0.8"/>
+
+  <ellipse cx="296" cy="238" rx="24" ry="27" fill="#1C1524"/>
+  <circle cx="289" cy="228" r="8.5" fill="#FFFFFF"/>
+  <circle cx="303" cy="247" r="4" fill="#FFFFFF" opacity="0.8"/>
+
+  <!-- Cheeky wide grin with one fang -->
+  <path d="M210 282 Q256 322 302 282 Z" fill="#2A1D35" stroke="#1C1524" stroke-width="8" stroke-linejoin="round"/>
+  <path d="M230 286 L242 302 L254 288 Z" fill="#FFFFFF"/>
+  <ellipse cx="256" cy="304" rx="18" ry="8" fill="#FF7C9C"/>
+</svg>
