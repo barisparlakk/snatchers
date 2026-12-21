@@ -1,21 +1,105 @@
 .viewport {
   position: fixed;
   inset: 0;
-  width: 100vw;
+  width: 100%;
   height: 100vh;
+  height: 100dvh;
   margin: 0;
   padding: 0;
   overflow: hidden;
   background-color: var(--ink);
+  color: var(--chalk);
 }
 
 .canvasHost {
+  position: relative;
+  z-index: 1;
   width: 100%;
   height: 100%;
 }
 
 .canvasHost canvas {
   display: block;
+}
+
+.arenaStage {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  touch-action: none;
+}
+
+/* Depot-styled WebGL fallback banner */
+.errorBanner {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 40;
+  width: min(460px, calc(100vw - 32px));
+  box-sizing: border-box;
+  padding: 16px 18px;
+  background: var(--panel);
+  border: 1px solid var(--yard-line);
+  border-left: 4px solid var(--alarm);
+  border-radius: 3px;
+  color: var(--chalk);
+  font-family: var(--font-ui);
+}
+
+.errorTitle {
+  margin: 0 0 6px;
+  font-family: var(--font-display);
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: 0.02em;
+  color: var(--chalk);
+}
+
+.errorBody {
+  margin: 0 0 8px;
+  font-size: var(--text-small);
+  line-height: 1.45;
+  color: var(--chalk-muted);
+}
+
+.errorDetail {
+  margin: 0 0 14px;
+  padding: 8px 10px;
+  background: var(--ink);
+  border: 1px solid var(--yard-line);
+  border-radius: 3px;
+  font-size: var(--text-caption);
+  line-height: 1.4;
+  color: var(--chalk);
+  word-break: break-word;
+}
+
+.errorActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.errorButton {
+  min-height: var(--touch-target);
+  padding: 0 16px;
+  background: var(--sodium);
+  color: var(--ink);
+  border: 0;
+  border-radius: 3px;
+  font-family: var(--font-ui);
+  font-size: var(--text-small);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.errorButton:hover {
+  filter: brightness(1.06);
 }
 
 .srOnly {

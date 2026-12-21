@@ -7,6 +7,7 @@ import type {
   Arena3DQuality,
   Arena3DStats,
 } from "@/game/render3d/Arena3DController";
+import "@/game/render3d/labels3d.css";
 import styles from "./arena3d.module.css";
 
 interface DevQueryFlags {
@@ -52,6 +53,7 @@ export function Arena3DClient() {
       .then(({ Arena3DController: Controller }) => {
         if (cancelled) return;
         controller = new Controller(container, {
+          mode: "diorama",
           quality,
           onStats: (nextStats) => {
             if (!cancelled) {
