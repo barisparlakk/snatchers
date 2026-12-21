@@ -1,86 +1,25 @@
 import * as Phaser from "phaser";
+import {
+  computeMinimapLayout,
+  worldRectToMinimapRect,
+  worldToMinimapPoint,
+  type MinimapLayout,
+} from "../hud/minimapMath";
 import { ARENA_COLORS, getBaseColorTheme } from "./palette";
 import {
   RENDER_DEPTH,
   type ArenaContract,
-  type ArenaPx,
   type ArenaRect,
   type BaseRenderState,
   type PlayerRenderState,
 } from "./types";
 
-export interface MinimapLayout {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
-  readonly scaleX: number;
-  readonly scaleY: number;
-  readonly padding: number;
-}
-
-/**
- * Computes responsive top-right minimap placement while preserving the arena's
- * exact aspect ratio and staying comfortably inside narrow 375px screens.
- */
-export function computeMinimapLayout(
-  viewportWidth: number,
-  viewportHeight: number,
-  worldWidthPx: number,
-  worldHeightPx: number,
-): MinimapLayout {
-  const aspect = worldWidthPx / Math.max(1, worldHeightPx);
-
-  let width: number;
-  let margin: number;
-  if (viewportWidth >= 900) {
-    width = 192;
-    margin = 16;
-  } else if (viewportWidth >= 560) {
-    width = 156;
-    margin = 12;
-  } else {
-    width = Math.min(126, Math.max(96, Math.floor(viewportWidth * 0.32)));
-    margin = 10;
-  }
-
-  let height = Math.round(width / aspect);
-  const maxHeight = Math.max(60, Math.floor(viewportHeight * 0.28));
-  if (height > maxHeight) {
-    height = maxHeight;
-    width = Math.round(height * aspect);
-  }
-
-  const padding = 4;
-  const innerW = Math.max(1, width - padding * 2);
-  const innerH = Math.max(1, height - padding * 2);
-
-  return {
-    x: Math.max(margin, Math.floor(viewportWidth - width - margin)),
-    y: margin,
-    width,
-    height,
-    scaleX: innerW / Math.max(1, worldWidthPx),
-    scaleY: innerH / Math.max(1, worldHeightPx),
-    padding,
-  };
-}
-
-export function worldToMinimapPoint(layout: MinimapLayout, worldX: number, worldY: number): ArenaPx {
-  return {
-    x: layout.x + layout.padding + worldX * layout.scaleX,
-    y: layout.y + layout.padding + worldY * layout.scaleY,
-  };
-}
-
-export function worldRectToMinimapRect(layout: MinimapLayout, rect: ArenaRect): ArenaRect {
-  return {
-    x: layout.x + layout.padding + rect.x * layout.scaleX,
-    y: layout.y + layout.padding + rect.y * layout.scaleY,
-    w: rect.w * layout.scaleX,
-    h: rect.h * layout.scaleY,
-  };
-}
+export {
+  computeMinimapLayout,
+  worldRectToMinimapRect,
+  worldToMinimapPoint,
+  type MinimapLayout,
+};
 
 /**
  * Lightweight schematic minimap rendered on the dedicated HUD camera.

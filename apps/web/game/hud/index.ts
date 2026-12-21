@@ -1,5 +1,17 @@
 export { Hud, type HudProps } from "./Hud";
+export { Minimap, type MinimapPlayer, type MinimapProps } from "./Minimap";
 export { ShippingTag } from "./ShippingTag";
+export {
+  buildMinimapAriaLabel,
+  computeMinimapLayout,
+  extractWallRects,
+  projectRectToMinimap,
+  projectToMinimap,
+  wallRectsToSvgPath,
+  worldRectToMinimapRect,
+  worldToMinimapPoint,
+  type MinimapLayout,
+} from "./minimapMath";
 export {
   deriveTagBarcode,
   deriveTagTiltDeg,
