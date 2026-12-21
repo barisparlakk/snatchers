@@ -60,6 +60,157 @@ export type Snatchers = {
       ];
     },
     {
+      name: "addBotAuthority";
+      discriminator: [89, 187, 119, 186, 177, 33, 186, 191];
+      accounts: [
+        {
+          name: "admin";
+          writable: true;
+          signer: true;
+          relations: ["config"];
+        },
+        {
+          name: "config";
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [99, 111, 110, 102, 105, 103];
+              },
+            ];
+          };
+        },
+        {
+          name: "botAuthority";
+          writable: true;
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [98, 111, 116, 95, 97, 117, 116, 104, 111, 114, 105, 116, 121];
+              },
+              {
+                kind: "arg";
+                path: "authority";
+              },
+            ];
+          };
+        },
+        {
+          name: "systemProgram";
+          address: "11111111111111111111111111111111";
+        },
+      ];
+      args: [
+        {
+          name: "authority";
+          type: "pubkey";
+        },
+      ];
+    },
+    {
+      name: "assignBot";
+      discriminator: [108, 234, 79, 67, 82, 175, 64, 12];
+      accounts: [
+        {
+          name: "authority";
+          writable: true;
+          signer: true;
+          relations: ["botAuthority"];
+        },
+        {
+          name: "botAuthority";
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [98, 111, 116, 95, 97, 117, 116, 104, 111, 114, 105, 116, 121];
+              },
+              {
+                kind: "account";
+                path: "authority";
+              },
+            ];
+          };
+        },
+        {
+          name: "room";
+          writable: true;
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [114, 111, 111, 109];
+              },
+              {
+                kind: "account";
+                path: "room.id";
+                account: "room";
+              },
+            ];
+          };
+        },
+        {
+          name: "player";
+          writable: true;
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [112, 108, 97, 121, 101, 114];
+              },
+              {
+                kind: "account";
+                path: "room";
+              },
+              {
+                kind: "account";
+                path: "authority";
+              },
+            ];
+          };
+        },
+        {
+          name: "base";
+          writable: true;
+        },
+        {
+          name: "systemProgram";
+          address: "11111111111111111111111111111111";
+        },
+      ];
+      args: [
+        {
+          name: "baseIdx";
+          type: "u8";
+        },
+      ];
+    },
+    {
+      name: "crankTick";
+      discriminator: [150, 187, 23, 252, 153, 201, 51, 133];
+      accounts: [
+        {
+          name: "room";
+          writable: true;
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [114, 111, 111, 109];
+              },
+              {
+                kind: "account";
+                path: "room.id";
+                account: "room";
+              },
+            ];
+          };
+        },
+      ];
+      args: [];
+    },
+    {
       name: "createRoom";
       discriminator: [130, 166, 32, 2, 247, 120, 178, 53];
       accounts: [
@@ -1000,6 +1151,98 @@ export type Snatchers = {
       ];
     },
     {
+      name: "removeBotAuthority";
+      discriminator: [27, 197, 27, 230, 23, 86, 186, 125];
+      accounts: [
+        {
+          name: "admin";
+          writable: true;
+          signer: true;
+          relations: ["config"];
+        },
+        {
+          name: "config";
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [99, 111, 110, 102, 105, 103];
+              },
+            ];
+          };
+        },
+        {
+          name: "botAuthority";
+          writable: true;
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [98, 111, 116, 95, 97, 117, 116, 104, 111, 114, 105, 116, 121];
+              },
+              {
+                kind: "account";
+                path: "botAuthority.authority";
+                account: "botAuthority";
+              },
+            ];
+          };
+        },
+      ];
+      args: [];
+    },
+    {
+      name: "scheduleCrank";
+      discriminator: [208, 58, 243, 213, 129, 18, 68, 59];
+      accounts: [
+        {
+          name: "creator";
+          signer: true;
+          relations: ["room"];
+        },
+        {
+          name: "room";
+          writable: true;
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [114, 111, 111, 109];
+              },
+              {
+                kind: "account";
+                path: "room.id";
+                account: "room";
+              },
+            ];
+          };
+        },
+        {
+          name: "hydra";
+          accounts: [
+            {
+              name: "crank";
+              writable: true;
+            },
+            {
+              name: "vault";
+              writable: true;
+              address: "MagicVau1t999999999999999999999999999999999";
+            },
+            {
+              name: "magicProgram";
+              address: "Magic11111111111111111111111111111111111111";
+            },
+            {
+              name: "hydraProgram";
+              address: "eHyd5BU8QffvHi4GnXwxrK4WpS7pM2x9UGKHBWii7mf";
+            },
+          ];
+        },
+      ];
+      args: [];
+    },
+    {
       name: "settleRound";
       discriminator: [40, 101, 18, 1, 31, 129, 52, 77];
       accounts: [
@@ -1074,11 +1317,55 @@ export type Snatchers = {
       ];
       args: [];
     },
+    {
+      name: "vrfCallback";
+      discriminator: [248, 224, 55, 227, 56, 10, 108, 36];
+      accounts: [
+        {
+          name: "vrfProgramIdentity";
+          docs: [
+            "Scoped VRF identity PDA, bound to this program. Its presence as a signer proves",
+            "the callback was issued by the VRF program for this program.",
+          ];
+          signer: true;
+          address: "hfwmJRuG82ahpStDsuzmHvo4zTWv4EVnRfJG6hKVcWh";
+        },
+        {
+          name: "room";
+          writable: true;
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [114, 111, 111, 109];
+              },
+              {
+                kind: "account";
+                path: "room.id";
+                account: "room";
+              },
+            ];
+          };
+        },
+      ];
+      args: [
+        {
+          name: "randomness";
+          type: {
+            array: ["u8", 32];
+          };
+        },
+      ];
+    },
   ];
   accounts: [
     {
       name: "base";
       discriminator: [115, 34, 25, 56, 75, 86, 69, 229];
+    },
+    {
+      name: "botAuthority";
+      discriminator: [140, 84, 253, 120, 149, 237, 212, 28];
     },
     {
       name: "config";
@@ -1249,6 +1536,21 @@ export type Snatchers = {
       name: "settlementPending";
       msg: "The room and all delegated seat accounts must be back on the base layer";
     },
+    {
+      code: 6031;
+      name: "botsDisabled";
+      msg: "Bots are not enabled for this room";
+    },
+    {
+      code: 6032;
+      name: "invalidBotAuthority";
+      msg: "The bot authority pubkey is invalid";
+    },
+    {
+      code: 6033;
+      name: "crankAlreadyScheduled";
+      msg: "The room already has a Hydra crank";
+    },
   ];
   types: [
     {
@@ -1321,6 +1623,26 @@ export type Snatchers = {
           {
             name: "position";
             type: "u16";
+          },
+        ];
+      };
+    },
+    {
+      name: "botAuthority";
+      type: {
+        kind: "struct";
+        fields: [
+          {
+            name: "authority";
+            type: "pubkey";
+          },
+          {
+            name: "addedBy";
+            type: "pubkey";
+          },
+          {
+            name: "bump";
+            type: "u8";
           },
         ];
       };
@@ -1668,6 +1990,25 @@ export type Snatchers = {
             name: "delegationDeadlineUnixTs";
             docs: ["Shared wall-clock deadline for starting the round from either chain."];
             type: "i64";
+          },
+          {
+            name: "lastIncomeSlot";
+            type: "u64";
+          },
+          {
+            name: "incomeRemainders";
+            docs: ["Fractional milli-cash carried forward per seat, with a denominator of 1000."];
+            type: {
+              array: ["u16", 6];
+            };
+          },
+          {
+            name: "crankScheduled";
+            type: "bool";
+          },
+          {
+            name: "vrfRequestPending";
+            type: "bool";
           },
         ];
       };

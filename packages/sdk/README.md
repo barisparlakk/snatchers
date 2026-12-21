@@ -9,7 +9,7 @@ Built for both the browser game client (`apps/web`) and the Node bot runner (`ap
 - **Self-contained IDL & types**: bundles `snatchers.json` and `Snatchers` types in `src/idl/`.
 - **PDA helpers**: `findConfigPda`, `findRoomPda`, `findPlayerPda`, `findBasePda`, plus delegation and undelegation PDAs.
 - **Typed account decoders & fetchers**: `decodeConfig`, `decodeRoom`, `decodePlayerState`, `decodeBase`, `fetchConfig`, `fetchRoom`, `fetchPlayerState`, `fetchBase`, `fetchRoomSnapshot`.
-- **Instruction builders** for every IDL instruction (`init_config`, `create_room`, `join_room`, `delegate_player`, `delegate_base`, `delegate_room`, `start_round`, `move_player`, `end_round`, `settle_round`, `abort_room`, `finalize_room`, `process_undelegation`).
+- **Instruction builders** for every IDL instruction a client can send (`init_config`, `create_room`, `join_room`, `delegate_player`, `delegate_base`, `delegate_room`, `start_round`, `schedule_crank`, `crank_tick`, `move_player`, `end_round`, `add_bot_authority`, `remove_bot_authority`, `assign_bot`, `settle_round`, `abort_room`, `finalize_room`, `process_undelegation`).
 - **`ConnectionManager`**: manages L1 RPC, ER RPC + ER WebSocket, and ordered RPC fallback lists (defaults: devnet L1 `https://api.devnet.solana.com`, ER `https://devnet-eu.magicblock.app` / `wss://devnet-eu.magicblock.app`).
 - **Real-time subscriptions**: `subscribeRoom(roomId, cb)` subscribes to `Room` plus every `PlayerState` and `Base` on the ER WebSocket and emits decoded snapshots.
 - **Senders & typed errors**: fire-and-forget `sendMove` (`skipPreflight: true`, auto-incrementing per-player `u64` `client_sequence`), confirmed `sendAndConfirm`, and `SnatchersProgramError` decoding all IDL error codes.
@@ -131,9 +131,12 @@ import {
   buildDelegateRoomIx,
   buildEndRoundIx,
   buildJoinRoomIx,
+  buildScheduleCrankIx,
   buildStartRoundIx,
   createKeypairSigner,
   findRoomPda,
+  getRoomStateName,
+  getSeatAccounts,
 } from "sdk";
 
 const client = new SnatchersClient();
@@ -201,19 +204,45 @@ await client.sendAndConfirmEr(
   botSigner,
   buildStartRoundIx({ creator: botSigner.publicKey, room: roomAddress }),
 );
+// Hydra then sends crank_tick every second: income, belt, spawns and the bell.
+await client.sendAndConfirmEr(
+  botSigner,
+  buildScheduleCrankIx({ creator: botSigner.publicKey, room: roomAddress }),
+);
 
 await client.sendMove(botSigner, { room: roomAddress, x: 160, y: 120 });
 
-// Once ER slot >= room.endSlot:
-await client.sendAndConfirmEr(
-  botSigner,
-  buildEndRoundIx({ payer: botSigner.publicKey, room: roomAddress }),
-);
+// The crank rings the bell at room.endSlot. If the room is still "running" a few seconds later:
+const room = await client.fetchRoom(roomAddress);
+if (room && getRoomStateName(room.state) === "running") {
+  await client.sendAndConfirmEr(
+    botSigner,
+    buildEndRoundIx({
+      payer: botSigner.publicKey,
+      room: roomAddress,
+      seatAccounts: getSeatAccounts(roomAddress, room),
+      crankScheduled: room.crankScheduled,
+    }),
+  );
+}
 
 // Batches <= 2 seat accounts per ER tx, undelegates room alone, polls L1, and calls finalize_room
 const settlement = await client.settleRound(botSigner, roomAddress);
 console.log("Finalized on L1:", settlement.finalizeSignature);
 ```
+
+### Bot seats
+
+A bot wallet joins rooms created with `fillWithBots` through `assign_bot`. The `Config` admin whitelists it once:
+
+```ts
+await client.sendAndConfirmL1(adminSigner, buildAddBotAuthorityIx({ admin, authority: bot }));
+await client.sendAndConfirmL1(botSigner, buildAssignBotIx({ authority: bot, room, baseIdx: 3 }));
+```
+
+## Move ordering
+
+`sendMove` signs and submits the moves of one player in `client_sequence` order, even when the caller doesn't await them. Sequences follow the clock, so a reload or restart continues above the values sent before it. Moves share a blockhash cached for 10 s.
 
 ## Example watcher script
 
@@ -246,7 +275,7 @@ Gameplay instructions on the ER accept a MagicBlock session key in place of the 
 ```ts
 import { ensureSession, isSessionExpired } from "sdk";
 
-// Reuses a stored, unexpired session that still exists on L1, or creates one.
+// Call before each round. Reuses the stored session if it outlasts a full round, or creates one.
 const session = await ensureSession({ connections, authority: walletOrBurnerSigner });
 
 await client.sendMove(session.signer, {
@@ -262,4 +291,6 @@ if (isSessionExpired(session)) {
 }
 ```
 
-The default validity is 4 hours; the session program caps it at 7 days. `revokeSession` closes the token and returns its rent.
+The default validity is 4 hours; the session program caps it at 7 days. `ensureSession` replaces a session with less than `minRemainingSeconds` left (default 420: one round plus two minutes), so a session can't expire mid-round.
+
+Each session key gets a 0.01 SOL top-up. When a session is replaced or expires, its key stays in storage until `sweepRetiredSessions` has returned the leftover lamports to the authority; `createSession` does this first, without a wallet prompt. A replaced session that is still valid isn't swept until it expires, because another tab may be playing with it. `revokeSession` closes the token, returns its rent and sweeps the key.

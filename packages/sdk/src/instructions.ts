@@ -1,27 +1,36 @@
 import { Buffer } from "buffer";
-import { BN } from "@coral-xyz/anchor";
+import type { BN as BNType } from "@coral-xyz/anchor";
 import {
   PublicKey,
+  SYSVAR_SLOT_HASHES_PUBKEY,
   SystemProgram,
   TransactionInstruction,
   type AccountMeta,
 } from "@solana/web3.js";
+import { BN } from "./anchor.js";
 import {
   DEFAULT_DEVNET_ER_VALIDATOR,
   DELEGATION_PROGRAM_ID,
+  HYDRA_EPHEMERAL_PROGRAM_ID,
   MAGIC_CONTEXT_ID,
   MAGIC_PROGRAM_ID,
+  MAGIC_VAULT_ID,
   SNATCHERS_PROGRAM_ID,
+  VRF_EPHEMERAL_QUEUE_ID,
+  VRF_PROGRAM_ID,
 } from "./constants.js";
 import { getSnatchersCoder } from "./idl/index.js";
 import {
   findBasePda,
+  findBotAuthorityPda,
   findConfigPda,
   findDelegationPdas,
+  findHydraCrankPda,
   findPlayerPda,
   findProgramDataPda,
   findRoomPda,
   findUndelegateBufferPda,
+  findVrfIdentityPda,
   resolveRoomAddress,
   toU64BigInt,
   type U64Input,
@@ -31,7 +40,7 @@ function encodeInstructionData(name: string, args: Record<string, unknown>): Buf
   return getSnatchersCoder().instruction.encode(name, args);
 }
 
-function toBN(value: U64Input): BN {
+function toBN(value: U64Input): BNType {
   return new BN(toU64BigInt(value).toString(10));
 }
 
@@ -39,6 +48,31 @@ function toBuffer(bytes: Uint8Array | Buffer): Buffer {
   return Buffer.isBuffer(bytes)
     ? bytes
     : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+}
+
+/** The five accounts that let `start_round` and `crank_tick` request the next VRF roll. */
+export function vrfRequestAccounts(programId: PublicKey = SNATCHERS_PROGRAM_ID): AccountMeta[] {
+  return [
+    { pubkey: VRF_EPHEMERAL_QUEUE_ID, isSigner: false, isWritable: true },
+    { pubkey: findVrfIdentityPda(programId)[0], isSigner: false, isWritable: false },
+    { pubkey: VRF_PROGRAM_ID, isSigner: false, isWritable: false },
+    { pubkey: SYSVAR_SLOT_HASHES_PUBKEY, isSigner: false, isWritable: false },
+    { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+  ];
+}
+
+/** The four accounts that let the bell cancel the room's Hydra crank and refund its rent. */
+export function hydraCrankAccounts(room: PublicKey): AccountMeta[] {
+  return [
+    { pubkey: findHydraCrankPda(room)[0], isSigner: false, isWritable: true },
+    { pubkey: MAGIC_VAULT_ID, isSigner: false, isWritable: true },
+    { pubkey: MAGIC_PROGRAM_ID, isSigner: false, isWritable: false },
+    { pubkey: HYDRA_EPHEMERAL_PROGRAM_ID, isSigner: false, isWritable: false },
+  ];
+}
+
+function writable(pubkeys: readonly PublicKey[]): AccountMeta[] {
+  return pubkeys.map((pubkey) => ({ pubkey, isSigner: false, isWritable: true }));
 }
 
 export interface InitConfigParams {
@@ -141,6 +175,77 @@ export function buildJoinRoomIx(params: JoinRoomParams): TransactionInstruction 
     baseIdx: params.baseIdx,
   });
 
+  return new TransactionInstruction({ programId, keys, data });
+}
+
+export interface BotAuthorityParams {
+  /** `Config.admin`. */
+  admin: PublicKey;
+  /** Bot wallet to add to or remove from the whitelist. */
+  authority: PublicKey;
+  programId?: PublicKey;
+}
+
+/** Whitelists a bot wallet so it can call `assign_bot` (L1, admin only). */
+export function buildAddBotAuthorityIx(params: BotAuthorityParams): TransactionInstruction {
+  const programId = params.programId ?? SNATCHERS_PROGRAM_ID;
+  const keys: AccountMeta[] = [
+    { pubkey: params.admin, isSigner: true, isWritable: true },
+    { pubkey: findConfigPda(programId)[0], isSigner: false, isWritable: false },
+    {
+      pubkey: findBotAuthorityPda(params.authority, programId)[0],
+      isSigner: false,
+      isWritable: true,
+    },
+    { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+  ];
+  const data = encodeInstructionData("addBotAuthority", { authority: params.authority });
+  return new TransactionInstruction({ programId, keys, data });
+}
+
+/** Removes a bot wallet from the whitelist and refunds its rent to the admin (L1). */
+export function buildRemoveBotAuthorityIx(params: BotAuthorityParams): TransactionInstruction {
+  const programId = params.programId ?? SNATCHERS_PROGRAM_ID;
+  const keys: AccountMeta[] = [
+    { pubkey: params.admin, isSigner: true, isWritable: true },
+    { pubkey: findConfigPda(programId)[0], isSigner: false, isWritable: false },
+    {
+      pubkey: findBotAuthorityPda(params.authority, programId)[0],
+      isSigner: false,
+      isWritable: true,
+    },
+  ];
+  const data = encodeInstructionData("removeBotAuthority", {});
+  return new TransactionInstruction({ programId, keys, data });
+}
+
+export interface AssignBotParams {
+  /** Whitelisted bot wallet. It signs, pays the seat rent and becomes the seat's authority. */
+  authority: PublicKey;
+  room: U64Input | PublicKey;
+  baseIdx: number;
+  programId?: PublicKey;
+}
+
+/** Seats a whitelisted bot in a lobby created with `fillWithBots` (L1). */
+export function buildAssignBotIx(params: AssignBotParams): TransactionInstruction {
+  const programId = params.programId ?? SNATCHERS_PROGRAM_ID;
+  const room = resolveRoomAddress(params.room, programId);
+  const keys: AccountMeta[] = [
+    { pubkey: params.authority, isSigner: true, isWritable: true },
+    {
+      pubkey: findBotAuthorityPda(params.authority, programId)[0],
+      isSigner: false,
+      isWritable: false,
+    },
+    ...writable([
+      room,
+      findPlayerPda(room, params.authority, programId)[0],
+      findBasePda(room, params.baseIdx, programId)[0],
+    ]),
+    { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+  ];
+  const data = encodeInstructionData("assignBot", { baseIdx: params.baseIdx });
   return new TransactionInstruction({ programId, keys, data });
 }
 
@@ -285,6 +390,11 @@ export function buildDelegateRoomIx(params: DelegateRoomParams): TransactionInst
 export interface StartRoundParams {
   creator: PublicKey;
   room: U64Input | PublicKey;
+  /**
+   * Request the first VRF roll in the same transaction. Defaults to true. Set it to false only
+   * on a local ER that has no VRF oracle; the belt then stays empty.
+   */
+  requestVrf?: boolean;
   programId?: PublicKey;
 }
 
@@ -295,9 +405,59 @@ export function buildStartRoundIx(params: StartRoundParams): TransactionInstruct
   const keys: AccountMeta[] = [
     { pubkey: params.creator, isSigner: true, isWritable: false },
     { pubkey: room, isSigner: false, isWritable: true },
+    ...((params.requestVrf ?? true) ? vrfRequestAccounts(programId) : []),
   ];
 
   const data = encodeInstructionData("startRound", {});
+  return new TransactionInstruction({ programId, keys, data });
+}
+
+export interface ScheduleCrankParams {
+  creator: PublicKey;
+  room: U64Input | PublicKey;
+  programId?: PublicKey;
+}
+
+/**
+ * Schedules `crank_tick` on Hydra once per second until the bell (ER, creator only). Send it
+ * once, right after `start_round`.
+ */
+export function buildScheduleCrankIx(params: ScheduleCrankParams): TransactionInstruction {
+  const programId = params.programId ?? SNATCHERS_PROGRAM_ID;
+  const room = resolveRoomAddress(params.room, programId);
+  const keys: AccountMeta[] = [
+    { pubkey: params.creator, isSigner: true, isWritable: false },
+    { pubkey: room, isSigner: false, isWritable: true },
+    ...hydraCrankAccounts(room),
+  ];
+  const data = encodeInstructionData("scheduleCrank", {});
+  return new TransactionInstruction({ programId, keys, data });
+}
+
+export interface CrankTickParams {
+  room: U64Input | PublicKey;
+  /** Every occupied seat in ascending order, player before base (`getSeatAccounts`). */
+  seatAccounts: readonly PublicKey[];
+  /** Pass `Room.crankScheduled`: the tick that rings the bell must cancel a scheduled crank. */
+  crankScheduled: boolean;
+  /** Request the next VRF roll when one is due. Defaults to true. */
+  requestVrf?: boolean;
+  programId?: PublicKey;
+}
+
+/**
+ * Permissionless tick (ER): settles income, moves the belt, spawns and rings the bell. Hydra
+ * normally sends it. A keeper can send the same instruction if the crank stops.
+ */
+export function buildCrankTickIx(params: CrankTickParams): TransactionInstruction {
+  const programId = params.programId ?? SNATCHERS_PROGRAM_ID;
+  const room = resolveRoomAddress(params.room, programId);
+  const keys: AccountMeta[] = [
+    ...writable([room, ...params.seatAccounts]),
+    ...(params.crankScheduled ? hydraCrankAccounts(room) : []),
+    ...((params.requestVrf ?? true) ? vrfRequestAccounts(programId) : []),
+  ];
+  const data = encodeInstructionData("crankTick", {});
   return new TransactionInstruction({ programId, keys, data });
 }
 
@@ -345,6 +505,10 @@ export function buildMovePlayerIx(params: MovePlayerParams): TransactionInstruct
 export interface EndRoundParams {
   payer: PublicKey;
   room: U64Input | PublicKey;
+  /** Every occupied seat in ascending order, player before base (`getSeatAccounts`). */
+  seatAccounts: readonly PublicKey[];
+  /** Pass `Room.crankScheduled`: ending the round must cancel a crank that is still scheduled. */
+  crankScheduled: boolean;
   programId?: PublicKey;
 }
 
@@ -354,7 +518,8 @@ export function buildEndRoundIx(params: EndRoundParams): TransactionInstruction 
 
   const keys: AccountMeta[] = [
     { pubkey: params.payer, isSigner: true, isWritable: false },
-    { pubkey: room, isSigner: false, isWritable: true },
+    ...writable([room, ...params.seatAccounts]),
+    ...(params.crankScheduled ? hydraCrankAccounts(room) : []),
   ];
 
   const data = encodeInstructionData("endRound", {});

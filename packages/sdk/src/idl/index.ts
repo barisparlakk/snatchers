@@ -1,5 +1,6 @@
-import { BorshCoder, Program, type Idl, type Provider } from "@coral-xyz/anchor";
+import type { BorshCoder as BorshCoderType, Idl, Provider } from "@coral-xyz/anchor";
 import type { Connection } from "@solana/web3.js";
+import { BorshCoder, Program } from "../anchor.js";
 import rawIdl from "./snatchers.json" with { type: "json" };
 import type { Snatchers } from "./snatchers.js";
 
@@ -9,7 +10,7 @@ export type { Snatchers } from "./snatchers.js";
 export const SNATCHERS_IDL: Idl = rawIdl as unknown as Idl;
 
 let cachedCamelIdl: Snatchers | undefined;
-let cachedCoder: BorshCoder | undefined;
+let cachedCoder: BorshCoderType | undefined;
 
 /**
  * Returns the camelCase IDL normalized by Anchor's `Program` constructor so
@@ -29,7 +30,7 @@ export function getCamelCaseIdl(): Snatchers {
 /**
  * Returns a shared `BorshCoder` bound to the camelCase Snatchers IDL.
  */
-export function getSnatchersCoder(): BorshCoder {
+export function getSnatchersCoder(): BorshCoderType {
   if (!cachedCoder) {
     cachedCoder = new BorshCoder(getCamelCaseIdl() as unknown as Idl);
   }
@@ -39,7 +40,7 @@ export function getSnatchersCoder(): BorshCoder {
 /**
  * Creates a fresh `BorshCoder` bound to the camelCase Snatchers IDL (or a custom IDL).
  */
-export function createSnatchersCoder(idl?: Idl): BorshCoder {
+export function createSnatchersCoder(idl?: Idl): BorshCoderType {
   if (!idl) {
     return new BorshCoder(getCamelCaseIdl() as unknown as Idl);
   }

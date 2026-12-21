@@ -7,7 +7,7 @@ import {
   type Signer,
   type TransactionInstruction,
 } from "@solana/web3.js";
-import { utils } from "@coral-xyz/anchor";
+import { utils } from "./anchor.js";
 import { SNATCHERS_PROGRAM_ID } from "./constants.js";
 import type { ConnectionManager } from "./connections.js";
 import { parseSnatchersError } from "./errors.js";
@@ -17,12 +17,23 @@ import type { TransactionSigner } from "./signer.js";
 
 const MAX_U64 = 0xffff_ffff_ffff_ffffn;
 
+/** The ER accepts a blockhash for at least 45 s, so a 10 s cache leaves a wide margin. */
+const MOVE_BLOCKHASH_TTL_MS = 10_000;
+
 /**
  * Tracks strictly increasing u64 `client_sequence` values per `(room, player)` pair
  * for `move_player` transactions.
+ *
+ * Sequences follow the clock (microsecond scale; the program accepts gaps), so a page reload or
+ * bot restart continues above the values it sent earlier in the round and its moves aren't
+ * rejected as `StaleMove`.
  */
 export class MoveSequenceTracker {
   private readonly sequences = new Map<string, bigint>();
+  private readonly queues = new Map<string, Promise<unknown>>();
+
+  /** `minimumSequence` returns the lowest value `next` may issue right now. */
+  constructor(private readonly minimumSequence: () => bigint = () => BigInt(Date.now()) * 1000n) {}
 
   private key(room: PublicKey, player: PublicKey): string {
     return `${room.toBase58()}:${player.toBase58()}`;
@@ -40,9 +51,26 @@ export class MoveSequenceTracker {
     if (current >= MAX_U64) {
       throw new RangeError("Move client_sequence overflowed u64");
     }
-    const nextValue = current + 1n;
+    const floor = this.minimumSequence();
+    const nextValue = floor > current ? floor : current + 1n;
     this.sequences.set(k, nextValue);
     return nextValue;
+  }
+
+  /** Runs `task` after every earlier task for the same `(room, player)` has settled. */
+  runInOrder<T>(room: PublicKey, player: PublicKey, task: () => Promise<T>): Promise<T> {
+    const k = this.key(room, player);
+    const previous = this.queues.get(k) ?? Promise.resolve();
+    const run = previous.then(task, task);
+    const settled = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.queues.set(k, settled);
+    void settled.then(() => {
+      if (this.queues.get(k) === settled) this.queues.delete(k);
+    });
+    return run;
   }
 
   /**
@@ -247,7 +275,7 @@ export interface SendMoveParams {
   sequenceTracker?: MoveSequenceTracker;
   /** Explicit sequence override. Must exceed the tracker's last issued value; advances the tracker. */
   clientSequence?: U64Input;
-  /** Optional pre-fetched blockhash to skip an extra RPC call during 10 Hz movement. */
+  /** Blockhash override. By default moves share one that is cached for 10 s per connection. */
   recentBlockhash?: string;
   commitment?: Commitment;
   maxRetries?: number;
@@ -277,51 +305,59 @@ export async function sendMove(params: SendMoveParams): Promise<SendMoveResult> 
     findPlayerPda(room, params.playerAuthority ?? params.signer.publicKey, programId)[0];
   const tracker = params.sequenceTracker ?? defaultMoveSequenceTracker;
 
-  let clientSequence: bigint;
-  if (params.clientSequence !== undefined) {
-    clientSequence = toU64BigInt(params.clientSequence);
-    const issued = tracker.peek(room, player);
-    if (clientSequence <= issued) {
-      // The program rejects it with StaleMove once a higher sequence lands. Fail before signing.
-      throw new RangeError(
-        `client_sequence ${clientSequence} must be greater than the last issued ${issued}`,
-      );
+  // Sign moves one at a time and start each request before the next move signs. Two moves that
+  // aren't awaited one by one still leave in sequence order. The response isn't part of the
+  // queue, so a slow round trip never delays the next move.
+  const { clientSequence, response } = await tracker.runInOrder(room, player, async () => {
+    const blockhash =
+      params.recentBlockhash ?? (await getMoveBlockhash(connection, params.commitment));
+
+    let sequence: bigint;
+    if (params.clientSequence !== undefined) {
+      sequence = toU64BigInt(params.clientSequence);
+      const issued = tracker.peek(room, player);
+      if (sequence <= issued) {
+        // The program rejects it with StaleMove once a higher sequence lands. Fail before signing.
+        throw new RangeError(
+          `client_sequence ${sequence} must be greater than the last issued ${issued}`,
+        );
+      }
+      tracker.syncFromOnchain(room, player, sequence);
+    } else {
+      sequence = tracker.next(room, player);
     }
-    tracker.syncFromOnchain(room, player, clientSequence);
-  } else {
-    clientSequence = tracker.next(room, player);
-  }
 
-  const ix = buildMovePlayerIx({
-    payer: params.signer.publicKey,
-    room,
-    player,
-    x: params.x,
-    y: params.y,
-    clientSequence,
-    sessionToken: params.sessionToken,
-    rivalBase: params.rivalBase,
-    programId,
-  });
-
-  const blockhash =
-    params.recentBlockhash ??
-    (await connection.getLatestBlockhash(params.commitment ?? "processed")).blockhash;
-
-  const tx = new Transaction({
-    feePayer: params.signer.publicKey,
-    recentBlockhash: blockhash,
-  }).add(ix);
-
-  const signed = await params.signer.signTransaction(tx);
-
-  try {
-    const signature = await connection.sendRawTransaction(signed.serialize(), {
+    const ix = buildMovePlayerIx({
+      payer: params.signer.publicKey,
+      room,
+      player,
+      x: params.x,
+      y: params.y,
+      clientSequence: sequence,
+      sessionToken: params.sessionToken,
+      rivalBase: params.rivalBase,
+      programId,
+    });
+    const tx = new Transaction({
+      feePayer: params.signer.publicKey,
+      recentBlockhash: blockhash,
+    }).add(ix);
+    const signed = await params.signer.signTransaction(tx);
+    const request = connection.sendRawTransaction(signed.serialize(), {
       skipPreflight: true,
       maxRetries: params.maxRetries ?? 0,
     });
-    return { signature, clientSequence };
+    // The caller awaits the request below. Mark it handled until then.
+    request.catch(() => undefined);
+    // Wrapped in an object: returning the promise itself would make the queue wait for it.
+    return { clientSequence: sequence, response: { request } };
+  });
+
+  try {
+    return { signature: await response.request, clientSequence };
   } catch (err) {
+    // A rejected blockhash must not be reused by the next move.
+    moveBlockhashes.delete(connection);
     const logs = await extractErrorLogs(err, connection);
     const parsed = parseSnatchersError(err, { logs });
     if (parsed) {
@@ -329,4 +365,28 @@ export async function sendMove(params: SendMoveParams): Promise<SendMoveResult> 
     }
     throw err;
   }
+}
+
+const moveBlockhashes = new WeakMap<
+  Connection,
+  { fetchedAt: number; blockhash: Promise<string> }
+>();
+
+/** Returns a recent blockhash, shared by every move sent on `connection` within the cache window. */
+function getMoveBlockhash(connection: Connection, commitment?: Commitment): Promise<string> {
+  const cached = moveBlockhashes.get(connection);
+  if (cached && Date.now() - cached.fetchedAt < MOVE_BLOCKHASH_TTL_MS) {
+    return cached.blockhash;
+  }
+  const entry = {
+    fetchedAt: Date.now(),
+    blockhash: connection
+      .getLatestBlockhash(commitment ?? "processed")
+      .then((latest) => latest.blockhash),
+  };
+  moveBlockhashes.set(connection, entry);
+  entry.blockhash.catch(() => {
+    if (moveBlockhashes.get(connection) === entry) moveBlockhashes.delete(connection);
+  });
+  return entry.blockhash;
 }

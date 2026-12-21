@@ -22,8 +22,17 @@ export const DEFAULT_SESSION_VALIDITY_SECONDS = 4 * 60 * 60;
 export const DEFAULT_SESSION_TOP_UP_LAMPORTS = 10_000_000;
 /** Treat a session as expired this long before `valid_until` to avoid racing the chain clock. */
 export const SESSION_EXPIRY_MARGIN_SECONDS = 60;
+/**
+ * `ensureSession` replaces a session with less time left than this: one 300 s round plus two
+ * minutes for the lobby, delegation and settlement. A session must not expire mid-round.
+ */
+export const DEFAULT_MIN_SESSION_REMAINING_SECONDS = 300 + 120;
+/** Base fee of the one-signature transfer that returns a session's leftover lamports. */
+const SWEEP_FEE_LAMPORTS = 5_000;
+/** Sessions whose lamports are still to be returned. Bounds the storage entry and the work. */
+const MAX_RETIRED_SESSIONS = 8;
 
-// Anchor discriminators: sha256("global:<ix>")[..8] and sha256("account:SessionTokenV2Account")[..8].
+// Anchor discriminators: sha256("global:<ix>")[..8] and sha256("account:SessionTokenV2")[..8].
 const CREATE_SESSION_V2_DISCRIMINATOR = Uint8Array.from([223, 233, 108, 7, 65, 194, 235, 38]);
 const REVOKE_SESSION_V2_DISCRIMINATOR = Uint8Array.from([211, 59, 125, 188, 43, 155, 8, 102]);
 const SESSION_TOKEN_V2_DISCRIMINATOR = Uint8Array.from([178, 3, 85, 254, 13, 116, 128, 41]);
@@ -191,6 +200,66 @@ export function sessionStorageKey(
   return `snatchers:session:${targetProgram.toBase58()}:${authority.toBase58()}`;
 }
 
+/** A replaced session key kept only until its leftover lamports are back with the authority. */
+interface RetiredSession {
+  secretKey: number[];
+  /** Unix seconds. Another tab may still play with the key before this time. */
+  sweepAfter: number;
+}
+
+function retiredStorageKey(authority: PublicKey, targetProgram: PublicKey): string {
+  return `${sessionStorageKey(authority, targetProgram)}:retired`;
+}
+
+function readRetired(
+  storage: SessionStorage,
+  authority: PublicKey,
+  targetProgram: PublicKey,
+): RetiredSession[] {
+  try {
+    const raw = storage.getItem(retiredStorageKey(authority, targetProgram));
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? (parsed as RetiredSession[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeRetired(
+  storage: SessionStorage,
+  authority: PublicKey,
+  targetProgram: PublicKey,
+  retired: RetiredSession[],
+): void {
+  const key = retiredStorageKey(authority, targetProgram);
+  if (retired.length === 0) storage.removeItem(key);
+  else storage.setItem(key, JSON.stringify(retired.slice(-MAX_RETIRED_SESSIONS)));
+}
+
+/** Moves the stored session, if any, to the retired list so its lamports aren't lost with the key. */
+function retireStored(
+  storage: SessionStorage,
+  authority: PublicKey,
+  targetProgram: PublicKey,
+  options: { keep?: PublicKey; sweepAfter?: number } = {},
+): void {
+  const key = sessionStorageKey(authority, targetProgram);
+  const raw = storage.getItem(key);
+  if (!raw) return;
+  try {
+    const stored = JSON.parse(raw) as StoredSession;
+    const publicKey = Keypair.fromSecretKey(Uint8Array.from(stored.secretKey)).publicKey;
+    if (options.keep?.equals(publicKey)) return;
+    writeRetired(storage, authority, targetProgram, [
+      ...readRetired(storage, authority, targetProgram),
+      { secretKey: stored.secretKey, sweepAfter: options.sweepAfter ?? stored.validUntil },
+    ]);
+  } catch {
+    // Corrupt entry: there is no key to recover.
+  }
+  storage.removeItem(key);
+}
+
 function defaultStorage(): SessionStorage | undefined {
   try {
     const candidate = (globalThis as { localStorage?: SessionStorage }).localStorage;
@@ -201,7 +270,11 @@ function defaultStorage(): SessionStorage | undefined {
   }
 }
 
-/** Persists a session. Storage failures are swallowed: the session still works for this page. */
+/**
+ * Persists a session. A different session stored for the same authority is retired: its key is
+ * kept until `sweepRetiredSessions` returns its lamports. Storage failures are swallowed: the
+ * session still works for this page.
+ */
 export function saveSession(
   session: GameSession,
   storage: SessionStorage | undefined = defaultStorage(),
@@ -215,6 +288,7 @@ export function saveSession(
     validUntil: session.validUntil,
   };
   try {
+    retireStored(storage, session.authority, targetProgram, { keep: session.keypair.publicKey });
     storage.setItem(sessionStorageKey(session.authority, targetProgram), JSON.stringify(stored));
     return true;
   } catch {
@@ -222,7 +296,10 @@ export function saveSession(
   }
 }
 
-/** Loads a stored, unexpired session for `authority`, or `null`. Expired or corrupt entries are removed. */
+/**
+ * Loads a stored, unexpired session for `authority`, or `null`. Expired entries are retired (see
+ * `sweepRetiredSessions`) and corrupt ones are removed.
+ */
 export function loadSession(
   authority: PublicKey,
   storage: SessionStorage | undefined = defaultStorage(),
@@ -249,7 +326,7 @@ export function loadSession(
       !session.sessionToken.equals(expectedToken) ||
       isSessionExpired(session, nowSeconds)
     ) {
-      storage.removeItem(key);
+      retireStored(storage, authority, targetProgram);
       return null;
     }
     return session;
@@ -263,16 +340,89 @@ export function loadSession(
   }
 }
 
+/** Forgets the stored session. Its key is retired first, so its lamports can still be returned. */
 export function clearSession(
   authority: PublicKey,
   storage: SessionStorage | undefined = defaultStorage(),
   targetProgram: PublicKey = SNATCHERS_PROGRAM_ID,
 ): void {
   try {
-    storage?.removeItem(sessionStorageKey(authority, targetProgram));
+    if (storage) retireStored(storage, authority, targetProgram, { sweepAfter: 0 });
   } catch {
     // Ignore storage failures.
   }
+}
+
+/**
+ * Returns the leftover lamports of replaced and expired sessions to `authority`. Each old session
+ * key signs its own transfer, so no wallet prompt opens. Failures stay in storage for the next
+ * call. `createSession` runs this first.
+ *
+ * @returns Lamports returned.
+ */
+export async function sweepRetiredSessions(params: {
+  connections: ConnectionManager;
+  authority: PublicKey;
+  storage?: SessionStorage;
+  targetProgram?: PublicKey;
+  nowSeconds?: number;
+}): Promise<number> {
+  const targetProgram = params.targetProgram ?? SNATCHERS_PROGRAM_ID;
+  const storage = params.storage ?? defaultStorage();
+  if (!storage) return 0;
+  const now = params.nowSeconds ?? Math.floor(Date.now() / 1000);
+  let returned = 0;
+  const swept = new Set<string>();
+  for (const entry of readRetired(storage, params.authority, targetProgram)) {
+    if (now < entry.sweepAfter) continue;
+    try {
+      const keypair = Keypair.fromSecretKey(Uint8Array.from(entry.secretKey));
+      const balance = await params.connections.withL1Fallback((conn) =>
+        conn.getBalance(keypair.publicKey),
+      );
+      const lamports = balance - SWEEP_FEE_LAMPORTS;
+      if (lamports > 0) {
+        await sendAndConfirm({
+          connections: params.connections,
+          layer: "l1",
+          signer: createKeypairSigner(keypair),
+          instructions: SystemProgram.transfer({
+            fromPubkey: keypair.publicKey,
+            toPubkey: params.authority,
+            lamports,
+          }),
+        });
+        returned += lamports;
+      }
+      swept.add(JSON.stringify(entry.secretKey));
+    } catch {
+      // Keep the key and try again next time.
+    }
+  }
+  if (swept.size > 0) {
+    try {
+      // Read again: another tab may have retired a session in the meantime.
+      const left = readRetired(storage, params.authority, targetProgram).filter(
+        (entry) => !swept.has(JSON.stringify(entry.secretKey)),
+      );
+      writeRetired(storage, params.authority, targetProgram, left);
+    } catch {
+      // Ignore storage failures: an empty key is swept again as a no-op.
+    }
+  }
+  return returned;
+}
+
+/** Runs `task` while no other tab of this origin holds `name`. Runs directly without Web Locks. */
+async function withTabLock<T>(name: string, task: () => Promise<T>): Promise<T> {
+  const locks = (
+    globalThis as {
+      navigator?: {
+        locks?: { request<R>(name: string, callback: () => Promise<R>): Promise<R> };
+      };
+    }
+  ).navigator?.locks;
+  return locks ? locks.request(name, task) : task();
 }
 
 export interface CreateSessionParams {
@@ -285,21 +435,33 @@ export interface CreateSessionParams {
   storage?: SessionStorage;
   /** Reuse a stored unexpired session that still exists on L1 instead of creating one. */
   reuseExisting?: boolean;
+  /**
+   * Replace a stored session with less time left than this. Defaults to
+   * `DEFAULT_MIN_SESSION_REMAINING_SECONDS`, which covers one full round.
+   */
+  minRemainingSeconds?: number;
 }
 
 /**
  * Creates a session key on L1 with one signature from the authority, stores it, and returns a
  * signer for gameplay instructions. A burner authority signs locally, so guests see no wallet
- * prompt.
+ * prompt. Leftover lamports of earlier sessions go back to the authority first. Tabs of the same
+ * origin take turns, so two of them don't create two sessions.
  */
 export async function createSession(params: CreateSessionParams): Promise<GameSession> {
+  const key = sessionStorageKey(params.authority.publicKey, params.targetProgram);
+  return withTabLock(key, () => createSessionLocked(params));
+}
+
+async function createSessionLocked(params: CreateSessionParams): Promise<GameSession> {
   const targetProgram = params.targetProgram ?? SNATCHERS_PROGRAM_ID;
   const authority = params.authority.publicKey;
   const storage = params.storage ?? defaultStorage();
 
   if (params.reuseExisting !== false) {
     const stored = loadSession(authority, storage, targetProgram);
-    if (stored) {
+    const minRemaining = params.minRemainingSeconds ?? DEFAULT_MIN_SESSION_REMAINING_SECONDS;
+    if (stored && stored.validUntil - Math.floor(Date.now() / 1000) >= minRemaining) {
       const onchain = await params.connections.withL1Fallback((conn) =>
         fetchSessionToken(conn, stored.sessionToken),
       );
@@ -307,6 +469,13 @@ export async function createSession(params: CreateSessionParams): Promise<GameSe
       clearSession(authority, storage, targetProgram);
     }
   }
+
+  await sweepRetiredSessions({
+    connections: params.connections,
+    authority,
+    storage,
+    targetProgram,
+  });
 
   const validity = Math.min(
     params.validitySeconds ?? DEFAULT_SESSION_VALIDITY_SECONDS,
@@ -341,12 +510,18 @@ export async function createSession(params: CreateSessionParams): Promise<GameSe
   return session;
 }
 
-/** Returns a stored valid session, or creates a new one when it is missing or expired. */
+/**
+ * Returns the stored session if it lasts at least `minRemainingSeconds` more, or creates a new
+ * one. Call it before each round.
+ */
 export async function ensureSession(params: CreateSessionParams): Promise<GameSession> {
   return createSession({ ...params, reuseExisting: true });
 }
 
-/** Revokes the session on L1, returning its rent to the fee payer, and clears local storage. */
+/**
+ * Revokes the session on L1, which returns its rent to the fee payer, clears local storage and
+ * returns the session key's leftover lamports to the authority.
+ */
 export async function revokeSession(params: {
   connections: ConnectionManager;
   authority: TransactionSigner;
@@ -363,10 +538,13 @@ export async function revokeSession(params: {
       authority: params.authority.publicKey,
     }),
   });
-  clearSession(
-    params.authority.publicKey,
-    params.storage ?? defaultStorage(),
-    params.targetProgram,
-  );
+  const storage = params.storage ?? defaultStorage();
+  clearSession(params.authority.publicKey, storage, params.targetProgram);
+  await sweepRetiredSessions({
+    connections: params.connections,
+    authority: params.authority.publicKey,
+    storage,
+    targetProgram: params.targetProgram,
+  });
   return signature;
 }

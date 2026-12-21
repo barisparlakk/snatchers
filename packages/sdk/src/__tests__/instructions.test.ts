@@ -1,6 +1,7 @@
 import { BN, Program, type Provider } from "@coral-xyz/anchor";
 import {
   Keypair,
+  PublicKey,
   SystemProgram,
   type Connection,
   type TransactionInstruction,
@@ -14,6 +15,9 @@ import {
   SNATCHERS_IDL,
   SNATCHERS_PROGRAM_ID,
   buildAbortRoomIx,
+  buildAddBotAuthorityIx,
+  buildAssignBotIx,
+  buildCrankTickIx,
   buildCreateRoomIx,
   buildDelegateBaseIx,
   buildDelegatePlayerIx,
@@ -24,6 +28,8 @@ import {
   buildJoinRoomIx,
   buildMovePlayerIx,
   buildProcessUndelegationIx,
+  buildRemoveBotAuthorityIx,
+  buildScheduleCrankIx,
   buildSettleRoundIx,
   buildStartRoundIx,
   findBasePda,
@@ -169,18 +175,129 @@ describe("Instruction builders match Anchor Program.methods exactly", () => {
     expectSameIx(buildDelegateRoomIx({ creator, room }), expectedRoom);
   });
 
-  it("builds start_round and end_round", async () => {
-    const expectedStart = await program.methods
-      .startRound()
-      .accountsStrict({ creator, room })
-      .instruction();
-    expectSameIx(buildStartRoundIx({ creator, room }), expectedStart);
+  // Spelled out here rather than built with the SDK helpers, so a wrong order or flag fails.
+  const meta = (address: string | PublicKey, isWritable: boolean) => ({
+    pubkey: new PublicKey(address),
+    isSigner: false,
+    isWritable,
+  });
+  const HYDRA = "eHyd5BU8QffvHi4GnXwxrK4WpS7pM2x9UGKHBWii7mf";
+  const MAGIC_VAULT = "MagicVau1t999999999999999999999999999999999";
+  const vrfGroup = [
+    meta("5hBR571xnXppuCPveTrctfTU7tJLSN94nq7kv7FRK5Tc", true),
+    meta(
+      PublicKey.findProgramAddressSync([Buffer.from("identity")], SNATCHERS_PROGRAM_ID)[0],
+      false,
+    ),
+    meta("Vrf1RNUjXmQGjmQrQLvJHs9SNkvDJEsRVFPkfSQUwGz", false),
+    meta("SysvarS1otHashes111111111111111111111111111", false),
+    meta(SystemProgram.programId, false),
+  ];
+  const crankAddress = PublicKey.findProgramAddressSync(
+    [Buffer.from("crank"), room.toBuffer(), Buffer.alloc(32)],
+    new PublicKey(HYDRA),
+  )[0];
+  const hydraGroup = [
+    meta(crankAddress, true),
+    meta(MAGIC_VAULT, true),
+    meta(MAGIC_PROGRAM_ID, false),
+    meta(HYDRA, false),
+  ];
+  const seatMetas = [meta(player, true), meta(base, true)];
 
-    const expectedEnd = await program.methods
-      .endRound()
-      .accountsStrict({ payer: creator, room })
-      .instruction();
-    expectSameIx(buildEndRoundIx({ payer: creator, room }), expectedEnd);
+  it("builds start_round with and without the VRF request", async () => {
+    const start = () => program.methods.startRound().accountsStrict({ creator, room });
+    expectSameIx(
+      buildStartRoundIx({ creator, room }),
+      await start().remainingAccounts(vrfGroup).instruction(),
+    );
+    expectSameIx(
+      buildStartRoundIx({ creator, room, requestVrf: false }),
+      await start().instruction(),
+    );
+  });
+
+  it("builds schedule_crank, crank_tick and end_round with their optional account groups", async () => {
+    expectSameIx(
+      buildScheduleCrankIx({ creator, room }),
+      await program.methods
+        .scheduleCrank()
+        .accountsStrict({
+          creator,
+          room,
+          hydra: {
+            crank: crankAddress,
+            vault: new PublicKey(MAGIC_VAULT),
+            magicProgram: MAGIC_PROGRAM_ID,
+            hydraProgram: new PublicKey(HYDRA),
+          },
+        })
+        .instruction(),
+    );
+
+    const seatAccounts = [player, base];
+    for (const crankScheduled of [true, false]) {
+      const hydra = crankScheduled ? hydraGroup : [];
+      for (const requestVrf of [true, false]) {
+        expectSameIx(
+          buildCrankTickIx({ room, seatAccounts, crankScheduled, requestVrf }),
+          await program.methods
+            .crankTick()
+            .accountsStrict({ room })
+            .remainingAccounts([...seatMetas, ...hydra, ...(requestVrf ? vrfGroup : [])])
+            .instruction(),
+        );
+      }
+      expectSameIx(
+        buildEndRoundIx({ payer: creator, room, seatAccounts, crankScheduled }),
+        await program.methods
+          .endRound()
+          .accountsStrict({ payer: creator, room })
+          .remainingAccounts([...seatMetas, ...hydra])
+          .instruction(),
+      );
+    }
+  });
+
+  it("builds the bot whitelist and assign_bot instructions", async () => {
+    const [config] = findConfigPda();
+    const botAuthority = PublicKey.findProgramAddressSync(
+      [Buffer.from("bot_authority"), authority.toBuffer()],
+      SNATCHERS_PROGRAM_ID,
+    )[0];
+    expectSameIx(
+      buildAddBotAuthorityIx({ admin: creator, authority }),
+      await program.methods
+        .addBotAuthority(authority)
+        .accountsStrict({
+          admin: creator,
+          config,
+          botAuthority,
+          systemProgram: SystemProgram.programId,
+        })
+        .instruction(),
+    );
+    expectSameIx(
+      buildRemoveBotAuthorityIx({ admin: creator, authority }),
+      await program.methods
+        .removeBotAuthority()
+        .accountsStrict({ admin: creator, config, botAuthority })
+        .instruction(),
+    );
+    expectSameIx(
+      buildAssignBotIx({ authority, room, baseIdx: 2 }),
+      await program.methods
+        .assignBot(2)
+        .accountsStrict({
+          authority,
+          botAuthority,
+          room,
+          player,
+          base: findBasePda(room, 2)[0],
+          systemProgram: SystemProgram.programId,
+        })
+        .instruction(),
+    );
   });
 
   it("builds move_player with and without optional accounts", async () => {
