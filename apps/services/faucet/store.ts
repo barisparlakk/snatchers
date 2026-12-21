@@ -1,17 +1,64 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "../supabase/database.types.js";
+import { DEFAULT_STORE_TIMEOUT_MS } from "./config.js";
 
 export type FaucetLogStatus = "pending" | "confirmed" | "rejected" | "failed";
+
+/**
+ * PostgREST filter matching all rows that count toward rate-limit quota:
+ * - pending / confirmed claims
+ * - failed transfer attempts (rpc_transfer_error or null reject_reason),
+ *   so an ambiguous transfer that may have landed onchain cannot be replayed
+ *   for a double pay. Only pre-send failures (insufficient_treasury_balance
+ *   and rpc_balance_error) free quota.
+ */
+export const QUOTA_COUNTING_OR_FILTER =
+  "status.in.(pending,confirmed),and(status.eq.failed,reject_reason.eq.rpc_transfer_error),and(status.eq.failed,reject_reason.is.null)";
+
+export const QUOTA_FREEING_FAIL_REASONS: ReadonlySet<string> = new Set([
+  "insufficient_treasury_balance",
+  "rpc_balance_error",
+]);
+
+export function doesRowCountTowardQuota(
+  status: FaucetLogStatus,
+  rejectReason: string | null,
+): boolean {
+  if (status === "pending" || status === "confirmed") {
+    return true;
+  }
+  if (status === "failed") {
+    return rejectReason === null || !QUOTA_FREEING_FAIL_REASONS.has(rejectReason);
+  }
+  return false;
+}
+
+export function createTimeoutFetch(
+  timeoutMs: number,
+  baseFetch: typeof globalThis.fetch = globalThis.fetch,
+): typeof globalThis.fetch {
+  return (input, init) => {
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
+    const signal = init?.signal
+      ? AbortSignal.any([init.signal, timeoutSignal])
+      : timeoutSignal;
+    return baseFetch(input, { ...init, signal });
+  };
+}
 
 export interface RecentClaimsQuery {
   ipHash: string;
   burnerPubkey: string;
   sinceIso: string;
+  ipLimit: number;
+  pubkeyLimit: number;
+  globalLimit: number;
 }
 
 export interface RecentClaimsResult {
   ipClaimTimestampsMs: number[];
   pubkeyClaimTimestampsMs: number[];
+  globalClaimTimestampsMs: number[];
 }
 
 export interface InsertPendingInput {
@@ -19,6 +66,11 @@ export interface InsertPendingInput {
   amountLamports: number;
   ipHash: string;
   createdAtIso: string;
+}
+
+export interface AttachPendingSignatureInput {
+  id: number;
+  txSignature: string;
 }
 
 export interface MarkConfirmedInput {
@@ -44,42 +96,68 @@ export interface InsertRejectedInput {
 export interface FaucetStore {
   getRecentActiveClaims(query: RecentClaimsQuery): Promise<RecentClaimsResult>;
   insertPending(input: InsertPendingInput): Promise<number>;
+  attachPendingSignature(input: AttachPendingSignatureInput): Promise<void>;
   markConfirmed(input: MarkConfirmedInput): Promise<void>;
   markFailed(input: MarkFailedInput): Promise<void>;
   insertRejected(input: InsertRejectedInput): Promise<void>;
 }
 
-const ACTIVE_RATE_LIMIT_STATUSES: readonly FaucetLogStatus[] = ["pending", "confirmed"];
+export interface SupabaseFaucetStoreOptions {
+  timeoutMs?: number;
+  client?: SupabaseClient<Database>;
+}
 
 export class SupabaseFaucetStore implements FaucetStore {
   private readonly client: SupabaseClient<Database>;
 
-  constructor(supabaseUrl: string, serviceRoleKey: string) {
+  constructor(
+    supabaseUrl: string,
+    serviceRoleKey: string,
+    options: SupabaseFaucetStoreOptions = {},
+  ) {
+    if (options.client) {
+      this.client = options.client;
+      return;
+    }
+
+    const timeoutMs = options.timeoutMs ?? DEFAULT_STORE_TIMEOUT_MS;
     this.client = createClient<Database>(supabaseUrl, serviceRoleKey, {
       auth: {
         persistSession: false,
         autoRefreshToken: false,
         detectSessionInUrl: false,
       },
+      global: {
+        fetch: createTimeoutFetch(timeoutMs),
+      },
     });
   }
 
   async getRecentActiveClaims(query: RecentClaimsQuery): Promise<RecentClaimsResult> {
-    const [ipResult, pubkeyResult] = await Promise.all([
+    const [ipResult, pubkeyResult, globalResult] = await Promise.all([
       this.client
         .from("faucet_log")
         .select("created_at")
         .eq("ip_hash", query.ipHash)
-        .in("status", [...ACTIVE_RATE_LIMIT_STATUSES])
+        .or(QUOTA_COUNTING_OR_FILTER)
         .gte("created_at", query.sinceIso)
-        .order("created_at", { ascending: true }),
+        .order("created_at", { ascending: false })
+        .limit(query.ipLimit),
       this.client
         .from("faucet_log")
         .select("created_at")
         .eq("burner_pubkey", query.burnerPubkey)
-        .in("status", [...ACTIVE_RATE_LIMIT_STATUSES])
+        .or(QUOTA_COUNTING_OR_FILTER)
         .gte("created_at", query.sinceIso)
-        .order("created_at", { ascending: true }),
+        .order("created_at", { ascending: false })
+        .limit(query.pubkeyLimit),
+      this.client
+        .from("faucet_log")
+        .select("created_at")
+        .or(QUOTA_COUNTING_OR_FILTER)
+        .gte("created_at", query.sinceIso)
+        .order("created_at", { ascending: false })
+        .limit(query.globalLimit),
     ]);
 
     if (ipResult.error) {
@@ -88,10 +166,20 @@ export class SupabaseFaucetStore implements FaucetStore {
     if (pubkeyResult.error) {
       throw new Error(`Supabase burner_pubkey rate-limit query failed: ${pubkeyResult.error.message}`);
     }
+    if (globalResult.error) {
+      throw new Error(`Supabase global rate-limit query failed: ${globalResult.error.message}`);
+    }
 
     return {
-      ipClaimTimestampsMs: (ipResult.data ?? []).map((row) => Date.parse(row.created_at)),
-      pubkeyClaimTimestampsMs: (pubkeyResult.data ?? []).map((row) => Date.parse(row.created_at)),
+      ipClaimTimestampsMs: (ipResult.data ?? [])
+        .map((row) => Date.parse(row.created_at))
+        .sort((a, b) => a - b),
+      pubkeyClaimTimestampsMs: (pubkeyResult.data ?? [])
+        .map((row) => Date.parse(row.created_at))
+        .sort((a, b) => a - b),
+      globalClaimTimestampsMs: (globalResult.data ?? [])
+        .map((row) => Date.parse(row.created_at))
+        .sort((a, b) => a - b),
     };
   }
 
@@ -112,6 +200,19 @@ export class SupabaseFaucetStore implements FaucetStore {
       throw new Error(`Supabase insertPending failed: ${error?.message ?? "no row returned"}`);
     }
     return data.id;
+  }
+
+  async attachPendingSignature(input: AttachPendingSignatureInput): Promise<void> {
+    const { error } = await this.client
+      .from("faucet_log")
+      .update({
+        tx_signature: input.txSignature,
+      })
+      .eq("id", input.id);
+
+    if (error) {
+      throw new Error(`Supabase attachPendingSignature failed: ${error.message}`);
+    }
   }
 
   async markConfirmed(input: MarkConfirmedInput): Promise<void> {

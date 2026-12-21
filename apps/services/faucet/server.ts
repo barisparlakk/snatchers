@@ -9,8 +9,12 @@ async function main(): Promise<void> {
   const config = loadConfig(process.env);
   const treasury = await loadTreasuryKeypair(config.treasuryKeypairRaw);
 
-  const store = new SupabaseFaucetStore(config.supabaseUrl, config.supabaseServiceRoleKey);
-  const solana = new Web3SolanaTransferClient(config.solanaRpcUrl, treasury);
+  const store = new SupabaseFaucetStore(config.supabaseUrl, config.supabaseServiceRoleKey, {
+    timeoutMs: config.storeTimeoutMs,
+  });
+  const solana = new Web3SolanaTransferClient(config.solanaRpcUrl, treasury, {
+    rpcTimeoutMs: config.rpcTimeoutMs,
+  });
   const service = new FaucetService({
     config,
     store,
@@ -21,7 +25,7 @@ async function main(): Promise<void> {
   const server = createFaucetServer({
     service,
     corsOrigins: config.corsOrigins,
-    trustProxy: config.trustProxy,
+    clientIpSource: config.clientIpSource,
     logger: jsonLogger,
   });
 
@@ -35,9 +39,10 @@ async function main(): Promise<void> {
       rateLimitWindowSec: config.rateLimitWindowSec,
       ipLimit: config.ipLimit,
       pubkeyLimit: config.pubkeyLimit,
+      globalLimit: config.globalLimit,
       lowBalanceThresholdLamports: config.lowBalanceThresholdLamports,
       corsOrigins: config.corsOrigins,
-      trustProxy: config.trustProxy,
+      clientIpSource: config.clientIpSource,
       webhookConfigured: config.alertWebhookUrl !== null,
     });
   });

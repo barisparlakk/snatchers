@@ -2,8 +2,10 @@ import { LAMPORTS_PER_SOL } from "@solana/web3.js";
 import { LowBalanceAlertMonitor, jsonLogger, type Logger } from "./alerts.js";
 import type { FaucetPolicyConfig } from "./config.js";
 import { hashIp, parseCanonicalPubkey } from "./crypto.js";
-import type { SolanaTransferClient } from "./solana.js";
+import type { PreparedTransfer, SolanaTransferClient } from "./solana.js";
 import type { FaucetStore } from "./store.js";
+
+const MAX_CACHE_ENTRIES = 10_000;
 
 export type FaucetRequestResult =
   | {
@@ -46,10 +48,33 @@ export interface FaucetServiceDeps {
   now?: () => number;
 }
 
-class KeyedLock {
+export class LockQueueFullError extends Error {
+  constructor(key: string) {
+    super(`Lock queue capacity exceeded for ${key}`);
+  }
+}
+
+export class KeyedLock {
   private readonly tails = new Map<string, Promise<void>>();
+  private readonly keyCounts = new Map<string, number>();
+  private totalCount = 0;
+  private readonly maxQueuePerKey: number;
+  private readonly maxTotalQueue: number;
+
+  constructor(options: { maxQueuePerKey: number; maxTotalQueue: number }) {
+    this.maxQueuePerKey = options.maxQueuePerKey;
+    this.maxTotalQueue = options.maxTotalQueue;
+  }
 
   async acquire(key: string): Promise<() => void> {
+    const currentKeyCount = this.keyCounts.get(key) ?? 0;
+    if (currentKeyCount >= this.maxQueuePerKey || this.totalCount >= this.maxTotalQueue) {
+      throw new LockQueueFullError(key);
+    }
+
+    this.keyCounts.set(key, currentKeyCount + 1);
+    this.totalCount += 1;
+
     const previous = this.tails.get(key) ?? Promise.resolve();
     let release!: () => void;
     const current = new Promise<void>((resolve) => {
@@ -60,13 +85,101 @@ class KeyedLock {
 
     await previous;
 
+    let released = false;
     return () => {
+      if (released) {
+        return;
+      }
+      released = true;
       release();
+      this.totalCount = Math.max(0, this.totalCount - 1);
+      const nextCount = (this.keyCounts.get(key) ?? 1) - 1;
+      if (nextCount <= 0) {
+        this.keyCounts.delete(key);
+      } else {
+        this.keyCounts.set(key, nextCount);
+      }
       if (this.tails.get(key) === nextTail) {
         this.tails.delete(key);
       }
     };
   }
+}
+
+interface TokenBucketState {
+  tokens: number;
+  lastRefillMs: number;
+}
+
+class InMemoryIpTokenBucket {
+  private readonly buckets = new Map<string, TokenBucketState>();
+  private readonly capacity: number;
+  private readonly refillPerMs: number;
+
+  constructor(capacity: number, refillPerSec: number) {
+    this.capacity = Math.max(1, capacity);
+    this.refillPerMs = Math.max(refillPerSec, 1 / 86_400) / 1_000;
+  }
+
+  consume(ipHash: string, nowMs: number): { allowed: true } | { allowed: false; retryAfterSec: number } {
+    let state = this.buckets.get(ipHash);
+    if (!state) {
+      if (this.buckets.size >= MAX_CACHE_ENTRIES) {
+        const oldestKey = this.buckets.keys().next().value;
+        if (oldestKey !== undefined) {
+          this.buckets.delete(oldestKey);
+        }
+      }
+      state = { tokens: this.capacity, lastRefillMs: nowMs };
+      this.buckets.set(ipHash, state);
+    } else {
+      const elapsedMs = Math.max(0, nowMs - state.lastRefillMs);
+      state.tokens = Math.min(this.capacity, state.tokens + elapsedMs * this.refillPerMs);
+      state.lastRefillMs = nowMs;
+      // Refresh LRU insertion order
+      this.buckets.delete(ipHash);
+      this.buckets.set(ipHash, state);
+    }
+
+    if (state.tokens >= 1) {
+      state.tokens -= 1;
+      return { allowed: true };
+    }
+
+    const deficit = 1 - state.tokens;
+    const retryAfterSec = Math.max(1, Math.ceil(deficit / (this.refillPerMs * 1_000)));
+    return { allowed: false, retryAfterSec };
+  }
+}
+
+function setBoundedMapEntry(map: Map<string, number>, key: string, value: number): void {
+  if (map.has(key)) {
+    map.delete(key);
+  } else if (map.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey !== undefined) {
+      map.delete(oldestKey);
+    }
+  }
+  map.set(key, value);
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`${label} timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err: unknown) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
 }
 
 function computeRetryAfterSec(
@@ -91,7 +204,11 @@ export class FaucetService {
   private readonly alertMonitor: LowBalanceAlertMonitor;
   private readonly logger: Logger;
   private readonly now: () => number;
-  private readonly lock = new KeyedLock();
+  private readonly lock: KeyedLock;
+  private readonly ipTokenBucket: InMemoryIpTokenBucket;
+  private readonly rateLimitCache = new Map<string, number>();
+  private readonly rejectedLogWindow = new Map<string, number>();
+  private cachedHealthBalance: { balanceLamports: number; fetchedAtMs: number } | null = null;
 
   constructor(deps: FaucetServiceDeps) {
     this.config = deps.config;
@@ -99,6 +216,14 @@ export class FaucetService {
     this.solana = deps.solana;
     this.logger = deps.logger ?? jsonLogger;
     this.now = deps.now ?? (() => Date.now());
+    this.lock = new KeyedLock({
+      maxQueuePerKey: deps.config.lockMaxQueuePerKey,
+      maxTotalQueue: deps.config.lockMaxTotalQueue,
+    });
+    const bucketCapacity =
+      deps.config.ipTokenBucketCapacity ?? Math.max(deps.config.ipLimit * 2, 10);
+    const refillPerSec = Math.max(deps.config.ipLimit, 1) / deps.config.rateLimitWindowSec;
+    this.ipTokenBucket = new InMemoryIpTokenBucket(bucketCapacity, refillPerSec);
     this.alertMonitor =
       deps.alertMonitor ??
       new LowBalanceAlertMonitor({
@@ -110,6 +235,43 @@ export class FaucetService {
       });
   }
 
+  private getMinRequiredTreasuryLamports(): number {
+    return (
+      this.config.amountLamports +
+      this.config.feeBufferLamports +
+      this.config.rentExemptMinLamports
+    );
+  }
+
+  private checkCachedRateLimit(ipHash: string, burnerPubkey: string, nowMs: number): number {
+    const keys = [`ip:${ipHash}`, `pk:${burnerPubkey}`, "global"];
+    let maxRetrySec = 0;
+    for (const key of keys) {
+      const blockedUntilMs = this.rateLimitCache.get(key);
+      if (blockedUntilMs === undefined) {
+        continue;
+      }
+      if (blockedUntilMs <= nowMs) {
+        this.rateLimitCache.delete(key);
+        continue;
+      }
+      const retrySec = Math.max(1, Math.ceil((blockedUntilMs - nowMs) / 1_000));
+      if (retrySec > maxRetrySec) {
+        maxRetrySec = retrySec;
+      }
+    }
+    return maxRetrySec;
+  }
+
+  private shouldWriteRejectedRow(logKey: string, nowMs: number, windowMs: number): boolean {
+    const loggedUntilMs = this.rejectedLogWindow.get(logKey);
+    if (loggedUntilMs !== undefined && loggedUntilMs > nowMs) {
+      return false;
+    }
+    setBoundedMapEntry(this.rejectedLogWindow, logKey, nowMs + windowMs);
+    return true;
+  }
+
   async requestFaucet(input: { pubkey: unknown; clientIp: string }): Promise<FaucetRequestResult> {
     const parsedPubkey = parseCanonicalPubkey(input.pubkey);
     if (!parsedPubkey) {
@@ -119,14 +281,52 @@ export class FaucetService {
     const burnerPubkey = parsedPubkey.toBase58();
     const ipHash = hashIp(input.clientIp, this.config.ipHashSalt);
     const windowMs = this.config.rateLimitWindowSec * 1_000;
+    const preCheckNowMs = this.now();
+
+    // Fast in-memory shields before touching locks or Supabase.
+    const cachedRetrySec = this.checkCachedRateLimit(ipHash, burnerPubkey, preCheckNowMs);
+    if (cachedRetrySec > 0) {
+      return {
+        status: 429,
+        retryAfterSec: cachedRetrySec,
+        body: { error: "rate_limited", retryAfterSec: cachedRetrySec },
+      };
+    }
+
+    const bucketResult = this.ipTokenBucket.consume(ipHash, preCheckNowMs);
+    if (!bucketResult.allowed) {
+      return {
+        status: 429,
+        retryAfterSec: bucketResult.retryAfterSec,
+        body: { error: "rate_limited", retryAfterSec: bucketResult.retryAfterSec },
+      };
+    }
 
     let pendingId: number;
     let rateLimited: { retryAfterSec: number; reason: string } | null = null;
 
-    // Acquire locks in a fixed order (ip first, then pubkey) to prevent deadlocks
-    // while serializing concurrent bursts against the same IP or pubkey.
-    const releaseIpLock = await this.lock.acquire(`ip:${ipHash}`);
-    const releasePkLock = await this.lock.acquire(`pk:${burnerPubkey}`);
+    // Acquire locks in a fixed global order (ip -> pk -> global) to avoid deadlocks
+    // while shedding single-IP floods at the per-IP queue cap before reaching global.
+    let releaseIpLock: (() => void) | undefined;
+    let releasePkLock: (() => void) | undefined;
+    let releaseGlobalLock: (() => void) | undefined;
+    try {
+      releaseIpLock = await this.lock.acquire(`ip:${ipHash}`);
+      releasePkLock = await this.lock.acquire(`pk:${burnerPubkey}`);
+      releaseGlobalLock = await this.lock.acquire("global");
+    } catch (err) {
+      releaseGlobalLock?.();
+      releasePkLock?.();
+      releaseIpLock?.();
+      if (err instanceof LockQueueFullError) {
+        this.logger.warn({
+          event: "faucet_lock_queue_full",
+          burnerPubkey,
+        });
+        return { status: 503, body: { error: "unavailable" } };
+      }
+      throw err;
+    }
 
     try {
       const nowMs = this.now();
@@ -139,6 +339,9 @@ export class FaucetService {
           ipHash,
           burnerPubkey,
           sinceIso,
+          ipLimit: this.config.ipLimit,
+          pubkeyLimit: this.config.pubkeyLimit,
+          globalLimit: this.config.globalLimit,
         });
       } catch (err) {
         this.logger.error({
@@ -160,30 +363,58 @@ export class FaucetService {
         windowMs,
         nowMs,
       );
+      const globalRetrySec = computeRetryAfterSec(
+        claims.globalClaimTimestampsMs,
+        this.config.globalLimit,
+        windowMs,
+        nowMs,
+      );
 
-      if (ipRetrySec > 0 || pkRetrySec > 0) {
-        const retryAfterSec = Math.max(ipRetrySec, pkRetrySec);
-        const reason =
-          ipRetrySec > 0 && pkRetrySec > 0
-            ? "rate_limited_ip_and_pubkey"
-            : ipRetrySec > 0
-              ? "rate_limited_ip"
-              : "rate_limited_pubkey";
+      if (ipRetrySec > 0) {
+        setBoundedMapEntry(this.rateLimitCache, `ip:${ipHash}`, nowMs + ipRetrySec * 1_000);
+      }
+      if (pkRetrySec > 0) {
+        setBoundedMapEntry(this.rateLimitCache, `pk:${burnerPubkey}`, nowMs + pkRetrySec * 1_000);
+      }
+      if (globalRetrySec > 0) {
+        setBoundedMapEntry(this.rateLimitCache, "global", nowMs + globalRetrySec * 1_000);
+      }
+
+      if (ipRetrySec > 0 || pkRetrySec > 0 || globalRetrySec > 0) {
+        const retryAfterSec = Math.max(ipRetrySec, pkRetrySec, globalRetrySec);
+        let reason: string;
+        let logKey: string;
+        if (globalRetrySec >= ipRetrySec && globalRetrySec >= pkRetrySec && globalRetrySec > 0) {
+          reason = "rate_limited_global";
+          logKey = "global";
+        } else if (ipRetrySec > 0 && pkRetrySec > 0) {
+          reason = "rate_limited_ip_and_pubkey";
+          logKey = `ip:${ipHash}`;
+        } else if (ipRetrySec > 0) {
+          reason = "rate_limited_ip";
+          logKey = `ip:${ipHash}`;
+        } else {
+          reason = "rate_limited_pubkey";
+          logKey = `pk:${burnerPubkey}`;
+        }
+
         rateLimited = { retryAfterSec, reason };
 
-        try {
-          await this.store.insertRejected({
-            burnerPubkey,
-            amountLamports: this.config.amountLamports,
-            ipHash,
-            rejectReason: reason,
-            createdAtIso: nowIso,
-          });
-        } catch (err) {
-          this.logger.error({
-            event: "faucet_store_reject_log_failed",
-            error: err instanceof Error ? err.message : String(err),
-          });
+        if (this.shouldWriteRejectedRow(logKey, nowMs, windowMs)) {
+          try {
+            await this.store.insertRejected({
+              burnerPubkey,
+              amountLamports: this.config.amountLamports,
+              ipHash,
+              rejectReason: reason,
+              createdAtIso: nowIso,
+            });
+          } catch (err) {
+            this.logger.error({
+              event: "faucet_store_reject_log_failed",
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
         }
 
         pendingId = -1;
@@ -204,6 +435,7 @@ export class FaucetService {
         }
       }
     } finally {
+      releaseGlobalLock();
       releasePkLock();
       releaseIpLock();
     }
@@ -224,7 +456,12 @@ export class FaucetService {
 
     let preBalanceLamports: number;
     try {
-      preBalanceLamports = await this.solana.getTreasuryBalanceLamports();
+      preBalanceLamports = await withTimeout(
+        this.solana.getTreasuryBalanceLamports(),
+        this.config.rpcTimeoutMs,
+        "getTreasuryBalanceLamports",
+      );
+      this.cachedHealthBalance = { balanceLamports: preBalanceLamports, fetchedAtMs: this.now() };
     } catch (err) {
       this.logger.error({
         event: "faucet_rpc_balance_failed",
@@ -235,9 +472,9 @@ export class FaucetService {
       return { status: 503, body: { error: "unavailable" } };
     }
 
-    const minRequiredLamports = this.config.amountLamports + this.config.feeBufferLamports;
+    const minRequiredLamports = this.getMinRequiredTreasuryLamports();
     if (preBalanceLamports < minRequiredLamports) {
-      await this.alertMonitor.check(this.solana.treasuryPubkey, preBalanceLamports);
+      this.alertMonitor.check(this.solana.treasuryPubkey, preBalanceLamports);
       await this.safeMarkFailed(pendingId, "insufficient_treasury_balance", preBalanceLamports);
       this.logger.warn({
         event: "faucet_treasury_empty",
@@ -248,12 +485,16 @@ export class FaucetService {
       return { status: 503, body: { error: "unavailable" } };
     }
 
-    let signature: string;
+    let prepared: PreparedTransfer;
     try {
-      signature = await this.solana.transferLamports(burnerPubkey, this.config.amountLamports);
+      prepared = await withTimeout(
+        this.solana.prepareTransfer(burnerPubkey, this.config.amountLamports),
+        this.config.rpcTimeoutMs,
+        "prepareTransfer",
+      );
     } catch (err) {
       this.logger.error({
-        event: "faucet_transfer_failed",
+        event: "faucet_prepare_transfer_failed",
         burnerPubkey,
         error: err instanceof Error ? err.message : String(err),
       });
@@ -261,15 +502,75 @@ export class FaucetService {
       return { status: 503, body: { error: "unavailable" } };
     }
 
+    try {
+      await this.store.attachPendingSignature({
+        id: pendingId,
+        txSignature: prepared.signature,
+      });
+    } catch (err) {
+      this.logger.error({
+        event: "faucet_attach_signature_failed",
+        burnerPubkey,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      await this.safeMarkFailed(pendingId, "rpc_transfer_error", preBalanceLamports);
+      return { status: 503, body: { error: "unavailable" } };
+    }
+
+    let signature: string;
+    try {
+      signature = await withTimeout(
+        this.solana.sendSignedTransfer(prepared),
+        this.config.rpcTimeoutMs,
+        "sendSignedTransfer",
+      );
+    } catch (err) {
+      this.logger.error({
+        event: "faucet_transfer_failed",
+        burnerPubkey,
+        signature: prepared.signature,
+        error: err instanceof Error ? err.message : String(err),
+      });
+
+      let onchainState: "confirmed" | "failed" | "unknown" = "unknown";
+      try {
+        onchainState = await withTimeout(
+          this.solana.getSignatureStatus(prepared.signature),
+          this.config.rpcTimeoutMs,
+          "getSignatureStatus",
+        );
+      } catch (statusErr) {
+        this.logger.warn({
+          event: "faucet_signature_status_check_failed",
+          signature: prepared.signature,
+          error: statusErr instanceof Error ? statusErr.message : String(statusErr),
+        });
+      }
+
+      if (onchainState === "confirmed") {
+        signature = prepared.signature;
+      } else {
+        // Keep rpc_transfer_error rows counting toward IP + pubkey + global quota
+        // so a landed transaction whose status was temporarily unknown cannot double-pay.
+        await this.safeMarkFailed(pendingId, "rpc_transfer_error", preBalanceLamports);
+        return { status: 503, body: { error: "unavailable" } };
+      }
+    }
+
     let postBalanceLamports = Math.max(0, preBalanceLamports - this.config.amountLamports);
     try {
-      postBalanceLamports = await this.solana.getTreasuryBalanceLamports();
+      postBalanceLamports = await withTimeout(
+        this.solana.getTreasuryBalanceLamports(),
+        this.config.rpcTimeoutMs,
+        "getTreasuryBalanceLamports",
+      );
     } catch (err) {
       this.logger.warn({
         event: "faucet_post_balance_fetch_failed",
         error: err instanceof Error ? err.message : String(err),
       });
     }
+    this.cachedHealthBalance = { balanceLamports: postBalanceLamports, fetchedAtMs: this.now() };
 
     try {
       await this.store.markConfirmed({
@@ -286,7 +587,8 @@ export class FaucetService {
       });
     }
 
-    await this.alertMonitor.check(this.solana.treasuryPubkey, postBalanceLamports);
+    // Non-blocking: logs immediately and dispatches optional webhook off the request path.
+    this.alertMonitor.check(this.solana.treasuryPubkey, postBalanceLamports);
 
     this.logger.info({
       event: "faucet_funded",
@@ -307,13 +609,30 @@ export class FaucetService {
 
   async getHealth(): Promise<HealthResult> {
     try {
-      const balanceLamports = await this.solana.getTreasuryBalanceLamports();
-      const minRequiredLamports = this.config.amountLamports + this.config.feeBufferLamports;
+      const nowMs = this.now();
+      let balanceLamports: number;
+
+      if (
+        this.cachedHealthBalance !== null &&
+        this.config.healthCacheTtlMs > 0 &&
+        nowMs - this.cachedHealthBalance.fetchedAtMs < this.config.healthCacheTtlMs
+      ) {
+        balanceLamports = this.cachedHealthBalance.balanceLamports;
+      } else {
+        balanceLamports = await withTimeout(
+          this.solana.getTreasuryBalanceLamports(),
+          this.config.rpcTimeoutMs,
+          "getTreasuryBalanceLamports",
+        );
+        this.cachedHealthBalance = { balanceLamports, fetchedAtMs: nowMs };
+      }
+
+      const minRequiredLamports = this.getMinRequiredTreasuryLamports();
       const ok = balanceLamports >= minRequiredLamports;
       const lowBalance = balanceLamports < this.config.lowBalanceThresholdLamports;
 
       if (lowBalance) {
-        await this.alertMonitor.check(this.solana.treasuryPubkey, balanceLamports);
+        this.alertMonitor.check(this.solana.treasuryPubkey, balanceLamports);
       }
 
       return {

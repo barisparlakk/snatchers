@@ -32,24 +32,18 @@ export type WebhookSender = (url: string, payload: LowBalanceAlertPayload) => Pr
 
 export const defaultWebhookSender: WebhookSender = async (url, payload) => {
   const text = `[snatchers-faucet] Low treasury balance: ${payload.balanceSol.toFixed(4)} SOL (threshold ${payload.thresholdSol.toFixed(4)} SOL) for ${payload.treasuryPubkey}`;
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 5_000);
-  try {
-    const response = await fetch(url, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        content: text,
-        text,
-        ...payload,
-      }),
-      signal: controller.signal,
-    });
-    if (!response.ok) {
-      throw new Error(`Alert webhook responded with HTTP ${response.status}`);
-    }
-  } finally {
-    clearTimeout(timeout);
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      content: text,
+      text,
+      ...payload,
+    }),
+    signal: AbortSignal.timeout(5_000),
+  });
+  if (!response.ok) {
+    throw new Error(`Alert webhook responded with HTTP ${response.status}`);
   }
 };
 
@@ -70,6 +64,7 @@ export class LowBalanceAlertMonitor {
   private readonly webhookSender: WebhookSender;
   private readonly now: () => number;
   private lastWebhookSentAtMs: number | null = null;
+  private webhookInFlight = false;
 
   constructor(options: LowBalanceMonitorOptions) {
     this.thresholdLamports = options.thresholdLamports;
@@ -80,7 +75,12 @@ export class LowBalanceAlertMonitor {
     this.now = options.now ?? (() => Date.now());
   }
 
-  async check(treasuryPubkey: string, balanceLamports: number): Promise<boolean> {
+  /**
+   * Emits a structured warning log synchronously if balance is below threshold
+   * and triggers the optional webhook in the background without blocking the request path.
+   * Cooldown is recorded only after a webhook POST succeeds.
+   */
+  check(treasuryPubkey: string, balanceLamports: number): boolean {
     if (balanceLamports >= this.thresholdLamports) {
       return false;
     }
@@ -98,19 +98,25 @@ export class LowBalanceAlertMonitor {
 
     this.logger.warn({ ...payload });
 
-    if (this.webhookUrl !== null) {
+    if (this.webhookUrl !== null && !this.webhookInFlight) {
       const withinCooldown =
         this.lastWebhookSentAtMs !== null && nowMs - this.lastWebhookSentAtMs < this.cooldownMs;
       if (!withinCooldown) {
-        this.lastWebhookSentAtMs = nowMs;
-        try {
-          await this.webhookSender(this.webhookUrl, payload);
-        } catch (err) {
-          this.logger.error({
-            event: "treasury_alert_webhook_failed",
-            error: err instanceof Error ? err.message : String(err),
+        const url = this.webhookUrl;
+        this.webhookInFlight = true;
+        void this.webhookSender(url, payload)
+          .then(() => {
+            this.lastWebhookSentAtMs = this.now();
+          })
+          .catch((err) => {
+            this.logger.error({
+              event: "treasury_alert_webhook_failed",
+              error: err instanceof Error ? err.message : String(err),
+            });
+          })
+          .finally(() => {
+            this.webhookInFlight = false;
           });
-        }
       }
     }
 

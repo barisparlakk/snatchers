@@ -4,14 +4,28 @@ import {
   PublicKey,
   SystemProgram,
   Transaction,
-  sendAndConfirmTransaction,
+  type Blockhash,
   type Commitment,
 } from "@solana/web3.js";
+import { DEFAULT_RPC_TIMEOUT_MS } from "./config.js";
+import { encodeBase58 } from "./crypto.js";
+import { createTimeoutFetch } from "./store.js";
+
+export interface PreparedTransfer {
+  signature: string;
+  rawTransaction: Uint8Array;
+  blockhash: string;
+  lastValidBlockHeight: number | bigint;
+}
+
+export type OnchainSignatureState = "confirmed" | "failed" | "unknown";
 
 export interface SolanaTransferClient {
   readonly treasuryPubkey: string;
   getTreasuryBalanceLamports(): Promise<number>;
-  transferLamports(recipientPubkey: string, amountLamports: number): Promise<string>;
+  prepareTransfer(recipientPubkey: string, amountLamports: number): Promise<PreparedTransfer>;
+  sendSignedTransfer(prepared: PreparedTransfer): Promise<string>;
+  getSignatureStatus(signature: string): Promise<OnchainSignatureState>;
 }
 
 export class Web3SolanaTransferClient implements SolanaTransferClient {
@@ -19,12 +33,22 @@ export class Web3SolanaTransferClient implements SolanaTransferClient {
   private readonly connection: Connection;
   private readonly treasury: Keypair;
   private readonly commitment: Commitment;
+  private readonly rpcTimeoutMs: number;
 
-  constructor(rpcUrl: string, treasury: Keypair, commitment: Commitment = "confirmed") {
-    this.connection = new Connection(rpcUrl, commitment);
+  constructor(
+    rpcUrl: string,
+    treasury: Keypair,
+    options: { commitment?: Commitment; rpcTimeoutMs?: number } = {},
+  ) {
+    this.commitment = options.commitment ?? "confirmed";
+    this.rpcTimeoutMs = options.rpcTimeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
+    this.connection = new Connection(rpcUrl, {
+      commitment: this.commitment,
+      fetch: createTimeoutFetch(this.rpcTimeoutMs),
+      confirmTransactionInitialTimeout: this.rpcTimeoutMs,
+    });
     this.treasury = treasury;
     this.treasuryPubkey = treasury.publicKey.toBase58();
-    this.commitment = commitment;
   }
 
   async getTreasuryBalanceLamports(): Promise<number> {
@@ -32,9 +56,17 @@ export class Web3SolanaTransferClient implements SolanaTransferClient {
     return Number(balance);
   }
 
-  async transferLamports(recipientPubkey: string, amountLamports: number): Promise<string> {
+  async prepareTransfer(recipientPubkey: string, amountLamports: number): Promise<PreparedTransfer> {
     const toPubkey = new PublicKey(recipientPubkey);
-    const tx = new Transaction().add(
+    const { blockhash, lastValidBlockHeight } = await this.connection.getLatestBlockhash(
+      this.commitment,
+    );
+
+    const tx = new Transaction({
+      feePayer: this.treasury.publicKey,
+      blockhash,
+      lastValidBlockHeight,
+    }).add(
       SystemProgram.transfer({
         fromPubkey: this.treasury.publicKey,
         toPubkey,
@@ -42,9 +74,59 @@ export class Web3SolanaTransferClient implements SolanaTransferClient {
       }),
     );
 
-    return sendAndConfirmTransaction(this.connection, tx, [this.treasury], {
-      commitment: this.commitment,
+    await tx.sign(this.treasury);
+    const signatureBytes = tx.signature;
+    if (!signatureBytes) {
+      throw new Error("Signed transfer transaction is missing fee-payer signature");
+    }
+
+    return {
+      signature: encodeBase58(signatureBytes),
+      rawTransaction: await tx.serialize(),
+      blockhash,
+      lastValidBlockHeight,
+    };
+  }
+
+  async sendSignedTransfer(prepared: PreparedTransfer): Promise<string> {
+    const sentSignature = await this.connection.sendRawTransaction(prepared.rawTransaction, {
       preflightCommitment: this.commitment,
     });
+
+    const confirmation = await this.connection.confirmTransaction(
+      {
+        signature: sentSignature,
+        blockhash: prepared.blockhash as Blockhash,
+        lastValidBlockHeight: prepared.lastValidBlockHeight,
+        abortSignal: AbortSignal.timeout(this.rpcTimeoutMs),
+      },
+      this.commitment,
+    );
+
+    if (confirmation.value.err !== null) {
+      throw new Error(`Transfer transaction failed onchain: ${JSON.stringify(confirmation.value.err)}`);
+    }
+
+    return sentSignature;
+  }
+
+  async getSignatureStatus(signature: string): Promise<OnchainSignatureState> {
+    const response = await this.connection.getSignatureStatuses([signature], {
+      searchTransactionHistory: true,
+    });
+    const status = response.value[0];
+    if (!status) {
+      return "unknown";
+    }
+    if (status.err !== null) {
+      return "failed";
+    }
+    if (
+      status.confirmationStatus === "confirmed" ||
+      status.confirmationStatus === "finalized"
+    ) {
+      return "confirmed";
+    }
+    return "unknown";
   }
 }

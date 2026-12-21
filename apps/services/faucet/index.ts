@@ -9,31 +9,62 @@ export {
 } from "./alerts.js";
 export {
   DEFAULT_ALERT_COOLDOWN_SEC,
+  DEFAULT_CLIENT_IP_SOURCE,
   DEFAULT_CORS_ORIGINS,
   DEFAULT_FAUCET_AMOUNT_LAMPORTS,
   DEFAULT_FAUCET_HOST,
   DEFAULT_FAUCET_PORT,
   DEFAULT_FEE_BUFFER_LAMPORTS,
+  DEFAULT_GLOBAL_LIMIT,
+  DEFAULT_HEALTH_CACHE_TTL_MS,
   DEFAULT_IP_LIMIT,
+  DEFAULT_LOCK_MAX_QUEUE_PER_KEY,
+  DEFAULT_LOCK_MAX_TOTAL_QUEUE,
   DEFAULT_LOW_BALANCE_LAMPORTS,
   DEFAULT_PUBKEY_LIMIT,
   DEFAULT_RATE_LIMIT_WINDOW_SEC,
+  DEFAULT_RPC_TIMEOUT_MS,
+  DEFAULT_STORE_TIMEOUT_MS,
+  SOLANA_SYSTEM_ACCOUNT_RENT_EXEMPT_MINIMUM_LAMPORTS,
   loadConfig,
   loadTreasuryKeypair,
+  parseClientIpSource,
+  type ClientIpSource,
   type FaucetPolicyConfig,
   type FaucetServerConfig,
 } from "./config.js";
-export { hashIp, normalizeIp, parseCanonicalPubkey } from "./crypto.js";
-export { createFaucetServer, type FaucetHttpOptions } from "./http.js";
+export { encodeBase58, hashIp, normalizeIp, parseCanonicalPubkey } from "./crypto.js";
+export {
+  DEFAULT_SERVER_HEADERS_TIMEOUT_MS,
+  DEFAULT_SERVER_KEEP_ALIVE_TIMEOUT_MS,
+  DEFAULT_SERVER_MAX_CONNECTIONS,
+  DEFAULT_SERVER_REQUEST_TIMEOUT_MS,
+  MAX_BODY_BYTES,
+  createFaucetServer,
+  extractClientIp,
+  type FaucetHttpOptions,
+} from "./http.js";
 export {
   FaucetService,
+  KeyedLock,
+  LockQueueFullError,
   type FaucetRequestResult,
   type FaucetServiceDeps,
   type HealthResult,
 } from "./service.js";
-export { Web3SolanaTransferClient, type SolanaTransferClient } from "./solana.js";
 export {
+  Web3SolanaTransferClient,
+  type OnchainSignatureState,
+  type PreparedTransfer,
+  type SolanaTransferClient,
+} from "./solana.js";
+export {
+  QUOTA_COUNTING_OR_FILTER,
+  QUOTA_FREEING_FAIL_REASONS,
   SupabaseFaucetStore,
+  createTimeoutFetch,
+  doesRowCountTowardQuota,
+  type AttachPendingSignatureInput,
   type FaucetLogStatus,
   type FaucetStore,
   type InsertPendingInput,
@@ -42,4 +73,5 @@ export {
   type MarkFailedInput,
   type RecentClaimsQuery,
   type RecentClaimsResult,
+  type SupabaseFaucetStoreOptions,
 } from "./store.js";
