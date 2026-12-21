@@ -38,10 +38,13 @@ export interface WallTileInstance {
   readonly z: number;
 }
 
+export type BeltDirection = "left" | "right";
+
 export interface BeltPosition {
   readonly x: number;
   readonly y: number;
-  /** Normalized `[0, 1]` ride progress along `startPx -> endPx`. */
+  readonly direction: BeltDirection;
+  /** Normalized `[0, 1]` ride progress from `spawnPx` to the target end (`startPx` or `endPx`). */
   readonly progress: number;
   /** True while the item is actively riding on the belt (`0 <= progress < 1`). */
   readonly active: boolean;
@@ -51,10 +54,22 @@ export interface ScheduledBeltItem {
   readonly id: string;
   readonly spawnIndex: number;
   readonly spawnTimeMs: number;
+  readonly direction: BeltDirection;
   readonly speciesId: SpeciesId;
   readonly rarityId: RarityId;
   readonly price: number;
   readonly position: BeltPosition;
+}
+
+export const BELT_DROP_DURATION_MS = 300;
+export const BELT_DROP_HEIGHT_UNITS = 1.55;
+export const BELT_EXIT_TUCK_START_PROGRESS = 0.93;
+
+export interface BeltCreatureMotion {
+  readonly offsetY: number;
+  readonly scaleX: number;
+  readonly scaleY: number;
+  readonly tagOpacity: number;
 }
 
 export interface BarcodeBar {
@@ -167,32 +182,126 @@ export function extractWallInstances(
 }
 
 /**
- * Computes a conveyor item's 2D world pixel position at `nowMs`, given when it spawned.
+ * Resolves centre-out belt travel direction from a spawn index:
+ * even indices ride right (`spawnPx -> endPx`), odd indices ride left (`spawnPx -> startPx`).
  */
-export function computeBeltPositionAtTime(
+export function resolveBeltDirection(spawnIndex: number): BeltDirection {
+  const truncated = Math.trunc(spawnIndex);
+  return ((truncated % 2) + 2) % 2 === 0 ? "right" : "left";
+}
+
+/**
+ * Computes a conveyor item's 2D world pixel position after `elapsedMs` riding
+ * from `belt.spawnPx` toward `belt.endPx` (`"right"`) or `belt.startPx` (`"left"`)
+ * at constant speed `belt.lengthPx / rideDurationMs`.
+ */
+export function beltPosition(
   belt: ArenaBelt,
-  spawnTimeMs: number,
-  nowMs: number,
+  direction: BeltDirection,
+  elapsedMs: number,
   rideDurationMs: number = CONVEYOR_RIDE_DURATION_MS,
 ): BeltPosition {
-  if (rideDurationMs <= 0) {
+  const targetPx = direction === "right" ? belt.endPx : belt.startPx;
+  const dx = targetPx.x - belt.spawnPx.x;
+  const dy = targetPx.y - belt.spawnPx.y;
+  const segmentLengthPx = Math.hypot(dx, dy);
+
+  if (rideDurationMs <= 0 || belt.lengthPx <= 0 || segmentLengthPx <= 0) {
     return {
-      x: belt.endPx.x,
-      y: belt.endPx.y,
+      x: targetPx.x,
+      y: targetPx.y,
+      direction,
       progress: 1,
       active: false,
     };
   }
 
-  const rawProgress = (nowMs - spawnTimeMs) / rideDurationMs;
+  const halfRideDurationMs = (segmentLengthPx * rideDurationMs) / belt.lengthPx;
+  const rawProgress = elapsedMs / halfRideDurationMs;
   const active = rawProgress >= 0 && rawProgress < 1;
   const clamped = Math.min(1, Math.max(0, rawProgress));
 
   return {
-    x: belt.startPx.x + (belt.endPx.x - belt.startPx.x) * clamped,
-    y: belt.startPx.y + (belt.endPx.y - belt.startPx.y) * clamped,
+    x: belt.spawnPx.x + dx * clamped,
+    y: belt.spawnPx.y + dy * clamped,
+    direction,
     progress: rawProgress,
     active,
+  };
+}
+
+/**
+ * Computes a conveyor item's 2D world pixel position at `nowMs`, given when it spawned
+ * and which half of the centre-out belt it rides.
+ */
+export function computeBeltPositionAtTime(
+  belt: ArenaBelt,
+  spawnTimeMs: number,
+  nowMs: number,
+  direction: BeltDirection = "right",
+  rideDurationMs: number = CONVEYOR_RIDE_DURATION_MS,
+): BeltPosition {
+  return beltPosition(belt, direction, nowMs - spawnTimeMs, rideDurationMs);
+}
+
+/**
+ * Computes spawn drop-and-settle (~300 ms; none under `prefers-reduced-motion`)
+ * and smooth chute-entry tuck at both belt ends.
+ */
+export function computeBeltCreatureMotion(
+  ageMs: number,
+  progress: number,
+  reducedMotion: boolean,
+): BeltCreatureMotion {
+  let offsetY = 0;
+  let scaleX = 1;
+  let scaleY = 1;
+  let tagOpacity = 1;
+
+  if (!reducedMotion && ageMs >= 0 && ageMs < BELT_DROP_DURATION_MS) {
+    const t = ageMs / BELT_DROP_DURATION_MS;
+    const impactT = 0.62;
+    if (t < impactT) {
+      const u = t / impactT;
+      offsetY = BELT_DROP_HEIGHT_UNITS * (1 - u * u);
+      const emerge = Math.min(1, u / 0.25);
+      const emergeScale = 0.68 + 0.32 * emerge;
+      scaleX = emergeScale * (0.94 - 0.04 * u);
+      scaleY = emergeScale * (1.06 + 0.05 * u);
+      tagOpacity = emerge;
+    } else {
+      const v = (t - impactT) / (1 - impactT);
+      const squash = Math.sin(v * Math.PI) * (1 - v * 0.35);
+      scaleX = 1 + 0.16 * squash;
+      scaleY = 1 - 0.15 * squash;
+    }
+  }
+
+  if (progress > BELT_EXIT_TUCK_START_PROGRESS) {
+    const exitU = Math.min(
+      1,
+      (progress - BELT_EXIT_TUCK_START_PROGRESS) / (1 - BELT_EXIT_TUCK_START_PROGRESS),
+    );
+    const tuck = exitU * exitU;
+    if (reducedMotion) {
+      const shrink = exitU > 0.5 ? 1 - 0.45 * ((exitU - 0.5) / 0.5) : 1;
+      scaleX *= shrink;
+      scaleY *= shrink;
+      tagOpacity *= 1 - exitU;
+    } else {
+      const shrink = 1 - 0.62 * tuck;
+      scaleX *= shrink;
+      scaleY *= shrink;
+      offsetY -= 0.06 * tuck;
+      tagOpacity *= 1 - exitU;
+    }
+  }
+
+  return {
+    offsetY,
+    scaleX,
+    scaleY,
+    tagOpacity: Math.max(0, Math.min(1, tagOpacity)),
   };
 }
 
@@ -205,8 +314,8 @@ function resolveBeltSpecies(spawnIndex: number): SpeciesId {
 }
 
 function resolveBeltRarity(spawnIndex: number): RarityId {
-  // Every 5th spawn (including spawnIndex = -2 at t = 0) is Legendary so the belt always
-  // showcases one gold-beamed legendary specimen alongside common/rare/epic freight.
+  // Every 5th spawn (including spawnIndex = -2 at t = 0) is Legendary so the belt
+  // showcases gold-beamed legendary specimens alongside common/rare/epic freight.
   const mod = ((spawnIndex % 5) + 5) % 5;
   if (mod === 3) return 3; // legendary
   if (mod === 1) return 2; // epic
@@ -215,9 +324,10 @@ function resolveBeltRarity(spawnIndex: number): RarityId {
 }
 
 /**
- * Computes the deterministic set of active creatures currently riding the belt at `nowMs`.
- * Pre-seeds negative spawn indices so the belt starts full at `t = 0`, spawns a new item
- * every `spawnIntervalMs`, rides over `rideDurationMs`, and never exceeds `maxVisibleItems`.
+ * Computes the deterministic set of active creatures currently riding the centre-out belt
+ * at `nowMs`. Pre-seeds negative spawn indices so the belt starts populated at `t = 0`,
+ * alternates right (even) and left (odd) from `belt.spawnPx`, travels at constant speed
+ * `belt.lengthPx / rideDurationMs`, and never exceeds `maxVisibleItems`.
  */
 export function computeBeltScheduleAtTime(
   belt: ArenaBelt,
@@ -226,17 +336,25 @@ export function computeBeltScheduleAtTime(
   rideDurationMs: number = CONVEYOR_RIDE_DURATION_MS,
   maxVisibleItems: number = CONVEYOR_MAX_VISIBLE_ITEMS,
 ): ScheduledBeltItem[] {
-  if (spawnIntervalMs <= 0 || rideDurationMs <= 0 || maxVisibleItems <= 0) {
+  if (spawnIntervalMs <= 0 || rideDurationMs <= 0 || maxVisibleItems <= 0 || belt.lengthPx <= 0) {
+    return [];
+  }
+
+  const leftLen = Math.hypot(belt.startPx.x - belt.spawnPx.x, belt.startPx.y - belt.spawnPx.y);
+  const rightLen = Math.hypot(belt.endPx.x - belt.spawnPx.x, belt.endPx.y - belt.spawnPx.y);
+  const maxHalfRideDurationMs = (Math.max(leftLen, rightLen) * rideDurationMs) / belt.lengthPx;
+  if (maxHalfRideDurationMs <= 0) {
     return [];
   }
 
   const latestSpawnIdx = Math.floor(nowMs / spawnIntervalMs);
-  const earliestSpawnIdx = Math.floor((nowMs - rideDurationMs) / spawnIntervalMs) + 1;
+  const earliestSpawnIdx = Math.floor((nowMs - maxHalfRideDurationMs) / spawnIntervalMs);
   const items: ScheduledBeltItem[] = [];
 
   for (let k = latestSpawnIdx; k >= earliestSpawnIdx && items.length < maxVisibleItems; k -= 1) {
     const spawnTimeMs = k * spawnIntervalMs;
-    const position = computeBeltPositionAtTime(belt, spawnTimeMs, nowMs, rideDurationMs);
+    const direction = resolveBeltDirection(k);
+    const position = computeBeltPositionAtTime(belt, spawnTimeMs, nowMs, direction, rideDurationMs);
     if (!position.active) continue;
 
     const speciesId = resolveBeltSpecies(k);
@@ -245,6 +363,7 @@ export function computeBeltScheduleAtTime(
       id: `belt-${k}-${speciesId}-${rarityId}`,
       spawnIndex: k,
       spawnTimeMs,
+      direction,
       speciesId,
       rarityId,
       price: calcCreaturePrice(speciesId, rarityId),
@@ -252,7 +371,7 @@ export function computeBeltScheduleAtTime(
     });
   }
 
-  // Return oldest-first (rightmost on belt -> leftmost) for stable DOM order
+  // Return oldest-first (spawnIndex ascending) for stable DOM order
   items.reverse();
   return items;
 }

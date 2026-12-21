@@ -277,10 +277,14 @@ export function createHazardStripeTexture(anisotropy = 4): THREE.CanvasTexture {
 }
 
 /**
- * Generates the dark ribbed conveyor belt surface with small, subtle painted chevrons
- * pointing left-to-right (+U). Offset U negatively each frame to scroll left->right.
+ * Generates the dark ribbed conveyor belt surface with subtle stenciled chevrons
+ * pointing along `+U`. On the centre-out belt, each half orients `+U` outward
+ * from the spawn hatch and decrements `offset.x` to scroll away from the centre.
  */
-export function createBeltSurfaceTexture(anisotropy = 4): THREE.CanvasTexture {
+export function createBeltSurfaceTexture(
+  anisotropy = 4,
+  repeatX = 18,
+): THREE.CanvasTexture {
   const w = 128;
   const h = 128;
   const [canvas, ctx] = makeCanvas(w, h);
@@ -289,33 +293,32 @@ export function createBeltSurfaceTexture(anisotropy = 4): THREE.CanvasTexture {
   ctx.fillStyle = "#1E1D31";
   ctx.fillRect(0, 0, w, h);
 
-  // Edge wear runners
+  // Edge wear runners (symmetric top and bottom so rotated halves mirror seamlessly)
   ctx.fillStyle = "#26253D";
   ctx.fillRect(0, 0, w, 10);
   ctx.fillRect(0, h - 10, w, 10);
 
-  // Cross-belt rubber ribs/slats (4 per tile repeat)
-  for (let x = 0; x < w; x += 32) {
+  // Cross-belt rubber ribs/slats (4 per tile repeat, inset from x=0/w to avoid wrap seams)
+  for (let x = 14; x < w; x += 32) {
     ctx.fillStyle = "rgba(12, 11, 24, 0.55)";
     ctx.fillRect(x, 10, 4, h - 20);
     ctx.fillStyle = "rgba(120, 116, 158, 0.12)";
     ctx.fillRect(x + 4, 10, 2, h - 20);
   }
 
-  // Small, subtle stenciled chevron painted on the belt (not a glowing arrow)
-  ctx.strokeStyle = "rgba(218, 168, 92, 0.34)";
-  ctx.lineWidth = 4.5;
+  // Subtle stenciled chevron centered cleanly between slats (matte paint, not a glowing arrow)
+  ctx.strokeStyle = "rgba(218, 168, 92, 0.44)";
+  ctx.lineWidth = 5;
   ctx.lineCap = "butt";
   ctx.lineJoin = "miter";
   ctx.beginPath();
-  ctx.moveTo(54, 46);
+  ctx.moveTo(56, 44);
   ctx.lineTo(74, h / 2);
-  ctx.lineTo(54, h - 46);
+  ctx.lineTo(56, h - 44);
   ctx.stroke();
 
   const tex = finalizeTexture(canvas, { repeat: true, srgb: true, anisotropy });
-  // Belt is 36 units long -> 18 repeats (1 subtle chevron every 2 tiles)
-  tex.repeat.set(18, 1);
+  tex.repeat.set(repeatX, 1);
   return tex;
 }
 
