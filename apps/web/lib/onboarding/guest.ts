@@ -7,12 +7,14 @@ import {
   ensureSession,
   fetchConfig,
   fetchRoom,
+  findRoomPda,
+  getRoomStateName,
+  isSeatOccupied,
   loadSession,
   sendAndConfirm,
   type GameSession,
   type SessionStorage,
 } from "sdk";
-import { GAME_CONFIG } from "shared";
 import { Keypair, type PublicKey } from "@solana/web3.js";
 
 /** Steps shown in the guest progress UI, in order. */
@@ -47,6 +49,8 @@ export const GUEST_COSTS = {
   /** Delegating one seat: its player and its base. */
   delegateSeat: 6_570_000,
   delegateRoom: 2_980_000,
+  /** Taking a seat in a room that already exists. */
+  joinRoom: 2_610_000,
   /** The burner must stay rent-exempt, plus a few signatures. */
   reserve: 400_000,
 } as const;
@@ -62,6 +66,12 @@ export function requiredGuestLamports(maxPlayers: number, hasSession: boolean): 
   );
 }
 
+/**
+ * Seats in a guest room. One faucet drip pays for five and leaves enough to cash out a creature;
+ * a sixth seat would use that up.
+ */
+export const GUEST_ROOM_SEATS = 5;
+
 /** Devnet ER slot duration (S-SP1); a room stores it to convert durations into slots. */
 export const DEVNET_ER_MS_PER_SLOT = 10;
 
@@ -73,7 +83,7 @@ export interface GuestOnboardingOptions {
   storage?: SessionStorage;
   fetchImpl?: typeof fetch;
   msPerSlot?: number;
-  /** Seats in the room, default 6. The guest pays the delegation of every seat. */
+  /** Seats in the room, default `GUEST_ROOM_SEATS`. The guest pays the delegation of every seat. */
   maxPlayers?: number;
   /** Seat the guest takes. Bots fill the others. */
   baseIdx?: number;
@@ -212,7 +222,7 @@ async function createGuestRoom(
     const create = buildCreateRoomIx({
       creator: burner.publicKey,
       roomId,
-      maxPlayers: options.maxPlayers ?? GAME_CONFIG.session.maxPlayers,
+      maxPlayers: options.maxPlayers ?? GUEST_ROOM_SEATS,
       fillWithBots: true,
       msPerSlot: options.msPerSlot ?? DEVNET_ER_MS_PER_SLOT,
     });
@@ -249,6 +259,90 @@ async function createGuestRoom(
 export async function startGuestSession(
   options: GuestOnboardingOptions,
 ): Promise<GuestOnboardingResult> {
+  const { burner, session } = await openGuestWallet(options, (hasSession) =>
+    requiredGuestLamports(options.maxPlayers ?? GUEST_ROOM_SEATS, hasSession),
+  );
+
+  options.onProgress?.({ step: "room", label: GUEST_STEP_LABELS.room });
+  let opened: { roomId: bigint; room: PublicKey };
+  try {
+    opened = await createGuestRoom(burner, options);
+  } catch (err) {
+    if (err instanceof GuestOnboardingError) throw err;
+    throw new GuestOnboardingError("room", "Could not open a room", err);
+  }
+
+  options.onProgress?.({ step: "done", label: GUEST_STEP_LABELS.done });
+  return { burner, session, ...opened };
+}
+
+/**
+ * Seats the guest in an existing lobby, on the first free base. A guest who already sits there gets
+ * their seat back, so this is also how a reloaded page returns to its round.
+ */
+export async function joinGuestRoom(
+  roomId: bigint,
+  options: GuestOnboardingOptions,
+): Promise<GuestOnboardingResult> {
+  const [room] = findRoomPda(roomId);
+  const readRoom = async () => {
+    const state = await options.connections.withL1Fallback((conn) => fetchRoom(conn, room));
+    if (!state) throw new GuestOnboardingError("room", `Room ${roomId} does not exist`);
+    return state;
+  };
+  const seatedKey = loadOrCreateBurner(options.storage ?? browserStorage()).publicKey;
+  let state = await readRoom();
+  const isSeated = () => state.players.some((key) => key.equals(seatedKey));
+  const isOpen = () =>
+    state.delegatedPlayers === 0 &&
+    getRoomStateName(state.state) === "lobby" &&
+    state.players.filter(isSeatOccupied).length < state.maxPlayers;
+  if (!isSeated() && !isOpen()) {
+    throw new GuestOnboardingError("room", "This round has already started or is full");
+  }
+
+  const { burner, session } = await openGuestWallet(options, (hasSession) =>
+    isSeated() && hasSession
+      ? 0
+      : (isSeated() ? 0 : GUEST_COSTS.joinRoom) +
+        (hasSession ? 0 : GUEST_COSTS.sessionToken + GUEST_COSTS.sessionTopUp) +
+        GUEST_COSTS.reserve,
+  );
+  options.onProgress?.({ step: "room", label: "Taking a seat" });
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    state = await readRoom();
+    if (isSeated()) {
+      options.onProgress?.({ step: "done", label: GUEST_STEP_LABELS.done });
+      return { burner, session, roomId, room };
+    }
+    if (!isOpen()) break;
+    const baseIdx = state.players.findIndex((key) => !isSeatOccupied(key));
+    try {
+      await sendAndConfirm({
+        connections: options.connections,
+        layer: "l1",
+        signer: createKeypairSigner(burner),
+        instructions: [buildJoinRoomIx({ authority: burner.publicKey, room, baseIdx })],
+      });
+    } catch (err) {
+      // Somebody else can take the same base first. Read the room again and pick another.
+      lastError = err;
+    }
+  }
+  state = await readRoom();
+  if (!isSeated()) {
+    throw new GuestOnboardingError("room", "Could not take a seat in this room", lastError);
+  }
+  options.onProgress?.({ step: "done", label: GUEST_STEP_LABELS.done });
+  return { burner, session, roomId, room };
+}
+
+/** The part every guest needs first: a burner, enough devnet SOL and a session key. */
+async function openGuestWallet(
+  options: GuestOnboardingOptions,
+  requiredLamports: (hasSession: boolean) => number,
+): Promise<{ burner: Keypair; session: GameSession }> {
   const report = (step: GuestStep) =>
     options.onProgress?.({ step, label: GUEST_STEP_LABELS[step] });
   const storage = options.storage ?? browserStorage();
@@ -262,11 +356,7 @@ export async function startGuestSession(
     const hasSession =
       stored !== null &&
       stored.validUntil - Date.now() / 1000 >= DEFAULT_MIN_SESSION_REMAINING_SECONDS;
-    const required = requiredGuestLamports(
-      options.maxPlayers ?? GAME_CONFIG.session.maxPlayers,
-      hasSession,
-    );
-    await ensureFunded(burner.publicKey, required, options);
+    await ensureFunded(burner.publicKey, requiredLamports(hasSession), options);
   } catch (err) {
     if (err instanceof GuestOnboardingError) throw err;
     throw new GuestOnboardingError("funding", "Could not reach the faucet or RPC", err);
@@ -284,16 +374,5 @@ export async function startGuestSession(
   } catch (err) {
     throw new GuestOnboardingError("session", "Could not open a game session", err);
   }
-
-  report("room");
-  let opened: { roomId: bigint; room: PublicKey };
-  try {
-    opened = await createGuestRoom(burner, options);
-  } catch (err) {
-    if (err instanceof GuestOnboardingError) throw err;
-    throw new GuestOnboardingError("room", "Could not open a room", err);
-  }
-
-  report("done");
-  return { burner, session, ...opened };
+  return { burner, session };
 }
