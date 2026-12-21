@@ -1,0 +1,250 @@
+{
+  "$schema": "./game-config.schema.json",
+  "version": 1,
+  "timing": {
+    "erSlotTimeMs": 50,
+    "crankIntervalMs": 1000
+  },
+  "session": {
+    "minPlayers": 4,
+    "maxPlayers": 6,
+    "roundDurationMs": 300000,
+    "netWorthIncludesCarried": true
+  },
+  "map": {
+    "worldWidthPx": 1920,
+    "worldHeightPx": 1280,
+    "tileSizePx": 32,
+    "gridWidthTiles": 60,
+    "gridHeightTiles": 40,
+    "baseSlotCount": 6,
+    "baseTopCount": 3,
+    "baseBottomCount": 3,
+    "baseWidthTiles": 8,
+    "baseHeightTiles": 6,
+    "baseWallThicknessTiles": 1,
+    "doorWidthTiles": 2,
+    "pedestalsPerBase": 6
+  },
+  "movement": {
+    "baseSpeedPxPerSec": 200,
+    "carryingSpeedPxPerSec": 120,
+    "carryingSpeedRatio": 0.6,
+    "clientSendRateHz": 10,
+    "clientSendIntervalMs": 100,
+    "maxStepPx": 32
+  },
+  "conveyor": {
+    "spawnIntervalMs": 4000,
+    "rideDurationMs": 12000,
+    "maxVisibleItems": 3
+  },
+  "economy": {
+    "cashUnit": "whole",
+    "cashScale": 1000,
+    "startingCash": 100,
+    "incomeSettleIntervalMs": 1000,
+    "bankValueRatePct": 50,
+    "mutationAffectsBuyPrice": false,
+    "carriedEarnsIncome": false
+  },
+  "rarities": [
+    {
+      "id": 0,
+      "key": "common",
+      "name": "Common",
+      "chancePct": 60,
+      "priceMultiplier": 1,
+      "incomeMultiplier": 1,
+      "visual": "plain"
+    },
+    {
+      "id": 1,
+      "key": "rare",
+      "name": "Rare",
+      "chancePct": 25,
+      "priceMultiplier": 3,
+      "incomeMultiplier": 3,
+      "visual": "blue glow"
+    },
+    {
+      "id": 2,
+      "key": "epic",
+      "name": "Epic",
+      "chancePct": 12,
+      "priceMultiplier": 8,
+      "incomeMultiplier": 8,
+      "visual": "purple glow + particles"
+    },
+    {
+      "id": 3,
+      "key": "legendary",
+      "name": "Legendary",
+      "chancePct": 3,
+      "priceMultiplier": 25,
+      "incomeMultiplier": 25,
+      "visual": "gold beam, screen-wide announcement"
+    }
+  ],
+  "mutations": [
+    {
+      "id": 0,
+      "key": "none",
+      "name": "None",
+      "chancePct": 85,
+      "incomeMultiplier": 1,
+      "visual": null
+    },
+    {
+      "id": 1,
+      "key": "gold",
+      "name": "Gold",
+      "chancePct": 10,
+      "incomeMultiplier": 2,
+      "visual": "gold tint"
+    },
+    {
+      "id": 2,
+      "key": "diamond",
+      "name": "Diamond",
+      "chancePct": 4,
+      "incomeMultiplier": 5,
+      "visual": "crystalline shader"
+    },
+    {
+      "id": 3,
+      "key": "rainbow",
+      "name": "Rainbow",
+      "chancePct": 1,
+      "incomeMultiplier": 10,
+      "visual": "hue-cycling shader"
+    }
+  ],
+  "species": [
+    {
+      "id": 0,
+      "key": "pebblehog",
+      "name": "Pebblehog",
+      "basePrice": 20,
+      "baseIncomePerSec": 1,
+      "spawnWeight": 18
+    },
+    {
+      "id": 1,
+      "key": "toastrat",
+      "name": "Toastrat",
+      "basePrice": 30,
+      "baseIncomePerSec": 1.5,
+      "spawnWeight": 16
+    },
+    {
+      "id": 2,
+      "key": "mopsy",
+      "name": "Mopsy",
+      "basePrice": 45,
+      "baseIncomePerSec": 2,
+      "spawnWeight": 14
+    },
+    {
+      "id": 3,
+      "key": "snorklet",
+      "name": "Snorklet",
+      "basePrice": 60,
+      "baseIncomePerSec": 3,
+      "spawnWeight": 12
+    },
+    {
+      "id": 4,
+      "key": "cactopus",
+      "name": "Cactopus",
+      "basePrice": 80,
+      "baseIncomePerSec": 4,
+      "spawnWeight": 10
+    },
+    {
+      "id": 5,
+      "key": "wobblin",
+      "name": "Wobblin",
+      "basePrice": 110,
+      "baseIncomePerSec": 5,
+      "spawnWeight": 8
+    },
+    {
+      "id": 6,
+      "key": "couchbear",
+      "name": "Couchbear",
+      "basePrice": 150,
+      "baseIncomePerSec": 7,
+      "spawnWeight": 7
+    },
+    {
+      "id": 7,
+      "key": "glimp",
+      "name": "Glimp",
+      "basePrice": 200,
+      "baseIncomePerSec": 9,
+      "spawnWeight": 5
+    },
+    {
+      "id": 8,
+      "key": "bananaut",
+      "name": "Bananaut",
+      "basePrice": 260,
+      "baseIncomePerSec": 12,
+      "spawnWeight": 4
+    },
+    {
+      "id": 9,
+      "key": "frogsworth",
+      "name": "Frogsworth",
+      "basePrice": 340,
+      "baseIncomePerSec": 15,
+      "spawnWeight": 3
+    },
+    {
+      "id": 10,
+      "key": "sprinkle_shark",
+      "name": "Sprinkle Shark",
+      "basePrice": 450,
+      "baseIncomePerSec": 20,
+      "spawnWeight": 2
+    },
+    {
+      "id": 11,
+      "key": "quackazoid",
+      "name": "Quackazoid",
+      "basePrice": 600,
+      "baseIncomePerSec": 28,
+      "spawnWeight": 1
+    }
+  ],
+  "stealing": {
+    "tagRangePx": 40,
+    "tagStunDurationMs": 1500,
+    "maxCarriedCreatures": 1,
+    "onlyOriginalOwnerCanTag": true
+  },
+  "doorLock": {
+    "durationMs": 45000,
+    "rechargeMs": 60000,
+    "expelsIntruders": false,
+    "remoteActivation": true
+  },
+  "insurance": {
+    "cost": 50,
+    "durationMs": 60000,
+    "pedestalsPerPurchase": 1,
+    "payoutBankValuePct": 100
+  },
+  "bots": {
+    "fillEmptySeatsWithinMs": 2000,
+    "firstHumanRaidWithinMs": 90000,
+    "difficulties": ["easy", "normal", "hard"],
+    "defaultDifficulty": "normal"
+  },
+  "feedback": {
+    "tagFreezeFrameMs": 80,
+    "lockCountdownThresholdMs": 10000,
+    "incomeParticleIntervalMs": 1000
+  }
+}
