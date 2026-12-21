@@ -1,0 +1,269 @@
+# Snatchers TypeScript SDK (`sdk`)
+
+Typed TypeScript SDK for the Snatchers Anchor program (`DksrHYcu5MKkbMowXK4XRD5ZWLgSiEBTR2rnTnS9VQry`) on Solana L1 and MagicBlock Ephemeral Rollups (ER).
+
+Built for both the browser game client (`apps/web`) and the Node bot runner (`apps/bots`), with a generic `TransactionSigner` interface so wallet adapters, keypairs, and future session keys plug into the same senders.
+
+## Features
+
+- **Self-contained IDL & types**: bundles `snatchers.json` and `Snatchers` types in `src/idl/`.
+- **PDA helpers**: `findConfigPda`, `findRoomPda`, `findPlayerPda`, `findBasePda`, plus delegation and undelegation PDAs.
+- **Typed account decoders & fetchers**: `decodeConfig`, `decodeRoom`, `decodePlayerState`, `decodeBase`, `fetchConfig`, `fetchRoom`, `fetchPlayerState`, `fetchBase`, `fetchRoomSnapshot`.
+- **Instruction builders** for every IDL instruction a client can send (`init_config`, `create_room`, `join_room`, `delegate_player`, `delegate_base`, `delegate_room`, `start_round`, `schedule_crank`, `crank_tick`, `move_player`, `end_round`, `add_bot_authority`, `remove_bot_authority`, `assign_bot`, `settle_round`, `abort_room`, `finalize_room`, `process_undelegation`).
+- **`ConnectionManager`**: manages L1 RPC, ER RPC + ER WebSocket, and ordered RPC fallback lists (defaults: devnet L1 `https://api.devnet.solana.com`, ER `https://devnet-eu.magicblock.app` / `wss://devnet-eu.magicblock.app`).
+- **Real-time subscriptions**: `subscribeRoom(roomId, cb)` subscribes to `Room` plus every `PlayerState` and `Base` on the ER WebSocket and emits decoded snapshots.
+- **Senders & typed errors**: fire-and-forget `sendMove` (`skipPreflight: true`, auto-incrementing per-player `u64` `client_sequence`), confirmed `sendAndConfirm`, and `SnatchersProgramError` decoding all IDL error codes.
+- **Settlement batching**: `buildSettlementBatches`, `settleRound`, and `abortRoom` handle the 2-account-per-batch ER undelegation flow, L1 ownership polling, and L1 `finalize_room`.
+
+## Workspace usage
+
+Inside the monorepo, depend on `"sdk": "workspace:*"` and import directly from `"sdk"`.
+
+```ts
+import {
+  ConnectionManager,
+  SnatchersClient,
+  createKeypairSigner,
+  findRoomPda,
+  buildCreateRoomIx,
+  buildJoinRoomIx,
+  buildMovePlayerIx,
+  sendAndConfirm,
+  sendMove,
+  settleRound,
+  subscribeRoom,
+  isSnatchersError,
+} from "sdk";
+```
+
+## Signer abstraction
+
+Every sender accepts `TransactionSigner`:
+
+```ts
+export interface TransactionSigner {
+  readonly publicKey: PublicKey;
+  signTransaction<T extends Transaction | VersionedTransaction>(tx: T): Promise<T>;
+  signAllTransactions?<T extends Transaction | VersionedTransaction>(txs: T[]): Promise<T[]>;
+}
+```
+
+- In the browser, pass a wallet adapter signer (or a session-key signer once session keys land).
+- In Node / bots, wrap a `Keypair` with `createKeypairSigner(keypair)`.
+
+## Game client example (browser / Phaser)
+
+```ts
+import {
+  SnatchersClient,
+  getRoomStateName,
+  isSnatchersError,
+  type TransactionSigner,
+} from "sdk";
+
+const client = new SnatchersClient({
+  l1Endpoints: [
+    process.env.NEXT_PUBLIC_SOLANA_RPC_URL ?? "https://api.devnet.solana.com",
+    "https://rpc.magicblock.app/devnet",
+  ],
+  erEndpoints: [
+    {
+      rpcUrl: process.env.NEXT_PUBLIC_ER_RPC_URL ?? "https://devnet-eu.magicblock.app",
+      wsUrl: process.env.NEXT_PUBLIC_ER_WS_URL ?? "wss://devnet-eu.magicblock.app",
+    },
+  ],
+});
+
+// Subscribe to Room + all occupied PlayerState and Base accounts on the ER WebSocket
+const unsubscribe = client.subscribeRoom(
+  roomId,
+  (snapshot) => {
+    if (!snapshot.room) return;
+    const state = getRoomStateName(snapshot.room.state);
+    for (const [seat, player] of snapshot.players) {
+      // Sync local sequence tracker on reconnect so moves never fail with StaleMove
+      if (player.authority.equals(localAuthority)) {
+        client.moveSequences.syncFromOnchain(
+          snapshot.roomAddress,
+          player.address,
+          player.state.lastMoveSequence,
+        );
+      }
+      console.log(`seat ${seat} (${state}): (${player.state.x}, ${player.state.y})`);
+    }
+  },
+  { onError: (err) => console.error("ER subscription error:", err) },
+);
+
+// Fire-and-forget 10 Hz movement with skipPreflight + monotonic u64 client_sequence.
+// With preflight skipped, the RPC returns a signature even for a move that later fails on
+// the ER with TooFast, InWall or DoorLocked. A catch here only sees transport failures, so
+// reconcile prediction from PlayerState snapshots: when a snapshot's lastMoveSequence reaches
+// a sequence you sent, snap to its x/y if they differ from what you predicted.
+const pendingMoves = new Map<bigint, { x: number; y: number; signature: string }>();
+
+async function stepPlayer(signer: TransactionSigner, x: number, y: number) {
+  const { signature, clientSequence } = await client.sendMove(signer, {
+    room: roomId,
+    x,
+    y,
+    // When using a session key, also pass playerAuthority and sessionToken
+    // When entering an occupied rival base, pass rivalBase: findBasePda(roomAddr, rivalIdx)[0]
+  });
+  pendingMoves.set(clientSequence, { x, y, signature });
+  return clientSequence;
+}
+
+// Clean up on scene exit
+await unsubscribe();
+```
+
+## Bot runner example (Node)
+
+```ts
+import { Keypair } from "@solana/web3.js";
+import {
+  DEFAULT_DEVNET_ER_VALIDATOR,
+  SnatchersClient,
+  buildCreateRoomIx,
+  buildDelegateBaseIx,
+  buildDelegatePlayerIx,
+  buildDelegateRoomIx,
+  buildEndRoundIx,
+  buildJoinRoomIx,
+  buildScheduleCrankIx,
+  buildStartRoundIx,
+  createKeypairSigner,
+  findRoomPda,
+  getRoomStateName,
+  getSeatAccounts,
+} from "sdk";
+
+const client = new SnatchersClient();
+const botSigner = createKeypairSigner(Keypair.generate());
+
+// 1. Read Config on L1 to get nextRoomId, then create and join a room on L1
+const config = await client.fetchConfig();
+if (!config) throw new Error("Config not initialized");
+
+const roomId = BigInt(config.nextRoomId.toString(10));
+const [roomAddress] = findRoomPda(roomId);
+
+await client.sendAndConfirmL1(
+  botSigner,
+  buildCreateRoomIx({
+    creator: botSigner.publicKey,
+    roomId,
+    maxPlayers: 4,
+    fillWithBots: true,
+    msPerSlot: 50,
+  }),
+);
+
+await client.sendAndConfirmL1(
+  botSigner,
+  buildJoinRoomIx({
+    authority: botSigner.publicKey,
+    room: roomAddress,
+    baseIdx: 0,
+  }),
+);
+
+// 2. Delegate every occupied player and base, then delegate the room (all on L1)
+await client.sendAndConfirmL1(
+  botSigner,
+  buildDelegatePlayerIx({
+    creator: botSigner.publicKey,
+    room: roomAddress,
+    baseIdx: 0,
+    playerAuthority: botSigner.publicKey,
+    validator: DEFAULT_DEVNET_ER_VALIDATOR,
+  }),
+);
+await client.sendAndConfirmL1(
+  botSigner,
+  buildDelegateBaseIx({
+    creator: botSigner.publicKey,
+    room: roomAddress,
+    baseIdx: 0,
+    validator: DEFAULT_DEVNET_ER_VALIDATOR,
+  }),
+);
+// ... delegate remaining seats ...
+await client.sendAndConfirmL1(
+  botSigner,
+  buildDelegateRoomIx({
+    creator: botSigner.publicKey,
+    room: roomAddress,
+    validator: DEFAULT_DEVNET_ER_VALIDATOR,
+  }),
+);
+
+// 3. Start round on ER, move with fire-and-forget sendMove, then end & settle
+await client.sendAndConfirmEr(
+  botSigner,
+  buildStartRoundIx({ creator: botSigner.publicKey, room: roomAddress }),
+);
+// Hydra then sends crank_tick every second: income, belt, spawns and the bell.
+await client.sendAndConfirmEr(
+  botSigner,
+  buildScheduleCrankIx({ creator: botSigner.publicKey, room: roomAddress }),
+);
+
+await client.sendMove(botSigner, { room: roomAddress, x: 160, y: 120 });
+
+// The crank rings the bell at room.endSlot. If the room is still "running" a few seconds later:
+const room = await client.fetchRoom(roomAddress);
+if (room && getRoomStateName(room.state) === "running") {
+  await client.sendAndConfirmEr(
+    botSigner,
+    buildEndRoundIx({
+      payer: botSigner.publicKey,
+      room: roomAddress,
+      seatAccounts: getSeatAccounts(roomAddress, room),
+      crankScheduled: room.crankScheduled,
+    }),
+  );
+}
+
+// Batches <= 2 seat accounts per ER tx, undelegates room alone, polls L1, and calls finalize_room
+const settlement = await client.settleRound(botSigner, roomAddress);
+console.log("Finalized on L1:", settlement.finalizeSignature);
+```
+
+### Bot seats
+
+A bot wallet joins rooms created with `fillWithBots` through `assign_bot`. The `Config` admin whitelists it once:
+
+```ts
+await client.sendAndConfirmL1(adminSigner, buildAddBotAuthorityIx({ admin, authority: bot }));
+await client.sendAndConfirmL1(botSigner, buildAssignBotIx({ authority: bot, room, baseIdx: 3 }));
+```
+
+## Move ordering
+
+`sendMove` signs and submits the moves of one player in `client_sequence` order, even when the caller doesn't await them. Sequences follow the clock, so a reload or restart continues above the values sent before it. Moves share a blockhash cached for 10 s.
+
+## Example watcher script
+
+Build the SDK first, then run `examples/watch-room.ts` with `ROOM_ID` set to a numeric room ID or base58 room address:
+
+```bash
+pnpm -F sdk build
+ROOM_ID=0 node packages/sdk/examples/watch-room.ts
+```
+
+Optional environment variables:
+
+- `ER_RPC_URL` / `ER_WS_URL`: override the default devnet EU ER endpoints.
+- `L1_RPC_URL`: override the default devnet L1 RPC endpoint.
+- `WATCH_LAYER`: `"er"` (default) or `"l1"` (for watching an undelegated lobby).
+- `JOIN_BASE_IDX` + `KEYPAIR_PATH`: optionally join the room on L1 at seat `0..5` using a local keypair JSON file before watching snapshots.
+
+## Testing & building
+
+```bash
+pnpm -F sdk build
+pnpm test
+pnpm lint
+```
