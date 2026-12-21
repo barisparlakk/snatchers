@@ -600,6 +600,16 @@
   }
 }
 
+/* ---------------- Tablet compact right-column stacking (641px..899px, verified at 768x1024) ---------------- */
+
+@media (max-width: 899px) {
+  .rightSlot {
+    top: 130px;
+    right: 12px;
+    width: 196px;
+  }
+}
+
 /* ---------------- Mobile compact layout (<= 640px, verified at 375x667) ---------------- */
 
 @media (max-width: 640px) {
@@ -668,15 +678,15 @@
     font-size: var(--text-title);
   }
 
-  /* Tuck standings directly under the compact mobile minimap (same width when collapsed) */
+  /* Tuck standings cleanly under the minimap + its 44px collapse toggle */
   .rightSlot {
-    top: 94px;
-    right: 10px;
+    top: 172px;
+    right: 12px;
     width: 196px;
   }
 
   .scoreboardCollapsed {
-    width: clamp(96px, 32vw, 126px);
+    width: 158px;
     box-sizing: border-box;
   }
 
@@ -755,6 +765,19 @@
 
   .toastStolenText {
     font-size: var(--text-caption);
+  }
+}
+
+@media (max-width: 559px) {
+  .rightSlot {
+    top: 148px;
+    right: 10px;
+    width: 196px;
+  }
+
+  .scoreboardCollapsed {
+    width: clamp(98px, calc(32vw + 2px), 128px);
+    box-sizing: border-box;
   }
 }
 
