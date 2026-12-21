@@ -13,8 +13,9 @@ import {
 export const MAX_STEP_BASE_PX = MAX_STEP_PX;
 
 /**
- * Provisional carrying max single-move Euclidean step in pixels (S-SP1 §5.2: 20 px, `<= 400` sq).
- * Not yet in `game-config.json`; equals `Math.ceil(MAX_STEP_PX * CARRYING_SPEED_RATIO)`.
+ * Provisional carrying max single-move Euclidean step in pixels:
+ * `Math.ceil(MAX_STEP_PX * CARRYING_SPEED_RATIO)` (S-SP1 §5.2 measured 20 px at ratio 0.6).
+ * Not yet in `game-config.json`.
  */
 export const MAX_STEP_CARRYING_PX = Math.ceil(MAX_STEP_PX * CARRYING_SPEED_RATIO);
 
@@ -41,7 +42,8 @@ export const MAX_ROLLING_DIST_BASE_PX = Math.round(
 );
 
 /**
- * Provisional max rolling 1.0 s travel distance while carrying (S-SP1 §5.3: 144 px).
+ * Provisional max rolling 1.0 s travel distance while carrying:
+ * `Math.round(CARRYING_SPEED_PX_PER_SEC * ROLLING_DISTANCE_HEADROOM)` (S-SP1 §5.3 measured 144 px at 120 px/s).
  */
 export const MAX_ROLLING_DIST_CARRYING_PX = Math.round(
   CARRYING_SPEED_PX_PER_SEC * ROLLING_DISTANCE_HEADROOM,

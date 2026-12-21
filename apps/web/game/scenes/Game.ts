@@ -127,7 +127,7 @@ export class GameScene extends Phaser.Scene {
       this.input.keyboard?.on("keydown-K", onToggleRivalLocks);
       mockCleanup.push(() => this.input.keyboard?.off("keydown-K", onToggleRivalLocks));
 
-      // Dev-only (?mock=1): C toggles carrying state to test carry speed (120 vs 200 px/s)
+      // Dev-only (?mock=1): C toggles carrying state to test carry speed (CARRYING_SPEED_PX_PER_SEC vs BASE_SPEED_PX_PER_SEC)
       const onToggleCarrying = () => {
         this.mockCarrying = !this.mockCarrying;
         this.syncMockDataset(null);

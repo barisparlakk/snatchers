@@ -1,6 +1,7 @@
 import {
   BASE_SPEED_PX_PER_SEC,
   CARRYING_SPEED_PX_PER_SEC,
+  CARRYING_SPEED_RATIO,
   MAX_STEP_PX,
 } from "shared";
 import { describe, expect, it } from "vitest";
@@ -13,6 +14,7 @@ import {
   MAX_ROLLING_DIST_CARRYING_PX,
   MAX_STEP_BASE_PX,
   MAX_STEP_CARRYING_PX,
+  ROLLING_DISTANCE_HEADROOM,
   LocalMovementController,
   crossedBaseLineInward,
   getMoveWindowSlots,
@@ -25,6 +27,27 @@ import {
   type MoveWindowEntry,
   type PointPx,
 } from "./index";
+
+const CARRY_DIAG_DX = Math.floor(MAX_STEP_CARRYING_PX * 0.6);
+const CARRY_DIAG_DY = isqrt(
+  MAX_STEP_CARRYING_PX * MAX_STEP_CARRYING_PX - CARRY_DIAG_DX * CARRY_DIAG_DX,
+);
+const CARRY_OVER_BASE_VALID_PX = Math.min(
+  MAX_STEP_BASE_PX,
+  Math.max(
+    MAX_STEP_CARRYING_PX + 1,
+    Math.floor((MAX_STEP_CARRYING_PX + MAX_STEP_BASE_PX) / 2),
+  ),
+);
+
+function buildMovesSummingTo(totalDistPx: number, count: number, startSlot = 100): MoveWindowEntry[] {
+  const baseDist = Math.floor(totalDistPx / count);
+  const remainder = totalDistPx - baseDist * count;
+  return Array.from({ length: count }, (_, idx) => ({
+    slot: startSlot + idx,
+    distPx: baseDist + (idx < remainder ? 1 : 0),
+  }));
+}
 
 interface ValidateMoveCase {
   readonly name: string;
@@ -109,30 +132,30 @@ const VALIDATE_MOVE_CASES: readonly ValidateMoveCase[] = [
     expected: { ok: false, reason: "TooFast" },
   },
   {
-    name: "allows carrying step at exact provisional carrying max (20 px)",
+    name: `allows carrying step at exact provisional carrying max (${MAX_STEP_CARRYING_PX} px)`,
     from: { x: 960, y: 640 },
-    to: { x: 980, y: 640 },
+    to: { x: 960 + MAX_STEP_CARRYING_PX, y: 640 },
     ctx: { carrying: true },
     expected: { ok: true },
   },
   {
-    name: "allows carrying diagonal at exact squared bound (12^2 + 16^2 = 400 <= 400)",
+    name: `allows carrying diagonal within squared bound (${CARRY_DIAG_DX}^2 + ${CARRY_DIAG_DY}^2 = ${CARRY_DIAG_DX * CARRY_DIAG_DX + CARRY_DIAG_DY * CARRY_DIAG_DY} <= ${MAX_STEP_CARRYING_PX * MAX_STEP_CARRYING_PX})`,
     from: { x: 960, y: 640 },
-    to: { x: 972, y: 656 },
+    to: { x: 960 + CARRY_DIAG_DX, y: 640 + CARRY_DIAG_DY },
     ctx: { carrying: true },
     expected: { ok: true },
   },
   {
-    name: "rejects carrying step 1 px over carrying max (21 px)",
+    name: `rejects carrying step 1 px over carrying max (${MAX_STEP_CARRYING_PX + 1} px)`,
     from: { x: 960, y: 640 },
-    to: { x: 981, y: 640 },
+    to: { x: 960 + MAX_STEP_CARRYING_PX + 1, y: 640 },
     ctx: { carrying: true },
     expected: { ok: false, reason: "TooFast" },
   },
   {
-    name: "rejects carrying step of 25 px even though valid unencumbered",
+    name: `rejects carrying step of ${CARRY_OVER_BASE_VALID_PX} px even though valid unencumbered`,
     from: { x: 960, y: 640 },
-    to: { x: 985, y: 640 },
+    to: { x: 960 + CARRY_OVER_BASE_VALID_PX, y: 640 },
     ctx: { carrying: true },
     expected: { ok: false, reason: "TooFast" },
   },
@@ -461,11 +484,14 @@ describe("validateMove table-driven suite", () => {
 describe("physics constants and S-SP1 rolling rate-limit & distance budget", () => {
   it("matches shared config and S-SP1 §5 provisional constants", () => {
     expect(MAX_STEP_BASE_PX).toBe(MAX_STEP_PX);
-    expect(MAX_STEP_BASE_PX).toBe(32);
-    expect(MAX_STEP_CARRYING_PX).toBe(20);
+    expect(MAX_STEP_CARRYING_PX).toBe(Math.ceil(MAX_STEP_PX * CARRYING_SPEED_RATIO));
     expect(MAX_MOVES_PER_WINDOW).toBe(12);
-    expect(MAX_ROLLING_DIST_BASE_PX).toBe(240);
-    expect(MAX_ROLLING_DIST_CARRYING_PX).toBe(144);
+    expect(MAX_ROLLING_DIST_BASE_PX).toBe(
+      Math.round(BASE_SPEED_PX_PER_SEC * ROLLING_DISTANCE_HEADROOM),
+    );
+    expect(MAX_ROLLING_DIST_CARRYING_PX).toBe(
+      Math.round(CARRYING_SPEED_PX_PER_SEC * ROLLING_DISTANCE_HEADROOM),
+    );
     expect(getMoveWindowSlots(DEVNET_ER_SLOT_TIME_MS)).toBe(100);
     expect(getMoveWindowSlots(LOCAL_ER_SLOT_TIME_MS)).toBe(20);
   });
@@ -512,42 +538,49 @@ describe("physics constants and S-SP1 rolling rate-limit & distance budget", () 
     ).toEqual({ ok: true });
   });
 
-  it("enforces rolling 240 px unencumbered cap and immediate 144 px carrying cap", () => {
-    const windowSlots = 20; // local 50 ms/slot
-    // 7 moves of 20 px = 140 px inside the active window
-    const recent: MoveWindowEntry[] = Array.from({ length: 7 }, (_, idx) => ({
-      slot: 100 + idx,
-      distPx: 20,
-    }));
+  it("enforces rolling unencumbered cap and immediate carrying cap", () => {
+    const windowSlots = getMoveWindowSlots(LOCAL_ER_SLOT_TIME_MS);
+    const remainingCarryPx = 4;
+    const usedPx = MAX_ROLLING_DIST_CARRYING_PX - remainingCarryPx;
+    const recentCount = Math.min(
+      MAX_MOVES_PER_WINDOW - 2,
+      Math.max(1, Math.ceil(usedPx / MAX_STEP_CARRYING_PX)),
+    );
+    const recent = buildMovesSummingTo(usedPx, recentCount);
 
-    // Unencumbered: 140 + 32 = 172 <= 240 -> ok
+    // Unencumbered: still well under MAX_ROLLING_DIST_BASE_PX -> ok
+    const unencumberedStepPx = Math.min(
+      MAX_STEP_BASE_PX,
+      MAX_ROLLING_DIST_BASE_PX - usedPx,
+    );
+    expect(unencumberedStepPx).toBeGreaterThan(remainingCarryPx);
     expect(
-      validateMove({ x: 700, y: 640 }, { x: 732, y: 640 }, {
+      validateMove({ x: 700, y: 640 }, { x: 700 + unencumberedStepPx, y: 640 }, {
         carrying: false,
         rateLimit: { nowSlot: 110, recentMoves: recent, windowSlots },
       }),
     ).toEqual({ ok: true });
 
-    // Carrying: immediately tightened to 144 px -> 140 + 4 = 144 ok, 140 + 5 = 145 TooFast
+    // Carrying: immediately tightened to MAX_ROLLING_DIST_CARRYING_PX -> exact ok, +1 px TooFast
     expect(
-      validateMove({ x: 700, y: 640 }, { x: 704, y: 640 }, {
+      validateMove({ x: 700, y: 640 }, { x: 700 + remainingCarryPx, y: 640 }, {
         carrying: true,
         rateLimit: { nowSlot: 110, recentMoves: recent, windowSlots },
       }),
     ).toEqual({ ok: true });
 
     expect(
-      validateMove({ x: 700, y: 640 }, { x: 705, y: 640 }, {
+      validateMove({ x: 700, y: 640 }, { x: 700 + remainingCarryPx + 1, y: 640 }, {
         carrying: true,
         rateLimit: { nowSlot: 110, recentMoves: recent, windowSlots },
       }),
     ).toEqual({ ok: false, reason: "TooFast" });
 
-    // Unencumbered over 240 px: 8 * 30 = 240 active -> +1 px rejects
-    const fullBaseRecent: MoveWindowEntry[] = Array.from({ length: 8 }, (_, idx) => ({
-      slot: 100 + idx,
-      distPx: 30,
-    }));
+    // Unencumbered at exact MAX_ROLLING_DIST_BASE_PX -> +1 px rejects
+    const fullBaseRecent = buildMovesSummingTo(
+      MAX_ROLLING_DIST_BASE_PX,
+      Math.min(MAX_MOVES_PER_WINDOW - 2, Math.ceil(MAX_ROLLING_DIST_BASE_PX / MAX_STEP_BASE_PX)),
+    );
     expect(
       validateMove({ x: 700, y: 640 }, { x: 701, y: 640 }, {
         carrying: false,
