@@ -9,6 +9,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p faucet/tsconfig.typecheck.json --noEmit",
     "start": "node dist/index.js",
     "start:faucet": "node dist/faucet/server.js",
+    "metadata:build": "node metadata/cli.ts",
     "test": "vitest run --config faucet/vitest.config.ts"
   },
   "dependencies": {
