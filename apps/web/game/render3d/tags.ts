@@ -1,5 +1,5 @@
-import { RARITY_BY_ID, SPECIES_BY_ID, type RarityId, type SpeciesId } from "shared";
-import { DEPOT_COLORS, TAG_SPEC } from "../render/palette";
+import { RARITY_BY_ID, type RarityId, type SpeciesId } from "shared";
+import { DEPOT_COLORS } from "../render/palette";
 import { generateBarcodeFromId } from "./math";
 
 export interface ShippingTagOptions {
@@ -10,35 +10,108 @@ export interface ShippingTagOptions {
   readonly compact?: boolean;
 }
 
+export type TagKind = "belt" | "pedestal";
+
+export interface TagVisibilityCandidate {
+  readonly id: string;
+  readonly kind: TagKind;
+  readonly x: number;
+  readonly z: number;
+}
+
+export const PEDESTAL_TAG_PROXIMITY_TILES = 3;
+export const NARROW_VIEWPORT_MAX_WIDTH_PX = 480;
+export const NARROW_VIEWPORT_MAX_BELT_TAGS = 3;
+
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 /**
- * Builds a screen-space DOM element styled as Snatchers' signature shipping tag (`TAG_SPEC`):
- * notched paper card (`#F4E7C8`), punched eyelet, hanging string, `Big Shoulders` price in
- * tag ink (`#2A1E12`), optional red rubber stamp (`#A3162B`), and deterministic SVG barcode.
+ * Formats creature cash prices without currency symbols ("45", "4,800").
+ */
+export function formatTagPrice(price: number): string {
+  return Math.max(0, Math.round(price)).toLocaleString("en-US");
+}
+
+/**
+ * Returns the red rubber-stamp label for Rare (1) and above, or null for Common (0).
+ */
+export function resolveRarityStamp(rarityId: RarityId): string | null {
+  if (rarityId < 1) return null;
+  if (rarityId === 1) return "RARE";
+  if (rarityId === 2) return "EPIC";
+  return "LEGEND";
+}
+
+/**
+ * Pure tag visibility rule:
+ * - Belt tags are visible by default; on viewports <= 480 px wide, only the 3 nearest
+ *   belt tags to the local player stay visible.
+ * - Pedestal tags stay hidden unless the local player is within `pedestalRadiusTiles` (~3 tiles).
+ */
+export function computeVisibleTagIds(
+  candidates: readonly TagVisibilityCandidate[],
+  playerScenePos: { readonly x: number; readonly z: number },
+  viewportWidthPx: number,
+  pedestalRadiusTiles: number = PEDESTAL_TAG_PROXIMITY_TILES,
+): Set<string> {
+  const visible = new Set<string>();
+  const beltWithDist: Array<{ readonly id: string; readonly distSq: number }> = [];
+  const radiusSq = pedestalRadiusTiles * pedestalRadiusTiles;
+
+  for (const item of candidates) {
+    const dx = item.x - playerScenePos.x;
+    const dz = item.z - playerScenePos.z;
+    const distSq = dx * dx + dz * dz;
+
+    if (item.kind === "pedestal") {
+      if (distSq <= radiusSq) {
+        visible.add(item.id);
+      }
+    } else {
+      beltWithDist.push({ id: item.id, distSq });
+    }
+  }
+
+  if (viewportWidthPx <= NARROW_VIEWPORT_MAX_WIDTH_PX) {
+    beltWithDist.sort((a, b) => a.distSq - b.distSq || a.id.localeCompare(b.id));
+    const limit = Math.min(NARROW_VIEWPORT_MAX_BELT_TAGS, beltWithDist.length);
+    for (let i = 0; i < limit; i += 1) {
+      visible.add(beltWithDist[i].id);
+    }
+  } else {
+    for (const item of beltWithDist) {
+      visible.add(item.id);
+    }
+  }
+
+  return visible;
+}
+
+/**
+ * Builds a compact (~60% scale) screen-space DOM element styled as Snatchers'
+ * signature shipping tag: notched paper card (`#F4E7C8`), punched eyelet, hanging string,
+ * `Big Shoulders` numeric price with no "$" symbol, red rubber stamp for Rare+, and
+ * deterministic SVG barcode.
  */
 export function createShippingTagElement(opts: ShippingTagOptions): HTMLDivElement {
   const barcode = generateBarcodeFromId(opts.id);
-  const species = SPECIES_BY_ID[opts.speciesId];
   const rarity = RARITY_BY_ID[opts.rarityId];
+  const tagKind: TagKind = opts.compact || opts.id.startsWith("ped-") ? "pedestal" : "belt";
 
   const root = document.createElement("div");
   root.className = "depot-tag-root";
   root.dataset.creatureId = opts.id;
   root.dataset.rarity = rarity.key;
+  root.dataset.tagKind = tagKind;
 
   const anchor = document.createElement("div");
   anchor.className = opts.compact ? "depot-tag-wrap depot-tag-wrap--compact" : "depot-tag-wrap";
   root.appendChild(anchor);
 
-  // Hanging shipping tag card with deterministic tilt
+  // Hanging shipping tag card with deterministic subtle tilt
   const card = document.createElement("div");
   card.className = "depot-tag-card";
   card.style.setProperty("--tag-tilt", `${barcode.tiltDeg}deg`);
-  card.style.setProperty("--tag-notch", `${TAG_SPEC.notchPx}px`);
-  card.style.setProperty("--tag-radius", `${TAG_SPEC.cornerRadiusPx}px`);
-  card.style.setProperty("--tag-eyelet", `${TAG_SPEC.eyeletRadiusPx * 2}px`);
-  card.style.setProperty("--tag-barcode-h", `${TAG_SPEC.barcodeHeightPx}px`);
 
   // Punched eyelet in the notched left end
   const eyelet = document.createElement("span");
@@ -46,7 +119,6 @@ export function createShippingTagElement(opts: ShippingTagOptions): HTMLDivEleme
   eyelet.setAttribute("aria-hidden", "true");
   card.appendChild(eyelet);
 
-  // Content column
   const body = document.createElement("div");
   body.className = "depot-tag-body";
 
@@ -55,24 +127,18 @@ export function createShippingTagElement(opts: ShippingTagOptions): HTMLDivEleme
 
   const priceEl = document.createElement("span");
   priceEl.className = "depot-tag-price";
-  priceEl.textContent = `$${opts.price.toLocaleString("en-US")}`;
+  priceEl.textContent = formatTagPrice(opts.price);
   topRow.appendChild(priceEl);
 
-  if (opts.rarityId >= 2) {
+  const stampText = resolveRarityStamp(opts.rarityId);
+  if (stampText !== null) {
     const stamp = document.createElement("span");
     stamp.className = "depot-tag-stamp";
-    stamp.textContent = opts.rarityId === 3 ? "LEGEND" : "EPIC";
+    stamp.textContent = stampText;
     topRow.appendChild(stamp);
   }
 
   body.appendChild(topRow);
-
-  if (!opts.compact) {
-    const nameEl = document.createElement("div");
-    nameEl.className = "depot-tag-species";
-    nameEl.textContent = species.name;
-    body.appendChild(nameEl);
-  }
 
   // Deterministic inline SVG barcode derived from creature id
   const svg = document.createElementNS(SVG_NS, "svg");

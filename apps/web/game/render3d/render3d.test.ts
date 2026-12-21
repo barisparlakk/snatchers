@@ -21,6 +21,22 @@ import {
   worldPxToScene,
   worldRectToScene,
 } from "./math";
+import {
+  NARROW_VIEWPORT_MAX_BELT_TAGS,
+  PEDESTAL_TAG_PROXIMITY_TILES,
+  computeVisibleTagIds,
+  formatTagPrice,
+  resolveRarityStamp,
+  type TagVisibilityCandidate,
+} from "./tags";
+import {
+  CAMERA_FOV_DEG,
+  CAMERA_TILT_DEG,
+  DESKTOP_VISIBLE_WORLD_PX,
+  MOBILE_VISIBLE_WORLD_PX,
+  computeCameraFraming,
+  computeVisibleWorldWidthPx,
+} from "./world/camera";
 
 describe("render3d pure helpers", () => {
   describe("wall bitmap -> instance list", () => {
@@ -183,6 +199,108 @@ describe("render3d pure helpers", () => {
       const mobileDist = computeCameraDistance(375 / 667);
 
       expect(mobileDist).toBeGreaterThan(desktopDist * 1.35);
+    });
+
+    it("frames ~1100 world px wide at 1280x800 and ~520 world px wide at 375x667", () => {
+      const desktop = computeCameraFraming(1280, 800);
+      const desktopVisiblePx = computeVisibleWorldWidthPx(
+        desktop.distance,
+        desktop.aspect,
+        desktop.fovDeg,
+      );
+      expect(desktop.fovDeg).toBe(CAMERA_FOV_DEG);
+      expect(desktop.fovDeg).toBeGreaterThanOrEqual(35);
+      expect(desktop.fovDeg).toBeLessThanOrEqual(40);
+      expect((desktop.tiltRad * 180) / Math.PI).toBeCloseTo(CAMERA_TILT_DEG, 5);
+      expect(desktop.targetVisibleWorldPx).toBe(DESKTOP_VISIBLE_WORLD_PX);
+      expect(desktopVisiblePx).toBeCloseTo(1100, 0);
+
+      const mobile = computeCameraFraming(375, 667);
+      const mobileVisiblePx = computeVisibleWorldWidthPx(
+        mobile.distance,
+        mobile.aspect,
+        mobile.fovDeg,
+      );
+      expect(mobile.targetVisibleWorldPx).toBe(MOBILE_VISIBLE_WORLD_PX);
+      expect(mobileVisiblePx).toBeCloseTo(520, 0);
+      expect(mobile.distance).toBeGreaterThan(desktop.distance);
+
+      // Intermediate viewport scales monotonically between mobile and desktop targets
+      const tablet = computeCameraFraming(768, 1024);
+      expect(tablet.targetVisibleWorldPx).toBeGreaterThan(MOBILE_VISIBLE_WORLD_PX);
+      expect(tablet.targetVisibleWorldPx).toBeLessThan(DESKTOP_VISIBLE_WORLD_PX);
+    });
+  });
+
+  describe("shipping tag formatting & visibility rules", () => {
+    it("formats prices without currency symbols and stamps only Rare and above", () => {
+      expect(formatTagPrice(45)).toBe("45");
+      expect(formatTagPrice(4800)).toBe("4,800");
+      expect(formatTagPrice(12500)).toBe("12,500");
+      expect(formatTagPrice(45)).not.toContain("$");
+      expect(formatTagPrice(4800)).not.toContain("$");
+
+      expect(resolveRarityStamp(0)).toBeNull();
+      expect(resolveRarityStamp(1)).toBe("RARE");
+      expect(resolveRarityStamp(2)).toBe("EPIC");
+      expect(resolveRarityStamp(3)).toBe("LEGEND");
+    });
+
+    it("shows belt tags by default, gates pedestal tags to ~3 tiles, and caps narrow viewports to 3 nearest belt tags", () => {
+      const candidates: TagVisibilityCandidate[] = [
+        { id: "belt-far-left", kind: "belt", x: 14, z: 20 },
+        { id: "belt-mid-left", kind: "belt", x: 20, z: 20 },
+        { id: "belt-center", kind: "belt", x: 23, z: 20 },
+        { id: "belt-mid-right", kind: "belt", x: 26, z: 20 },
+        { id: "belt-far-right", kind: "belt", x: 35, z: 20 },
+        { id: "ped-near", kind: "pedestal", x: 23.5, z: 17.5 }, // dist = 2.0 <= 3
+        { id: "ped-edge", kind: "pedestal", x: 25, z: 16 }, // dist = 3.0 <= 3
+        { id: "ped-far", kind: "pedestal", x: 12, z: 6 }, // dist > 3
+      ];
+
+      const player = { x: 22, z: 16 };
+
+      // Desktop (1280px): all 5 belt tags visible + only pedestals within 3 tiles
+      const desktopVisible = computeVisibleTagIds(candidates, player, 1280);
+      expect(desktopVisible.has("belt-far-left")).toBe(true);
+      expect(desktopVisible.has("belt-mid-left")).toBe(true);
+      expect(desktopVisible.has("belt-center")).toBe(true);
+      expect(desktopVisible.has("belt-mid-right")).toBe(true);
+      expect(desktopVisible.has("belt-far-right")).toBe(true);
+      expect(desktopVisible.has("ped-near")).toBe(true);
+      expect(desktopVisible.has("ped-edge")).toBe(true);
+      expect(desktopVisible.has("ped-far")).toBe(false);
+
+      // Mobile (375px <= 480px): at most 3 nearest belt tags + nearby pedestals
+      const mobileVisible = computeVisibleTagIds(candidates, player, 375);
+      const visibleBeltIds = candidates
+        .filter((c) => c.kind === "belt" && mobileVisible.has(c.id))
+        .map((c) => c.id);
+      expect(visibleBeltIds).toHaveLength(NARROW_VIEWPORT_MAX_BELT_TAGS);
+      expect(mobileVisible.has("belt-center")).toBe(true); // dx=1, dz=4 -> d2=17
+      expect(mobileVisible.has("belt-mid-left")).toBe(true); // dx=-2, dz=4 -> d2=20
+      expect(mobileVisible.has("belt-mid-right")).toBe(true); // dx=4, dz=4 -> d2=32
+      expect(mobileVisible.has("belt-far-left")).toBe(false); // dx=-8, dz=4 -> d2=80
+      expect(mobileVisible.has("belt-far-right")).toBe(false); // dx=13, dz=4 -> d2=185
+
+      // Boundary check at exactly 480px vs 481px
+      expect(
+        candidates.filter((c) => c.kind === "belt" && computeVisibleTagIds(candidates, player, 480).has(c.id)),
+      ).toHaveLength(3);
+      expect(
+        candidates.filter((c) => c.kind === "belt" && computeVisibleTagIds(candidates, player, 481).has(c.id)),
+      ).toHaveLength(5);
+
+      // Moving away hides every pedestal beyond PEDESTAL_TAG_PROXIMITY_TILES
+      const farVisible = computeVisibleTagIds(
+        candidates,
+        { x: 40, z: 25 },
+        1280,
+        PEDESTAL_TAG_PROXIMITY_TILES,
+      );
+      expect(farVisible.has("ped-near")).toBe(false);
+      expect(farVisible.has("ped-edge")).toBe(false);
+      expect(farVisible.has("ped-far")).toBe(false);
     });
   });
 });
