@@ -1,0 +1,552 @@
+use std::path::Path;
+
+use anchor_lang::{
+    prelude::Pubkey,
+    solana_program::{
+        bpf_loader_upgradeable::{self, UpgradeableLoaderState},
+        instruction::Instruction,
+    },
+    system_program, AccountDeserialize, AccountSerialize, InstructionData, ToAccountMetas,
+};
+use litesvm::{types::FailedTransactionMetadata, LiteSVM};
+use snatchers::{
+    accounts, constants as game,
+    errors::SnatchersError,
+    instruction,
+    state::{
+        Base, Carried, CarryKind, Config, CreatureRec, PlayerState, Room, RoomState, BASE_SEED,
+        CONFIG_SEED, PLAYER_SEED, ROOM_SEED,
+    },
+    ID,
+};
+use solana_instruction_error::InstructionError;
+use solana_keypair::Keypair;
+use solana_signer::Signer;
+use solana_transaction::Transaction;
+use solana_transaction_error::TransactionError;
+
+type TxResult = std::result::Result<(), Box<FailedTransactionMetadata>>;
+
+struct Game {
+    svm: LiteSVM,
+    admin: Keypair,
+    config: Pubkey,
+}
+
+impl Game {
+    fn new() -> Self {
+        let mut svm = LiteSVM::new().with_transaction_history(0);
+        let artifact =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/deploy/snatchers.so");
+        svm.add_program_from_file(ID, artifact)
+            .expect("build the Snatchers program with pnpm build:program first");
+        let admin = Keypair::new();
+        svm.airdrop(&admin.pubkey(), 1_000_000_000).unwrap();
+
+        let program_data =
+            Pubkey::find_program_address(&[ID.as_ref()], &bpf_loader_upgradeable::ID).0;
+        let mut account = svm.get_account(&program_data).unwrap();
+        let metadata = bincode::serialize(&UpgradeableLoaderState::ProgramData {
+            slot: 0,
+            upgrade_authority_address: Some(admin.pubkey()),
+        })
+        .unwrap();
+        account.data[..metadata.len()].copy_from_slice(&metadata);
+        svm.set_account(program_data, account).unwrap();
+
+        let config = pda(&[CONFIG_SEED]);
+        let ix = build(
+            accounts::InitConfig {
+                admin: admin.pubkey(),
+                program_data,
+                config,
+                system_program: system_program::ID,
+            },
+            instruction::InitConfig {
+                treasury: admin.pubkey(),
+                core_collection: Pubkey::new_unique(),
+            },
+        );
+        send(&mut svm, &admin, ix).unwrap();
+        Self { svm, admin, config }
+    }
+
+    fn create(&mut self, max_players: u8, ms_per_slot: u16) -> (Pubkey, TxResult) {
+        let id = self.read::<Config>(self.config).next_room_id;
+        let room = pda(&[ROOM_SEED, &id.to_le_bytes()]);
+        let ix = build(
+            accounts::CreateRoom {
+                creator: self.admin.pubkey(),
+                config: self.config,
+                room,
+                system_program: system_program::ID,
+            },
+            instruction::CreateRoom {
+                max_players,
+                fill_with_bots: true,
+                ms_per_slot,
+            },
+        );
+        (room, send(&mut self.svm, &self.admin, ix))
+    }
+
+    fn funded_player(&mut self) -> Keypair {
+        let player = Keypair::new();
+        self.svm.airdrop(&player.pubkey(), 20_000_000).unwrap();
+        player
+    }
+
+    fn join(&mut self, room: Pubkey, authority: &Keypair, base_idx: u8) -> TxResult {
+        let player = player_pda(room, authority.pubkey());
+        let base = base_pda(room, base_idx);
+        let ix = build(
+            accounts::JoinRoom {
+                authority: authority.pubkey(),
+                room,
+                player,
+                base,
+                system_program: system_program::ID,
+            },
+            instruction::JoinRoom { base_idx },
+        );
+        send(&mut self.svm, authority, ix)
+    }
+
+    fn read<T: AccountDeserialize>(&self, key: Pubkey) -> T {
+        T::try_deserialize(&mut self.svm.get_account(&key).unwrap().data.as_slice()).unwrap()
+    }
+
+    fn write<T: AccountSerialize>(&mut self, key: Pubkey, state: &T) {
+        let mut account = self.svm.get_account(&key).unwrap();
+        let mut data = Vec::new();
+        state.try_serialize(&mut data).unwrap();
+        account.data.fill(0);
+        account.data[..data.len()].copy_from_slice(&data);
+        self.svm.set_account(key, account).unwrap();
+    }
+}
+
+fn pda(seeds: &[&[u8]]) -> Pubkey {
+    Pubkey::find_program_address(seeds, &ID).0
+}
+
+fn player_pda(room: Pubkey, authority: Pubkey) -> Pubkey {
+    pda(&[PLAYER_SEED, room.as_ref(), authority.as_ref()])
+}
+
+fn base_pda(room: Pubkey, index: u8) -> Pubkey {
+    pda(&[BASE_SEED, room.as_ref(), &[index]])
+}
+
+fn build(accounts: impl ToAccountMetas, instruction: impl InstructionData) -> Instruction {
+    Instruction {
+        program_id: ID,
+        accounts: accounts.to_account_metas(None),
+        data: instruction.data(),
+    }
+}
+
+fn send(svm: &mut LiteSVM, signer: &Keypair, ix: Instruction) -> TxResult {
+    let tx = Transaction::new_signed_with_payer(
+        &[ix],
+        Some(&signer.pubkey()),
+        &[signer],
+        svm.latest_blockhash(),
+    );
+    svm.send_transaction(tx).map(|_| ()).map_err(Box::new)
+}
+
+fn rejects(result: TxResult, error: SnatchersError) {
+    let failure = result.unwrap_err();
+    assert_eq!(
+        failure.err,
+        TransactionError::InstructionError(0, InstructionError::Custom(error.into())),
+        "{:?}",
+        failure.meta.logs
+    );
+}
+
+#[test]
+fn create_room_validates_capacity_and_slot_duration() {
+    let mut game = Game::new();
+    rejects(
+        game.create(game::MIN_PLAYERS - 1, 50).1,
+        SnatchersError::InvalidCapacity,
+    );
+    rejects(
+        game.create(game::MAX_PLAYERS + 1, 50).1,
+        SnatchersError::InvalidCapacity,
+    );
+    rejects(
+        game.create(game::MAX_PLAYERS, 0).1,
+        SnatchersError::InvalidSlotDuration,
+    );
+    let (room, result) = game.create(game::MIN_PLAYERS, game::LOCAL_MS_PER_SLOT as u16);
+    result.unwrap();
+
+    let state = game.read::<Room>(room);
+    assert_eq!(state.id, 0);
+    assert_eq!(state.state, RoomState::Lobby);
+    assert_eq!(state.max_players, game::MIN_PLAYERS);
+    assert_eq!(state.creator, game.admin.pubkey());
+    assert!(state.fill_with_bots);
+    assert_eq!(u64::from(state.ms_per_slot), game::LOCAL_MS_PER_SLOT);
+    assert!(state.players.iter().all(|key| *key == Pubkey::default()));
+    assert_eq!(game.read::<Config>(game.config).next_room_id, 1);
+}
+
+#[test]
+fn join_six_players_and_reject_seventh() {
+    let mut game = Game::new();
+    let (room, result) = game.create(game::MAX_PLAYERS, 50);
+    result.unwrap();
+    let mut authorities = Vec::new();
+    for base in game::BASES {
+        let player = game.funded_player();
+        let authority = player.pubkey();
+        game.join(room, &player, base.index).unwrap();
+        let player = game.read::<PlayerState>(player_pda(room, authority));
+        assert_eq!(player.room, room);
+        assert_eq!(player.authority, authority);
+        assert_eq!(player.base_idx, base.index);
+        assert_eq!((player.x, player.y), (base.spawn.x, base.spawn.y));
+        assert_eq!(player.cash, game::STARTING_CASH_MILLI);
+        let base = game.read::<Base>(base_pda(room, base.index));
+        assert_eq!(base.room, room);
+        assert_eq!(base.owner, authority);
+        assert!(base.pedestals.iter().all(Option::is_none));
+        authorities.push(authority);
+    }
+
+    let seventh = game.funded_player();
+    rejects(game.join(room, &seventh, 0), SnatchersError::RoomFull);
+    assert_eq!(game.read::<Room>(room).players.as_slice(), authorities);
+    assert!(game
+        .svm
+        .get_account(&player_pda(room, seventh.pubkey()))
+        .is_none());
+}
+
+#[test]
+fn join_rejects_duplicate_base_and_duplicate_authority() {
+    let mut game = Game::new();
+    let (room, result) = game.create(game::MAX_PLAYERS, 50);
+    result.unwrap();
+    let first = game.funded_player();
+    let second = game.funded_player();
+    game.join(room, &first, 0).unwrap();
+    rejects(game.join(room, &second, 0), SnatchersError::BaseOccupied);
+    rejects(game.join(room, &first, 1), SnatchersError::AlreadyJoined);
+    rejects(
+        game.join(room, &second, game::MAX_PLAYERS),
+        SnatchersError::InvalidBase,
+    );
+    assert_eq!(game.read::<Base>(base_pda(room, 0)).owner, first.pubkey());
+    game.join(room, &second, 1).unwrap();
+}
+
+struct Movement {
+    game: Game,
+    room: Pubkey,
+    authority: Keypair,
+    player: Pubkey,
+    rival: Pubkey,
+}
+
+impl Movement {
+    fn new(ms_per_slot: u16) -> Self {
+        let mut game = Game::new();
+        let (room, result) = game.create(game::MAX_PLAYERS, ms_per_slot);
+        result.unwrap();
+        let authority = game.funded_player();
+        let rival_authority = game.funded_player();
+        game.join(room, &authority, 0).unwrap();
+        let rival_index = game::MAX_PLAYERS - 1;
+        game.join(room, &rival_authority, rival_index).unwrap();
+        let player = player_pda(room, authority.pubkey());
+        let rival = base_pda(room, rival_index);
+
+        // The lifecycle test drives real delegation. Here we control the room state and ER slot.
+        let mut state = game.read::<Room>(room);
+        state.state = RoomState::Running;
+        state.start_slot = 1;
+        state.end_slot = u64::MAX;
+        game.write(room, &state);
+        game.svm.warp_to_slot(1);
+        Self {
+            game,
+            room,
+            authority,
+            player,
+            rival,
+        }
+    }
+
+    fn step(&mut self, x: u16, y: u16, client_sequence: u64) -> TxResult {
+        self.step_with_base(x, y, client_sequence, None)
+    }
+
+    fn step_with_base(
+        &mut self,
+        x: u16,
+        y: u16,
+        client_sequence: u64,
+        rival_base: Option<Pubkey>,
+    ) -> TxResult {
+        let ix = build(
+            accounts::MovePlayer {
+                payer: self.authority.pubkey(),
+                room: self.room,
+                player: self.player,
+                session_token: None,
+                rival_base,
+            },
+            instruction::MovePlayer {
+                x,
+                y,
+                client_sequence,
+            },
+        );
+        send(&mut self.game.svm, &self.authority, ix)
+    }
+
+    fn state(&self) -> PlayerState {
+        self.game.read(self.player)
+    }
+
+    fn position(&mut self, x: u16, y: u16) {
+        let mut state = self.state();
+        (state.x, state.y) = (x, y);
+        self.game.write(self.player, &state);
+    }
+
+    fn carry(&mut self) {
+        let mut state = self.state();
+        state.carrying = Some(Carried {
+            creature: CreatureRec {
+                id: 0,
+                species: game::SPECIES_PEBBLEHOG,
+                rarity: game::RARITY_COMMON,
+                mutation: game::MUTATION_NONE,
+                price: 0,
+                income_milli: 0,
+                original_buyer: state.authority,
+                steal_count: 0,
+            },
+            from_base: state.base_idx,
+            from_pedestal: 0,
+            kind: CarryKind::Bought,
+        });
+        self.game.write(self.player, &state);
+    }
+
+    fn warp(&mut self, slot: u64) {
+        self.game.svm.warp_to_slot(slot);
+    }
+}
+
+#[test]
+fn movement_rejects_closed_round_stun_wall_bounds_and_oversize_step() {
+    let mut test = Movement::new(game::LOCAL_MS_PER_SLOT as u16);
+    let spawn = game::BASES[0].spawn;
+    let mut room = test.game.read::<Room>(test.room);
+    room.state = RoomState::Lobby;
+    test.game.write(test.room, &room);
+    rejects(
+        test.step(spawn.x + 1, spawn.y, 1),
+        SnatchersError::RoundNotRunning,
+    );
+    room.state = RoomState::Running;
+    room.end_slot = 2;
+    test.game.write(test.room, &room);
+
+    let mut player = test.state();
+    player.stunned_until_slot = 2;
+    test.game.write(test.player, &player);
+    rejects(test.step(spawn.x + 1, spawn.y, 1), SnatchersError::Stunned);
+    test.warp(2);
+    rejects(
+        test.step(spawn.x + 1, spawn.y, 1),
+        SnatchersError::RoundNotRunning,
+    );
+    room.end_slot = u64::MAX;
+    test.game.write(test.room, &room);
+
+    rejects(
+        test.step(spawn.x + game::MAX_STEP_PX + 1, spawn.y, 1),
+        SnatchersError::TooFast,
+    );
+    rejects(test.step(u16::MAX, u16::MAX, 1), SnatchersError::InWall);
+    let wall_x = game::BASES[0].interior_px_rect.x - 1;
+    test.position(wall_x + 1, spawn.y);
+    rejects(test.step(wall_x, spawn.y, 1), SnatchersError::InWall);
+    assert_eq!(test.state().last_move_sequence, 0);
+    test.step(wall_x + 2, spawn.y, 1).unwrap();
+}
+
+#[test]
+fn locked_rival_door_requires_the_correct_base_and_allows_exit() {
+    let mut test = Movement::new(game::LOCAL_MS_PER_SLOT as u16);
+    let rival = game::BASES[usize::from(game::MAX_PLAYERS - 1)];
+    let x = rival.spawn.x;
+    let line = rival.door.line.y1;
+    test.position(x, line - 1);
+
+    rejects(test.step(x, line, 1), SnatchersError::InvalidRoomAccounts);
+    rejects(
+        test.step_with_base(x, line, 1, Some(base_pda(test.room, 0))),
+        SnatchersError::InvalidRoomAccounts,
+    );
+    let mut base = test.game.read::<Base>(test.rival);
+    base.lock_until_slot = 5;
+    test.game.write(test.rival, &base);
+    rejects(
+        test.step_with_base(x, line, 1, Some(test.rival)),
+        SnatchersError::DoorLocked,
+    );
+    test.position(x, line);
+    test.step(x, line - 1, 1).unwrap();
+    test.warp(5);
+    test.step_with_base(x, line, 2, Some(test.rival)).unwrap();
+}
+
+#[test]
+fn movement_cannot_cut_through_a_wall_at_a_door_corner() {
+    let mut test = Movement::new(game::DEVNET_MS_PER_SLOT as u16);
+    let door = game::BASES[0].door.px_rect;
+    let from = (door.x - 1, door.y + door.h);
+    let to = (door.x, door.y + door.h - 1);
+    assert!(!game::is_wall_px(from.0, from.1));
+    assert!(!game::is_wall_px(to.0, to.1));
+    test.position(from.0, from.1);
+    rejects(test.step(to.0, to.1, 1), SnatchersError::InWall);
+    test.step(to.0, from.1, 2).unwrap();
+    test.step(to.0, to.1, 3).unwrap();
+}
+
+#[test]
+fn valid_path_crosses_the_arena_between_base_spawns() {
+    let mut test = Movement::new(game::LOCAL_MS_PER_SLOT as u16);
+    let destination = game::BASES[usize::from(game::MAX_PLAYERS - 1)].spawn;
+    let mut sequence = 0;
+    let mut position = game::BASES[0].spawn;
+    let stride = game::BASE_SPEED_PX_PER_SEC / game::CLIENT_SEND_RATE_HZ;
+    let slots = game::ms_to_slots(game::CLIENT_SEND_INTERVAL_MS, game::LOCAL_MS_PER_SLOT);
+    let waypoints = [
+        (position.x, game::BELT_START_PX.y),
+        (destination.x, game::BELT_END_PX.y),
+        (destination.x, destination.y),
+    ];
+
+    for (x, y) in waypoints {
+        while (position.x, position.y) != (x, y) {
+            position.x += x.saturating_sub(position.x).min(stride);
+            position.y += y.saturating_sub(position.y).min(stride);
+            sequence += 1;
+            test.warp(1 + sequence * slots);
+            test.step_with_base(position.x, position.y, sequence, Some(test.rival))
+                .unwrap();
+        }
+    }
+    let final_state = test.state();
+    assert_eq!(
+        (final_state.x, final_state.y),
+        (destination.x, destination.y)
+    );
+    assert_eq!(final_state.last_move_slot, 1 + sequence * slots);
+}
+
+#[test]
+fn dropped_updates_reconcile_in_steps_and_stale_updates_do_not_move_the_player() {
+    for carrying in [false, true] {
+        let mut test = Movement::new(game::DEVNET_MS_PER_SLOT as u16);
+        let spawn = game::BASES[0].spawn;
+        if carrying {
+            test.carry();
+        }
+        let cadence = if carrying { 12 } else { 20 };
+        let clamp = if carrying { 20 } else { game::MAX_STEP_PX };
+        for gap in [2, 3] {
+            let slot = 1 + u64::from(gap) * 100;
+            test.warp(slot);
+            rejects(
+                test.step(spawn.x + (gap * cadence), spawn.y, slot),
+                SnatchersError::TooFast,
+            );
+            test.step(spawn.x + clamp, spawn.y, slot).unwrap();
+            let before = test.state();
+            rejects(
+                test.step(spawn.x + cadence, spawn.y, slot - 1),
+                SnatchersError::StaleMove,
+            );
+            let after = test.state();
+            assert_eq!((after.x, after.y), (before.x, before.y));
+            assert_eq!(after.moves_in_window, before.moves_in_window);
+            test.step(spawn.x, spawn.y, slot + 1).unwrap();
+        }
+    }
+}
+
+#[test]
+fn rolling_count_accepts_jitter_and_expiration_in_both_environments() {
+    for ms_per_slot in [game::LOCAL_MS_PER_SLOT, game::DEVNET_MS_PER_SLOT] {
+        let mut test = Movement::new(ms_per_slot as u16);
+        let spawn = game::BASES[0].spawn;
+        let window = game::ms_to_slots(1_000, ms_per_slot);
+        for sequence in 1..=12 {
+            test.warp(1 + (sequence - 1) / 3);
+            test.step(spawn.x + (sequence % 2) as u16, spawn.y, sequence)
+                .unwrap();
+        }
+        test.warp(window);
+        rejects(test.step(spawn.x + 1, spawn.y, 13), SnatchersError::TooFast);
+        test.warp(window + 1);
+        test.step(spawn.x + 1, spawn.y, 13).unwrap();
+        assert_eq!(test.state().moves_in_window, 10);
+    }
+}
+
+#[test]
+fn rolling_distance_rejects_boundary_bursts_and_tightens_on_pickup() {
+    let mut test = Movement::new(game::DEVNET_MS_PER_SLOT as u16);
+    let spawn = game::BASES[0].spawn;
+    let window = game::ms_to_slots(1_000, game::DEVNET_MS_PER_SLOT);
+    for sequence in 1..=7 {
+        test.warp(sequence);
+        test.step(
+            spawn.x + (sequence % 2) as u16 * game::MAX_STEP_PX,
+            spawn.y,
+            sequence,
+        )
+        .unwrap();
+    }
+    test.warp(window);
+    test.step(spawn.x + 16, spawn.y, 8).unwrap();
+    rejects(test.step(spawn.x + 17, spawn.y, 9), SnatchersError::TooFast);
+    test.warp(window + 1);
+    test.step(spawn.x + 17, spawn.y, 9).unwrap();
+
+    test.carry();
+    rejects(
+        test.step(spawn.x + 18, spawn.y, 10),
+        SnatchersError::TooFast,
+    );
+    test.warp(2 * window + 1);
+    rejects(
+        test.step(spawn.x + 38, spawn.y, 10),
+        SnatchersError::TooFast,
+    );
+    for sequence in 10..=16 {
+        let x = if sequence % 2 == 0 {
+            spawn.x + 37
+        } else {
+            spawn.x + 17
+        };
+        test.step(x, spawn.y, sequence).unwrap();
+    }
+    test.step(spawn.x + 33, spawn.y, 17).unwrap();
+    rejects(
+        test.step(spawn.x + 34, spawn.y, 18),
+        SnatchersError::TooFast,
+    );
+}

@@ -1,6 +1,9 @@
 use anchor_lang::prelude::*;
 
-use crate::constants::{BASE_SLOT_COUNT, CONVEYOR_MAX_VISIBLE_ITEMS, PEDESTALS_PER_BASE};
+use crate::{
+    constants::{BASE_SLOT_COUNT, CONVEYOR_MAX_VISIBLE_ITEMS, PEDESTALS_PER_BASE},
+    instructions::move_player::MAX_MOVES_PER_WINDOW,
+};
 
 pub const CONFIG_SEED: &[u8] = b"config";
 pub const ROOM_SEED: &[u8] = b"room";
@@ -79,6 +82,14 @@ pub struct PlayerState {
     pub cash: u64,
     pub stunned_until_slot: u64,
     pub is_bot: bool,
+    pub last_move_sequence: u64,
+    pub move_history: [MoveSample; MAX_MOVES_PER_WINDOW],
+}
+
+#[derive(AnchorSerialize, AnchorDeserialize, InitSpace, Clone, Copy, Debug, Default)]
+pub struct MoveSample {
+    pub slot: u64,
+    pub distance_px: u16,
 }
 
 #[account]

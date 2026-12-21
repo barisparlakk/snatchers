@@ -25,7 +25,7 @@ pub struct JoinRoom<'info> {
     )]
     pub room: Box<Account<'info, Room>>,
     #[account(
-        init,
+        init_if_needed,
         payer = authority,
         space = PlayerState::DISCRIMINATOR.len() + PlayerState::INIT_SPACE,
         seeds = [PLAYER_SEED, room.key().as_ref(), authority.key().as_ref()],
@@ -33,7 +33,7 @@ pub struct JoinRoom<'info> {
     )]
     pub player: Box<Account<'info, PlayerState>>,
     #[account(
-        init,
+        init_if_needed,
         payer = authority,
         space = Base::DISCRIMINATOR.len() + Base::INIT_SPACE,
         seeds = [BASE_SEED, room.key().as_ref(), &[base_idx]],

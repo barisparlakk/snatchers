@@ -57,4 +57,13 @@ pub mod snatchers {
     pub fn end_round<'info>(ctx: Context<'info, EndRound<'info>>) -> Result<()> {
         instructions::end_round::handle(ctx)
     }
+
+    pub fn move_player(
+        ctx: Context<MovePlayer>,
+        x: u16,
+        y: u16,
+        client_sequence: u64,
+    ) -> Result<()> {
+        instructions::move_player::handle(ctx, x, y, client_sequence)
+    }
 }

@@ -51,4 +51,6 @@ pub enum SnatchersError {
     RoundStillRunning,
     #[msg("Supply every writable player and base in order of occupied seat")]
     InvalidRoomAccounts,
+    #[msg("Movement sequence is older than or equal to the last accepted sequence")]
+    StaleMove,
 }

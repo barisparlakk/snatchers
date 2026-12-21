@@ -42,3 +42,9 @@ pub use end_round::EndRound;
 pub(crate) use end_round::__client_accounts_end_round;
 #[cfg(feature = "cpi")]
 pub(crate) use end_round::__cpi_client_accounts_end_round;
+
+pub mod move_player;
+pub use move_player::MovePlayer;
+pub(crate) use move_player::__client_accounts_move_player;
+#[cfg(feature = "cpi")]
+pub(crate) use move_player::__cpi_client_accounts_move_player;
