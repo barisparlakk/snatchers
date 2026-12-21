@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { BN } from "@coral-xyz/anchor";
 import {
   Keypair,
@@ -20,6 +21,7 @@ import {
   type PlayerStateAccount,
   type RoomAccount,
   type RoomSnapshot,
+  ConnectionManager,
 } from "../index.js";
 
 function makeRoomData(id: number, players: PublicKey[]): RoomAccount {
@@ -182,5 +184,93 @@ describe("subscribeRoom", () => {
 
     await unsubscribe();
     expect(removedIds).toHaveLength(5);
+  });
+
+  it("re-reads every account after a reconnect and follows an ER endpoint change", async () => {
+    const [roomAddress] = findRoomPda(56);
+    const authority = Keypair.generate().publicKey;
+    const [playerPda] = findPlayerPda(roomAddress, authority);
+    const [basePda] = findBasePda(roomAddress, 0);
+    const store = new Map<string, Buffer>();
+    const putPlayer = async (x: number) =>
+      store.set(
+        playerPda.toBase58(),
+        await encodePlayerState(makePlayerData(roomAddress, authority, 0, x)),
+      );
+    store.set(roomAddress.toBase58(), await encodeRoom(makeRoomData(56, [authority])));
+    store.set(basePda.toBase58(), await encodeBase(makeBaseData(roomAddress, authority)));
+    await putPlayer(100);
+
+    let slot = 10;
+    const makeConn = () => {
+      const socket = new EventEmitter();
+      const listeners = new Map<number, (info: AccountInfo<Buffer>, ctx: Context) => void>();
+      let nextId = 1;
+      const read = (key: PublicKey) => {
+        const data = store.get(key.toBase58());
+        return data ? toAccountInfo(data) : null;
+      };
+      const conn = {
+        _rpcWebSocket: socket,
+        onAccountChange: vi.fn(
+          (_key: PublicKey, cb: (info: AccountInfo<Buffer>, ctx: Context) => void) => {
+            listeners.set(nextId, cb);
+            return nextId++;
+          },
+        ),
+        removeAccountChangeListener: vi.fn(async (id: number) => void listeners.delete(id)),
+        getAccountInfoAndContext: vi.fn(async (key: PublicKey) => ({
+          context: { slot },
+          value: read(key),
+        })),
+        getMultipleAccountsInfoAndContext: vi.fn(async (keys: PublicKey[]) => ({
+          context: { slot },
+          value: keys.map(read),
+        })),
+      };
+      return { conn, socket, listeners };
+    };
+    const first = makeConn();
+    const second = makeConn();
+    const connections = new ConnectionManager({
+      erEndpoints: [{ rpcUrl: "https://a.test" }, { rpcUrl: "https://b.test" }],
+      createConnection: (endpoint) =>
+        (endpoint.includes("b.test") ? second.conn : first.conn) as unknown as Connection,
+    });
+
+    const snapshots: RoomSnapshot[] = [];
+    const states: string[] = [];
+    const subscription = subscribeRoom(56, (snapshot) => snapshots.push(snapshot), {
+      connections,
+      onConnectionState: (state) => states.push(state),
+    });
+    await vi.waitFor(() => expect(snapshots).toHaveLength(1));
+    first.socket.emit("open");
+    expect(snapshots).toHaveLength(1);
+
+    first.socket.emit("close");
+    await putPlayer(150);
+    slot = 20;
+    first.socket.emit("open");
+    await vi.waitFor(() => expect(snapshots).toHaveLength(2));
+    expect(snapshots[1]?.updatedKind).toBe("resync");
+    expect(snapshots[1]?.players.get(0)?.state.x).toBe(150);
+    expect(states).toEqual(["connected", "disconnected", "connected"]);
+
+    await putPlayer(180);
+    slot = 30;
+    connections.rotateEr();
+    await vi.waitFor(() => expect(snapshots).toHaveLength(3));
+    expect(snapshots[2]?.players.get(0)?.state.x).toBe(180);
+    expect(first.listeners.size).toBe(0);
+    expect(second.listeners.size).toBe(3);
+
+    await subscription.resync();
+    expect(snapshots).toHaveLength(4);
+    await subscription();
+    expect(second.listeners.size).toBe(0);
+    connections.rotateEr();
+    await subscription.resync();
+    expect(snapshots).toHaveLength(4);
   });
 });

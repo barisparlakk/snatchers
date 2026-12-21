@@ -13,7 +13,8 @@ import {
 } from "./accounts.js";
 import { SNATCHERS_PROGRAM_ID } from "./constants.js";
 import { ConnectionManager, type ConnectionManagerConfig } from "./connections.js";
-import type { U64Input } from "./pda.js";
+import { MoveSender, type MoveSenderOptions } from "./moveSender.js";
+import { findBasePda, resolveRoomAddress, type U64Input } from "./pda.js";
 import { MoveSequenceTracker, sendAndConfirm, sendMove, type SendMoveResult } from "./sender.js";
 import {
   abortRoom,
@@ -26,8 +27,8 @@ import {
   fetchRoomSnapshot,
   subscribeRoom,
   type RoomSnapshot,
+  type RoomSubscription,
   type SubscribeRoomOptions,
-  type UnsubscribeFn,
 } from "./subscribe.js";
 
 export interface SnatchersClientConfig extends ConnectionManagerConfig {
@@ -173,7 +174,7 @@ export class SnatchersClient {
     roomIdOrAddress: U64Input | PublicKey,
     cb: (snapshot: RoomSnapshot) => void,
     options: Omit<SubscribeRoomOptions, "connections"> = {},
-  ): UnsubscribeFn {
+  ): RoomSubscription {
     return subscribeRoom(roomIdOrAddress, cb, {
       ...options,
       connections: this.connections,
@@ -188,6 +189,31 @@ export class SnatchersClient {
       signer,
       sequenceTracker: this.moveSequences,
       programId: this.programId,
+    });
+  }
+
+  /**
+   * Creates the sender for one player's movement in a round. Push the local position every frame.
+   * `start` is the player's confirmed position; `ownBaseIdx` is their seat.
+   */
+  createMoveSender(
+    signer: TransactionSigner,
+    params: Omit<ClientSendMoveParams, "x" | "y" | "rivalBase" | "clientSequence"> &
+      Omit<MoveSenderOptions, "send">,
+  ): MoveSender {
+    const room = resolveRoomAddress(params.room, this.programId);
+    return new MoveSender({
+      ...params,
+      send: (to, rivalIdx) =>
+        this.sendMove(signer, {
+          room,
+          player: params.player,
+          playerAuthority: params.playerAuthority,
+          sessionToken: params.sessionToken,
+          x: to.x,
+          y: to.y,
+          rivalBase: rivalIdx === null ? null : findBasePda(room, rivalIdx, this.programId)[0],
+        }),
     });
   }
 

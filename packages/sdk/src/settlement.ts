@@ -348,6 +348,7 @@ async function runReleaseFlow(
   const seatSignatures: string[] = [];
   const roomSignatures: string[] = [];
 
+  let lastReleaseError: unknown;
   const submitBatchSets = async (
     sets: ReleaseBatchInstructionSet[],
     signaturesOut: string[],
@@ -367,6 +368,7 @@ async function runReleaseFlow(
         if (!ignoreErrors || isDeterministicReleaseFailure(err)) {
           throw err;
         }
+        lastReleaseError = err;
       }
     }
   };
@@ -407,6 +409,7 @@ async function runReleaseFlow(
 
     const deadline = Date.now() + timeoutMs;
     let nextAttempt = 0;
+    lastReleaseError = undefined;
 
     while (Date.now() < deadline) {
       const infos = await params.connections.withL1Fallback((conn) =>
@@ -451,7 +454,9 @@ async function runReleaseFlow(
       await sleep(pollIntervalMs);
     }
 
-    throw new Error(`Timed out waiting for ${label} on L1 after ${timeoutMs}ms`);
+    throw new Error(`Timed out waiting for ${label} on L1 after ${timeoutMs}ms`, {
+      cause: lastReleaseError,
+    });
   };
 
   await waitAndRelease("L1 seat ownership", seatPubkeys, false, seatSignatures);

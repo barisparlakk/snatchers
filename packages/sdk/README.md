@@ -362,3 +362,24 @@ if (isSessionExpired(session)) {
 The default validity is 4 hours; the session program caps it at 7 days. `ensureSession` replaces a session with less than `minRemainingSeconds` left (default 420: one round plus two minutes), so a session can't expire mid-round.
 
 Each session key gets a 0.01 SOL top-up. When a session is replaced or expires, its key stays in storage until `sweepRetiredSessions` has returned the leftover lamports to the authority; `createSession` does this first, without a wallet prompt. A replaced session that is still valid isn't swept until it expires, because another tab may be playing with it. `revokeSession` closes the token, returns its rent and sweeps the key.
+
+## Movement and reconnects
+
+`MoveSender` turns per-frame positions into `move_player` transactions. It sends at 10 Hz, always picks the furthest queued position that is one legal step away, and adds `rivalBase` when a step enters a rival base.
+
+```ts
+const mover = client.createMoveSender(session.signer, {
+  room: roomId,
+  playerAuthority: session.authority,
+  sessionToken: session.sessionToken,
+  start: { x: me.x, y: me.y }, // confirmed position
+  ownBaseIdx: me.baseIdx,
+  getContext: () => ({ carrying: me.carrying !== null }),
+});
+mover.push(localX, localY); // every frame
+mover.reset(me.x, me.y); // after the chain disagreed
+```
+
+Moves skip preflight, so a program rejection doesn't come back as an error. Compare `PlayerState.lastMoveSequence` and the position, and call `reset`.
+
+`subscribeRoom` re-reads the whole room after a dropped WebSocket reconnects or the ER endpoint changes, and emits one snapshot with `updatedKind: "resync"`. `onConnectionState` reports `connected` and `disconnected`. The returned function unsubscribes; its `resync()` forces a re-read.

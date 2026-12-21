@@ -42,7 +42,8 @@ export interface RoomSnapshot {
   /** Decoded `Base` accounts keyed by seat index (`0..5`). */
   readonly bases: ReadonlyMap<number, BaseSnapshot>;
   readonly slot: number;
-  readonly updatedKind: "initial" | "room" | "player" | "base";
+  /** `resync` follows a reconnect, an ER endpoint change or a `resync()` call. */
+  readonly updatedKind: "initial" | "resync" | "room" | "player" | "base";
   readonly updatedAddress: PublicKey;
   readonly timestampMs: number;
 }
@@ -58,9 +59,23 @@ export interface SubscribeRoomOptions {
   emitInitial?: boolean;
   /** Optional error callback for decode or initial-fetch errors. */
   onError?: (error: unknown) => void;
+  /** WebSocket state of the subscribed endpoint. Show "Reconnecting" while it is `disconnected`. */
+  onConnectionState?: (state: ConnectionState) => void;
 }
 
+export type ConnectionState = "connected" | "disconnected";
+
 export type UnsubscribeFn = () => Promise<void>;
+
+/** Call it to unsubscribe. `resync` re-reads every account and emits one `resync` snapshot. */
+export type RoomSubscription = UnsubscribeFn & { resync: () => Promise<void> };
+
+/** The event emitter behind `Connection`. web3.js reconnects by itself but has no public hook. */
+interface RpcWebSocket {
+  on(event: "open" | "close", listener: () => void): unknown;
+  off?(event: "open" | "close", listener: () => void): unknown;
+  removeListener?(event: "open" | "close", listener: () => void): unknown;
+}
 
 /**
  * Fetches a one-shot decoded snapshot of a room plus all occupied `PlayerState`
@@ -128,16 +143,18 @@ export async function fetchRoomSnapshot(
  * Subscribes to `Room` plus every occupied `PlayerState` and `Base` account of the
  * room on the ER WebSocket and invokes `cb` with decoded `RoomSnapshot` updates.
  * Automatically attaches listeners for newly joined seats as `Room.players` grows.
- * Returns an idempotent `unsubscribe` function.
+ * After a dropped WebSocket reconnects, or the `ConnectionManager` switches its ER endpoint, it
+ * reads every account again, because updates sent in between are lost.
+ * Returns an idempotent `unsubscribe` function with a `resync` method.
  */
 export function subscribeRoom(
   roomIdOrAddress: U64Input | PublicKey,
   cb: (snapshot: RoomSnapshot) => void,
   options: SubscribeRoomOptions = {},
-): UnsubscribeFn {
+): RoomSubscription {
   const programId = options.programId ?? SNATCHERS_PROGRAM_ID;
   const commitment = options.commitment ?? options.connections?.commitment ?? "confirmed";
-  const connection =
+  let connection =
     options.connection ??
     options.connections?.er ??
     new Connection(DEFAULT_ER_RPC_URL, {
@@ -200,7 +217,15 @@ export function subscribeRoom(
     if (closed || listenerIds.has(key)) {
       return false;
     }
-    const subId = connection.onAccountChange(address, handler, commitment);
+    const source = connection;
+    const subId = source.onAccountChange(
+      address,
+      (info, context) => {
+        // The previous endpoint can still deliver updates while its listeners are removed.
+        if (source === connection) handler(info, context);
+      },
+      commitment,
+    );
     listenerIds.set(key, subId);
     return true;
   };
@@ -297,7 +322,7 @@ export function subscribeRoom(
     return readSlot;
   };
 
-  subscribeAccount(roomAddress, (info, ctx) => {
+  const onRoomChange = (info: AccountInfo<Buffer>, ctx: Context): void => {
     try {
       if (!isNewer(roomAddress, ctx.slot)) return;
       const decoded = decodeRoom(info.data);
@@ -317,9 +342,9 @@ export function subscribeRoom(
     } catch (err) {
       reportError(err);
     }
-  });
+  };
 
-  void (async () => {
+  const load = async (kind: "initial" | "resync"): Promise<void> => {
     try {
       const roomResp = await connection.getAccountInfoAndContext(roomAddress, commitment);
       if (closed) return;
@@ -330,24 +355,77 @@ export function subscribeRoom(
         roomState = decoded;
         roomId = BigInt(decoded.id.toString(10));
         const { newSeats } = ensureSeatSubscriptions(decoded);
-        if (newSeats.length > 0) {
-          slot = Math.max(slot, await hydrateSeats(newSeats));
+        const seats =
+          kind === "resync" ? getOccupiedSeats(roomAddress, decoded, programId) : newSeats;
+        if (seats.length > 0) {
+          slot = Math.max(slot, await hydrateSeats(seats));
         }
       }
 
-      if (!closed && options.emitInitial !== false) {
-        emit("initial", roomAddress, slot);
+      if (!closed && (kind === "resync" || options.emitInitial !== false)) {
+        emit(kind, roomAddress, slot);
       }
     } catch (err) {
       reportError(err);
     }
-  })();
+  };
 
-  return async () => {
-    if (closed) return;
-    closed = true;
+  const removeListeners = async (source: Connection): Promise<void> => {
     const ids = [...listenerIds.values()];
     listenerIds.clear();
-    await Promise.allSettled(ids.map((id) => connection.removeAccountChangeListener(id)));
+    await Promise.allSettled(ids.map((id) => source.removeAccountChangeListener(id)));
   };
+
+  /** Follows the socket of `source`: reports its state and resyncs after a reconnect. */
+  const watchSocket = (source: Connection): (() => void) => {
+    const socket = (source as unknown as { _rpcWebSocket?: RpcWebSocket })._rpcWebSocket;
+    if (!socket) return () => undefined;
+    let dropped = false;
+    const onOpen = (): void => {
+      options.onConnectionState?.("connected");
+      if (dropped) void load("resync");
+      dropped = false;
+    };
+    const onClose = (): void => {
+      if (dropped) return;
+      dropped = true;
+      options.onConnectionState?.("disconnected");
+    };
+    socket.on("open", onOpen);
+    socket.on("close", onClose);
+    return () => {
+      const remove = (socket.off ?? socket.removeListener)?.bind(socket);
+      remove?.("open", onOpen);
+      remove?.("close", onClose);
+    };
+  };
+
+  let unwatchSocket = watchSocket(connection);
+  subscribeAccount(roomAddress, onRoomChange);
+  void load("initial");
+
+  const stopFollowing = options.connection
+    ? undefined
+    : options.connections?.onErChange((next) => {
+        const previous = connection;
+        unwatchSocket();
+        void removeListeners(previous);
+        connection = next;
+        unwatchSocket = watchSocket(next);
+        subscribeAccount(roomAddress, onRoomChange);
+        void load("resync");
+      });
+
+  const unsubscribe = async (): Promise<void> => {
+    if (closed) return;
+    closed = true;
+    stopFollowing?.();
+    unwatchSocket();
+    await removeListeners(connection);
+  };
+  return Object.assign(unsubscribe, {
+    resync: async (): Promise<void> => {
+      if (!closed) await load("resync");
+    },
+  });
 }
