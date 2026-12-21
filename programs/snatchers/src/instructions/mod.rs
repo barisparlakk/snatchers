@@ -66,3 +66,17 @@ pub(crate) use assign_bot::{
     __cpi_client_accounts_add_bot_authority, __cpi_client_accounts_assign_bot,
     __cpi_client_accounts_remove_bot_authority,
 };
+
+pub mod crank_tick;
+pub use crank_tick::{CrankTick, ScheduleCrank};
+pub(crate) use crank_tick::{__client_accounts_crank_tick, __client_accounts_schedule_crank};
+#[cfg(feature = "cpi")]
+pub(crate) use crank_tick::{
+    __cpi_client_accounts_crank_tick, __cpi_client_accounts_schedule_crank,
+};
+
+pub mod vrf;
+pub use vrf::VrfCallback;
+pub(crate) use vrf::__client_accounts_vrf_callback;
+#[cfg(feature = "cpi")]
+pub(crate) use vrf::__cpi_client_accounts_vrf_callback;

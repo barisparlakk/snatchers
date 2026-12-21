@@ -69,4 +69,6 @@ pub enum SnatchersError {
     BotsDisabled,
     #[msg("The bot authority pubkey is invalid")]
     InvalidBotAuthority,
+    #[msg("The room already has a Hydra crank")]
+    CrankAlreadyScheduled,
 }

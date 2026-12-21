@@ -6,6 +6,7 @@ use ephemeral_rollups_sdk::{
 
 use crate::{
     errors::SnatchersError,
+    instructions::crank_tick,
     state::{Room, RoomState, BASE_SEED, PLAYER_SEED, ROOM_SEED},
 };
 
@@ -17,21 +18,31 @@ pub struct EndRound<'info> {
     #[account(
         mut,
         seeds = [ROOM_SEED, &room.id.to_le_bytes()],
-        bump,
-        constraint = room.state == RoomState::Running @ SnatchersError::RoundNotRunning
+        bump
     )]
     pub room: Box<Account<'info, Room>>,
 }
 
-pub fn handle(ctx: Context<EndRound>) -> Result<()> {
-    // TODO(S-10): Authenticate the scheduled final crank before freezing the round.
+pub fn handle<'info>(ctx: Context<'info, EndRound<'info>>) -> Result<()> {
     let room = &mut ctx.accounts.room;
+    if room.state == RoomState::Settling {
+        return Ok(());
+    }
+    require!(
+        room.state == RoomState::Running,
+        SnatchersError::RoundNotRunning
+    );
     require!(
         Clock::get()?.slot >= room.end_slot,
         SnatchersError::RoundStillRunning
     );
-    room.state = RoomState::Settling;
-    Ok(())
+    crank_tick::advance(
+        room,
+        ctx.bumps.room,
+        room.end_slot,
+        false,
+        ctx.remaining_accounts,
+    )
 }
 
 #[commit]
@@ -177,41 +188,52 @@ fn require_abortable(room: &Room) -> Result<()> {
     Ok(())
 }
 
-fn validate_seat_keys(
+pub(super) fn validate_seat_keys(
     room: &Room,
     room_key: Pubkey,
     player_mask: u8,
     base_mask: u8,
     targets: &[AccountInfo],
 ) -> Result<()> {
+    let expected = seat_account_keys(room, room_key, player_mask, base_mask);
     require_eq!(
         targets.len(),
-        (player_mask.count_ones() + base_mask.count_ones()) as usize,
+        expected.len(),
         SnatchersError::InvalidRoomAccounts
     );
+    for (account, key) in targets.iter().zip(expected) {
+        require_keys_eq!(account.key(), key, SnatchersError::InvalidRoomAccounts);
+    }
+    Ok(())
+}
 
+pub(super) fn seat_account_keys(
+    room: &Room,
+    room_key: Pubkey,
+    player_mask: u8,
+    base_mask: u8,
+) -> Vec<Pubkey> {
+    let mut keys = Vec::with_capacity((player_mask.count_ones() + base_mask.count_ones()) as usize);
     // Supply selected accounts in ascending seat order, player before base.
-    let mut targets = targets.iter();
     for (index, authority) in room.players.iter().enumerate() {
-        let index_seed = [index as u8];
-        for (mask, seeds) in [
-            (
-                player_mask,
-                &[PLAYER_SEED, room_key.as_ref(), authority.as_ref()][..],
-            ),
-            (base_mask, &[BASE_SEED, room_key.as_ref(), &index_seed][..]),
-        ] {
-            if mask & (1 << index) == 0 {
-                continue;
-            }
-            let account = targets.next().ok_or(SnatchersError::InvalidRoomAccounts)?;
-            let expected = Pubkey::find_program_address(seeds, &crate::ID).0;
-            require_keys_eq!(account.key(), expected, SnatchersError::InvalidRoomAccounts);
+        if player_mask & (1 << index) != 0 {
+            keys.push(
+                Pubkey::find_program_address(
+                    &[PLAYER_SEED, room_key.as_ref(), authority.as_ref()],
+                    &crate::ID,
+                )
+                .0,
+            );
+        }
+        if base_mask & (1 << index) != 0 {
+            keys.push(
+                Pubkey::find_program_address(
+                    &[BASE_SEED, room_key.as_ref(), &[index as u8]],
+                    &crate::ID,
+                )
+                .0,
+            );
         }
     }
-    require!(
-        targets.next().is_none(),
-        SnatchersError::InvalidRoomAccounts
-    );
-    Ok(())
+    keys
 }

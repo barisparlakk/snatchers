@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use anchor_lang::{
+    error::ErrorCode,
     prelude::{Clock, Pubkey},
     solana_program::{
         bpf_loader_upgradeable::{self, UpgradeableLoaderState},
@@ -8,7 +9,10 @@ use anchor_lang::{
     },
     system_program, AccountDeserialize, AccountSerialize, InstructionData, ToAccountMetas,
 };
-use ephemeral_rollups_sdk::consts::{DELEGATION_PROGRAM_ID, MAGIC_CONTEXT_ID, MAGIC_PROGRAM_ID};
+use ephemeral_rollups_sdk::{
+    consts::{DELEGATION_PROGRAM_ID, MAGIC_CONTEXT_ID, MAGIC_PROGRAM_ID},
+    vrf::consts::scoped_vrf_identity_const,
+};
 use litesvm::{types::FailedTransactionMetadata, LiteSVM};
 use session_keys::SessionTokenV2;
 use snatchers::{
@@ -28,6 +32,7 @@ use solana_transaction::Transaction;
 use solana_transaction_error::TransactionError;
 
 type TxResult = std::result::Result<(), Box<FailedTransactionMetadata>>;
+type Seat = (u8, Pubkey, Pubkey);
 
 struct Game {
     svm: LiteSVM,
@@ -126,7 +131,12 @@ impl Game {
 }
 
 fn load_program(svm: &mut LiteSVM, address: Pubkey) {
-    let artifact = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/deploy/snatchers.so");
+    // SNATCHERS_SO lets parallel worktrees that share one target dir test their own build.
+    let artifact = std::env::var_os("SNATCHERS_SO")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/deploy/snatchers.so")
+        });
     svm.add_program_from_file(address, artifact)
         .expect("build the Snatchers program with pnpm build:program first");
 }
@@ -152,13 +162,23 @@ fn build(accounts: impl ToAccountMetas, instruction: impl InstructionData) -> In
 }
 
 fn send(svm: &mut LiteSVM, signer: &Keypair, ix: Instruction) -> TxResult {
+    send_measured(svm, signer, ix).map(|_| ())
+}
+
+fn send_measured(
+    svm: &mut LiteSVM,
+    signer: &Keypair,
+    ix: Instruction,
+) -> std::result::Result<u64, Box<FailedTransactionMetadata>> {
     let tx = Transaction::new_signed_with_payer(
         &[ix],
         Some(&signer.pubkey()),
         &[signer],
         svm.latest_blockhash(),
     );
-    svm.send_transaction(tx).map(|_| ()).map_err(Box::new)
+    svm.send_transaction(tx)
+        .map(|meta| meta.compute_units_consumed)
+        .map_err(Box::new)
 }
 
 fn rejects(result: TxResult, error: SnatchersError) {
@@ -200,6 +220,13 @@ fn create_room_validates_capacity_and_slot_duration() {
     assert_eq!(u64::from(state.ms_per_slot), game::LOCAL_MS_PER_SLOT);
     assert!(state.players.iter().all(|key| *key == Pubkey::default()));
     assert_eq!(game.read::<Config>(game.config).next_room_id, 1);
+    let account = game.svm.get_account(&room).unwrap();
+    assert_eq!(
+        account.lamports,
+        game.svm
+            .minimum_balance_for_rent_exemption(account.data.len())
+            + snatchers::instructions::create_room::ROOM_SPONSOR_BUFFER_LAMPORTS
+    );
     for duration in [5, 10, 100] {
         let (room, result) = game.create(game::MIN_PLAYERS, duration);
         result.unwrap();
@@ -285,8 +312,12 @@ fn join_rejects_duplicate_base_and_duplicate_authority() {
     game.join(room, &second, 1).unwrap();
 }
 
-fn join_roster(game: &mut Game, room: Pubkey) -> Vec<(u8, Pubkey, Pubkey)> {
-    [0, 1, 3, 5]
+fn join_roster(game: &mut Game, room: Pubkey) -> Vec<Seat> {
+    join_seats(game, room, [0, 1, 3, 5])
+}
+
+fn join_seats(game: &mut Game, room: Pubkey, indices: impl IntoIterator<Item = u8>) -> Vec<Seat> {
+    indices
         .into_iter()
         .map(|index| {
             let signer = game.funded_player();
@@ -488,12 +519,18 @@ fn settlement_batches_can_retry_until_all_l1_owners_return() {
     state.end_slot = 10;
     game.write(room, &state);
 
-    let end = build(
+    let mut end = build(
         accounts::EndRound {
             payer: caller.pubkey(),
             room,
         },
         instruction::EndRound {},
+    );
+    end.accounts.extend(
+        seats
+            .iter()
+            .flat_map(|&(_, player, base)| [player, base])
+            .map(|key| AccountMeta::new(key, false)),
     );
     game.svm.warp_to_slot(9);
     rejects(
@@ -1029,4 +1066,237 @@ fn rolling_distance_rejects_boundary_bursts_and_tightens_on_pickup() {
         test.step(spawn.x + 30, spawn.y, 19),
         SnatchersError::TooFast,
     );
+}
+
+fn running_round(game: &mut Game, ms_per_slot: u16) -> (Pubkey, Vec<Seat>) {
+    let (room, result) = game.create(game::MAX_PLAYERS, ms_per_slot);
+    result.unwrap();
+    let seats = join_seats(game, room, 0..game::MAX_PLAYERS);
+    let mut state = game.read::<Room>(room);
+    state.validator = Pubkey::new_unique();
+    state.delegation_complete = true;
+    state.delegated_players = state.occupied_seats();
+    state.delegated_bases = state.occupied_seats();
+    state.delegation_deadline_unix_ts = i64::MAX;
+    game.write(room, &state);
+    start_round(game, room).unwrap();
+    (room, seats)
+}
+
+fn seat_metas(seats: &[Seat]) -> impl Iterator<Item = AccountMeta> + '_ {
+    seats
+        .iter()
+        .flat_map(|&(_, player, base)| [player, base])
+        .map(|key| AccountMeta::new(key, false))
+}
+
+fn crank_tick(room: Pubkey, seats: &[Seat]) -> Instruction {
+    let mut ix = build(accounts::CrankTick { room }, instruction::CrankTick {});
+    ix.accounts.extend(seat_metas(seats));
+    ix
+}
+
+#[test]
+fn full_room_accrues_exact_income_despite_tick_jitter_and_rings_the_bell() {
+    let mut game = Game::new();
+    let keeper = game.funded_player();
+    let ms_per_slot = 17;
+    let (room, seats) = running_round(&mut game, ms_per_slot);
+    let (manual_room, manual_seats) = running_round(&mut game, ms_per_slot);
+    let started = game.read::<Room>(room);
+    assert_eq!(
+        started.end_slot - started.start_slot,
+        game::ms_to_slots(game::ROUND_DURATION_MS, u64::from(ms_per_slot))
+    );
+
+    for &(index, _, base) in seats.iter().chain(&manual_seats) {
+        let mut state = game.read::<Base>(base);
+        for (pedestal, creature) in state.pedestals.iter_mut().enumerate() {
+            *creature = Some(CreatureRec {
+                id: u64::from(index) * 10 + pedestal as u64,
+                species: 0,
+                rarity: 0,
+                mutation: 0,
+                price: 20,
+                income_milli: 601 + u32::from(index) + pedestal as u32,
+                original_buyer: state.owner,
+                steal_count: 0,
+            });
+        }
+        state.lock_until_slot = started.start_slot + 60;
+        state.lock_ready_slot = started.start_slot + 100;
+        state.insured_until_slot = [started.start_slot + 150; game::PEDESTALS_PER_BASE];
+        game.write(base, &state);
+    }
+
+    let tick = crank_tick(room, &seats);
+    let mut misordered = tick.clone();
+    misordered.accounts.swap(1, 2);
+    game.svm.warp_to_slot(started.start_slot + 1);
+    rejects(
+        send(&mut game.svm, &keeper, misordered),
+        SnatchersError::InvalidRoomAccounts,
+    );
+
+    let interval = game::ms_to_slots(game::CRANK_INTERVAL_MS, u64::from(ms_per_slot));
+    let mut slot = started.start_slot;
+    let mut peak_cu = 0;
+    for step in (0..).map(|i| interval + i % 7 - 3) {
+        slot += step;
+        if slot >= started.end_slot {
+            break;
+        }
+        game.svm.warp_to_slot(slot);
+        peak_cu = peak_cu.max(send_measured(&mut game.svm, &keeper, tick.clone()).unwrap());
+    }
+    assert_eq!(game.read::<Room>(room).state, RoomState::Running);
+
+    game.svm.warp_to_slot(started.end_slot);
+    peak_cu = peak_cu.max(send_measured(&mut game.svm, &keeper, tick.clone()).unwrap());
+    assert_eq!(game.read::<Room>(room).state, RoomState::Settling);
+    assert_eq!(game.read::<Room>(room).last_income_slot, started.end_slot);
+    assert!(peak_cu < 200_000, "full tick used {peak_cu} CU");
+    println!("Full-room tick peak: {peak_cu} CU");
+
+    // A delayed end_round without earlier ticks settles to the same deadline and totals.
+    game.svm.warp_to_slot(started.end_slot + 50);
+    let mut end = build(
+        accounts::EndRound {
+            payer: keeper.pubkey(),
+            room: manual_room,
+        },
+        instruction::EndRound {},
+    );
+    end.accounts.extend(seat_metas(&manual_seats));
+    send(&mut game.svm, &keeper, end).unwrap();
+    send(&mut game.svm, &keeper, tick).unwrap();
+
+    let duration_ms = (started.end_slot - started.start_slot) * u64::from(ms_per_slot);
+    for (&(index, player, base), &(_, manual_player, manual_base)) in
+        seats.iter().zip(&manual_seats)
+    {
+        let rate: u64 = (0..game::PEDESTALS_PER_BASE)
+            .map(|pedestal| 601 + u64::from(index) + pedestal as u64)
+            .sum();
+        let expected = game::STARTING_CASH_MILLI + rate * duration_ms / 1000;
+        assert_eq!(game.read::<PlayerState>(player).cash, expected);
+        assert_eq!(game.read::<PlayerState>(manual_player).cash, expected);
+        for key in [base, manual_base] {
+            let state = game.read::<Base>(key);
+            assert_eq!(state.lock_until_slot, 0);
+            assert_eq!(state.lock_ready_slot, started.start_slot + 100);
+            assert_eq!(state.insured_until_slot, [0; game::PEDESTALS_PER_BASE]);
+        }
+    }
+    assert_eq!(game.read::<Room>(manual_room).state, RoomState::Settling);
+    assert_eq!(
+        game.read::<Room>(manual_room).last_income_slot,
+        started.end_slot
+    );
+    assert_eq!(
+        game.read::<Room>(manual_room).income_remainders,
+        game.read::<Room>(room).income_remainders
+    );
+}
+
+#[test]
+fn conveyor_waits_for_a_scoped_vrf_callback_and_repeated_ticks_are_no_ops() {
+    const IDENTITY: Pubkey = Pubkey::new_from_array(scoped_vrf_identity_const(&ID).0);
+
+    let mut game = Game::new();
+    let keeper = game.funded_player();
+    let (room, seats) = running_round(&mut game, 10);
+    let tick = crank_tick(room, &seats);
+    let due = game.read::<Room>(room).next_spawn_slot;
+    game.svm.warp_to_slot(due);
+    send(&mut game.svm, &keeper, tick.clone()).unwrap();
+    let stalled = game.read::<Room>(room);
+    assert!(stalled.conveyor.iter().all(Option::is_none));
+    assert_eq!(stalled.next_spawn_slot, due);
+    assert_eq!(stalled.next_creature_seq, 0);
+
+    let callback = |identity, randomness| {
+        build(
+            accounts::VrfCallback {
+                vrf_program_identity: identity,
+                room,
+            },
+            instruction::VrfCallback { randomness },
+        )
+    };
+    let wrong_signer =
+        send(&mut game.svm, &keeper, callback(keeper.pubkey(), [0; 32])).unwrap_err();
+    assert_eq!(
+        wrong_signer.err,
+        TransactionError::InstructionError(
+            0,
+            InstructionError::Custom(ErrorCode::ConstraintAddress.into())
+        )
+    );
+
+    let mut unsigned_callback = callback(IDENTITY, [0; 32]);
+    unsigned_callback.accounts[0].is_signer = false;
+    let unsigned = send(&mut game.svm, &keeper, unsigned_callback).unwrap_err();
+    assert_eq!(
+        unsigned.err,
+        TransactionError::InstructionError(
+            0,
+            InstructionError::Custom(ErrorCode::AccountNotSigner.into())
+        )
+    );
+
+    // Model a queued request and let LiteSVM represent the VRF program's PDA signature.
+    let mut requested = stalled;
+    requested.vrf_request_pending = true;
+    game.write(room, &requested);
+    game.svm = std::mem::take(&mut game.svm).with_sigverify(false);
+    let fulfill = |game: &mut Game, randomness| {
+        let mut tx =
+            Transaction::new_with_payer(&[callback(IDENTITY, randomness)], Some(&keeper.pubkey()));
+        tx.message.recent_blockhash = game.svm.latest_blockhash();
+        game.svm.send_transaction(tx).unwrap();
+    };
+    fulfill(&mut game, [0; 32]);
+    let roll = game.read::<Room>(room).pending_roll.unwrap();
+    assert_eq!((roll.species, roll.rarity, roll.mutation), (0, 0, 0));
+    assert!(!game.read::<Room>(room).vrf_request_pending);
+    fulfill(&mut game, [243; 32]);
+    assert_eq!(game.read::<Room>(room).pending_roll, Some(roll));
+
+    let spawn_slot = due + 7;
+    game.svm.warp_to_slot(spawn_slot);
+    send(&mut game.svm, &keeper, tick.clone()).unwrap();
+    let spawned = game.read::<Room>(room);
+    assert!(spawned.pending_roll.is_none());
+    assert_eq!(spawned.next_creature_seq, 1);
+    assert_eq!(
+        spawned.next_spawn_slot,
+        spawn_slot + game::ms_to_slots(game::CONVEYOR_SPAWN_INTERVAL_MS, 10)
+    );
+    let spawned_item = spawned.conveyor[0].unwrap();
+    assert_eq!(spawned_item.spawn_slot, spawn_slot);
+    assert_eq!(spawned_item.creature.id, spawned.id << 32);
+    assert_eq!(spawned_item.creature.price, game::calc_creature_price(0, 0));
+    assert_eq!(
+        spawned_item.creature.income_milli,
+        game::calc_creature_income_milli_per_sec(0, 0, 0)
+    );
+
+    let keys: Vec<_> = tick.accounts.iter().map(|meta| meta.pubkey).collect();
+    let snapshot = |game: &Game| -> Vec<_> {
+        keys.iter()
+            .map(|key| game.svm.get_account(key).unwrap().data)
+            .collect()
+    };
+    let before = snapshot(&game);
+    send(&mut game.svm, &keeper, tick.clone()).unwrap();
+    assert_eq!(snapshot(&game), before);
+
+    let expires = spawn_slot + game::ms_to_slots(game::CONVEYOR_RIDE_DURATION_MS, 10);
+    game.svm.warp_to_slot(expires - 1);
+    send(&mut game.svm, &keeper, tick.clone()).unwrap();
+    assert!(game.read::<Room>(room).conveyor[0].is_some());
+    game.svm.warp_to_slot(expires);
+    send(&mut game.svm, &keeper, tick).unwrap();
+    assert!(game.read::<Room>(room).conveyor.iter().all(Option::is_none));
 }

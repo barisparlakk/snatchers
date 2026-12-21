@@ -62,11 +62,23 @@ pub mod snatchers {
         instructions::delegate::base(ctx, base_idx)
     }
 
-    pub fn start_round(ctx: Context<StartRound>) -> Result<()> {
+    pub fn start_round<'info>(ctx: Context<'info, StartRound<'info>>) -> Result<()> {
         instructions::start_round::handle(ctx)
     }
 
-    pub fn end_round(ctx: Context<EndRound>) -> Result<()> {
+    pub fn crank_tick<'info>(ctx: Context<'info, CrankTick<'info>>) -> Result<()> {
+        instructions::crank_tick::handle(ctx)
+    }
+
+    pub fn schedule_crank(ctx: Context<ScheduleCrank>) -> Result<()> {
+        instructions::crank_tick::schedule(ctx)
+    }
+
+    pub fn vrf_callback(ctx: Context<VrfCallback>, randomness: [u8; 32]) -> Result<()> {
+        instructions::vrf::callback(ctx, randomness)
+    }
+
+    pub fn end_round<'info>(ctx: Context<'info, EndRound<'info>>) -> Result<()> {
         instructions::end_round::handle(ctx)
     }
 

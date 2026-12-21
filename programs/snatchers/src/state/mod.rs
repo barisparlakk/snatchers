@@ -55,6 +55,11 @@ pub struct Room {
     pub next_creature_seq: u32,
     /// Shared wall-clock deadline for starting the round from either chain.
     pub delegation_deadline_unix_ts: i64,
+    pub last_income_slot: u64,
+    /// Fractional milli-cash carried forward per seat, with a denominator of 1000.
+    pub income_remainders: [u16; BASE_SLOT_COUNT],
+    pub crank_scheduled: bool,
+    pub vrf_request_pending: bool,
 }
 
 impl Room {
