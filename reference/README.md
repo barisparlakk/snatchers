@@ -21,4 +21,5 @@ All 7 templates were copied verbatim from [`magicblock-labs/magicblock-examples`
 ## Notes
 
 - No `node_modules/`, `target/`, build artifacts, `.env`, or keypair files are included.
+- One upstream file is missing: `gachapon/app/next-env.d.ts`. The root `.gitignore` ignores `next-env.d.ts` (Next.js regenerates it on build), so it cannot be committed here. Every other upstream file matches the upstream blob hashes.
 - Upstream `tests-magicsvm-rs/Cargo.toml` in each template references `test-utils/rust` from the parent `magicblock-examples` monorepo (not copied here); program builds (`anchor build`) only compile `programs/*` and do not depend on `test-utils`.
