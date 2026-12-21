@@ -8,7 +8,7 @@ import {
   type RarityKey,
   type SpeciesId,
 } from "shared";
-import { RARITY_VISUALS } from "../../render/shaders/constants";
+import { RARITY_VISUALS } from "./rarityVisuals";
 
 export type CreatureMotionMode3D = "idle" | "belt" | "carry" | "static";
 

@@ -4,7 +4,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   BASE_SLOT_COUNT,
-  CONVEYOR_RIDE_DURATION_MS,
   GRID_HEIGHT_TILES,
   GRID_WIDTH_TILES,
   PEDESTALS_PER_BASE,
@@ -20,13 +19,6 @@ import {
   isWallPx,
   isWallTile,
 } from "./arenaData";
-import { computeBeltChevronPositions, getBeltSpeedPxPerSec } from "./beltRenderer";
-import { clampWorldRect, computeResponsiveZoom } from "./cameraController";
-import {
-  computeMinimapLayout,
-  worldRectToMinimapRect,
-  worldToMinimapPoint,
-} from "./minimapRenderer";
 import { MockPlayerSimulation, isMockModeEnabled } from "./mockSimulation";
 import {
   ARENA_COLORS,
@@ -92,69 +84,6 @@ describe("palette and WCAG accessibility", () => {
   it("keeps player name tag text contrast well above WCAG AA (4.5:1)", () => {
     const ratio = contrastRatio(ARENA_COLORS.nameTagTextHex, ARENA_COLORS.nameTagBgHex);
     expect(ratio).toBeGreaterThanOrEqual(7);
-  });
-});
-
-describe("beltRenderer math", () => {
-  it("derives belt speed from arena lengthPx and shared ride duration", () => {
-    const expected = ARENA_CONTRACT.belt.lengthPx / (CONVEYOR_RIDE_DURATION_MS / 1000);
-    expect(getBeltSpeedPxPerSec(ARENA_CONTRACT.belt)).toBeCloseTo(expected, 5);
-  });
-
-  it("advances chevrons left to right inside belt.pxRect", () => {
-    const t0 = computeBeltChevronPositions(ARENA_CONTRACT.belt, 0, 48);
-    const t1 = computeBeltChevronPositions(ARENA_CONTRACT.belt, 0.2, 48);
-    expect(t0.length).toBeGreaterThan(10);
-    expect(t1[0]).toBeGreaterThan(t0[0]);
-
-    const minX = ARENA_CONTRACT.belt.pxRect.x;
-    const maxX = ARENA_CONTRACT.belt.pxRect.x + ARENA_CONTRACT.belt.pxRect.w;
-    for (const x of [...t0, ...t1]) {
-      expect(x).toBeGreaterThan(minX);
-      expect(x).toBeLessThan(maxX);
-    }
-  });
-});
-
-describe("cameraController and minimapRenderer math", () => {
-  it("keeps zoom 1 on desktop and zooms out gently on 375px mobile", () => {
-    expect(computeResponsiveZoom(1280)).toBe(1);
-    expect(computeResponsiveZoom(768)).toBe(1);
-    const mobileZoom = computeResponsiveZoom(375);
-    expect(mobileZoom).toBeGreaterThanOrEqual(0.68);
-    expect(mobileZoom).toBeLessThan(1);
-  });
-
-  it("clamps camera viewport rectangles inside world dimensions", () => {
-    expect(clampWorldRect({ x: -100, y: 200, w: 3000, h: 1500 }, 1920, 1280)).toEqual({
-      x: 0,
-      y: 200,
-      w: 1920,
-      h: 1080,
-    });
-  });
-
-  it("fits minimap cleanly within both 1280px desktop and 375px mobile viewports", () => {
-    for (const [vw, vh] of [
-      [1280, 720],
-      [768, 1024],
-      [375, 667],
-    ] as const) {
-      const layout = computeMinimapLayout(vw, vh, WORLD_WIDTH_PX, WORLD_HEIGHT_PX);
-      expect(layout.x).toBeGreaterThanOrEqual(0);
-      expect(layout.y).toBeGreaterThanOrEqual(0);
-      expect(layout.x + layout.width).toBeLessThanOrEqual(vw);
-      expect(layout.y + layout.height).toBeLessThanOrEqual(vh);
-
-      const topLeft = worldToMinimapPoint(layout, 0, 0);
-      const bottomRight = worldToMinimapPoint(layout, WORLD_WIDTH_PX, WORLD_HEIGHT_PX);
-      expect(bottomRight.x - topLeft.x).toBeCloseTo(layout.width - layout.padding * 2, 4);
-      expect(bottomRight.y - topLeft.y).toBeCloseTo(layout.height - layout.padding * 2, 4);
-
-      const mapped = worldRectToMinimapRect(layout, ARENA_CONTRACT.plaza.pxRect);
-      expect(mapped.w).toBeGreaterThan(0);
-      expect(mapped.h).toBeGreaterThan(0);
-    }
   });
 });
 

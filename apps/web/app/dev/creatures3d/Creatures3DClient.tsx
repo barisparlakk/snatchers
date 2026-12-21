@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { RARITIES, type RarityId } from "shared";
-import { RARITY_VISUALS } from "@/game/render/shaders/constants";
+import { RARITY_VISUALS } from "@/game/render3d/shaders/rarityVisuals";
 import type { Creatures3DStage, Creatures3DStats } from "./Creatures3DStage";
 import styles from "./creatures3d.module.css";
 
