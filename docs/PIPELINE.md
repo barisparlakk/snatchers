@@ -72,7 +72,7 @@ shows p50/p95.
 | S-11 | Selim | VRF pre-roll + `vrf_callback` (species, rarity, mutation) |
 | S-12 | Selim | `buy`, `place`, `sell_to_bank` |
 | B-09 | Barış | Conveyor rendering (belt animation, price tags, rarity glow), buy/place interactions |
-| B-10 | Barış | HUD in Phaser: cash, income/s, net worth, round timer, pedestal slots |
+| B-10 | Barış | HUD (DOM overlay): cash, income/s, net worth, round timer, pedestal slots |
 | B-11 | Barış | Creature art pipeline (see ARCHITECTURE §9): 12 species sprites + rarity/mutation shaders |
 
 **Gate G2 — "economy loop":** buy from belt → carry home → place → income ticks up; legendary
