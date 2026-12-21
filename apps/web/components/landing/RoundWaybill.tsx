@@ -15,7 +15,6 @@ import {
   PEDESTALS_PER_BASE,
   ROUND_DURATION_MS,
   STARTING_CASH,
-  TAG_RANGE_PX,
   TAG_STUN_DURATION_MS,
 } from "shared";
 import { deriveLandingBarcode } from "./barcode";
@@ -69,7 +68,7 @@ export function RoundWaybill() {
       step: "04",
       stamp: "Get home",
       tilt: "2.1deg",
-      detail: `Outrun the owner — a tag within ${TAG_RANGE_PX} px stuns you for ${stunSec} and snaps the creature back. Cross your line and it is yours. Highest net worth at ${roundLength} wins.`,
+      detail: `Outrun the owner. One tag stuns you for ${stunSec} and the creature snaps back. Cross your own line and it is yours. Highest net worth at ${roundLength} wins.`,
     },
   ] as const;
 

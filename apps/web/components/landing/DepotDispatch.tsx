@@ -28,7 +28,7 @@ export function DepotDispatch({ data }: { readonly data: LandingDepotData }) {
           Depot dispatch
         </h2>
         <p className={styles.sectionNote}>
-          Open yards and rolling 24-hour human standings from devnet.
+          Rooms you can join now, and the best human players of the last 24 hours.
         </p>
       </div>
 
@@ -82,11 +82,15 @@ export function DepotDispatch({ data }: { readonly data: LandingDepotData }) {
             </ul>
           ) : (
             <div className={styles.emptyBay}>
-              <p className={styles.emptyHeadline}>No rooms open. Start one.</p>
+              <p className={styles.emptyHeadline}>
+                {data.rooms.state === "error"
+                  ? "Can't see open rooms right now."
+                  : "No rooms open. Start one."}
+              </p>
               <p className={styles.emptyDetail}>
                 {data.rooms.state === "error"
-                  ? "The live room feed could not be reached right now."
-                  : "Jump into a fresh yard and bots fill the open bases."}
+                  ? "The room list didn't load. You can still start your own."
+                  : "Open the yard and be the first one in."}
               </p>
               <Link href={playHref} className={styles.emptyAction}>
                 Play as guest
@@ -130,10 +134,14 @@ export function DepotDispatch({ data }: { readonly data: LandingDepotData }) {
             </ol>
           ) : (
             <div className={styles.emptyBay}>
-              <p className={styles.emptyHeadline}>No completed rounds today yet.</p>
+              <p className={styles.emptyHeadline}>
+                {data.leaderboard.state === "error"
+                  ? "Can't load today's standings."
+                  : "No completed rounds today yet."}
+              </p>
               <p className={styles.emptyDetail}>
                 {data.leaderboard.state === "error"
-                  ? "Daily standings could not be reached right now."
+                  ? "They will be back on the next refresh."
                   : "Finish a round to put the first net worth on today's board."}
               </p>
             </div>
