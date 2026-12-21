@@ -15,7 +15,7 @@ export function configureRendererOutput(
   renderer.toneMappingExposure = 1.15;
   renderer.shadowMap.enabled = !lowQuality;
   if (!lowQuality) {
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
   }
 }
 

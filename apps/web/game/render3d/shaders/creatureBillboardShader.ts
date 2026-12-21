@@ -326,7 +326,7 @@ export function createCreatureBillboardMaterial(
   const mat = new THREE.ShaderMaterial({
     vertexShader: CREATURE_BILLBOARD_VERTEX_SHADER,
     fragmentShader: CREATURE_BILLBOARD_FRAGMENT_SHADER,
-    defines: instanced ? { USE_CREATURE_INSTANCING: 1 } : undefined,
+    ...(instanced ? { defines: { USE_CREATURE_INSTANCING: 1 } } : {}),
     uniforms: {
       uAtlas: { value: options.atlasTexture },
       uTime: { value: 0 },
