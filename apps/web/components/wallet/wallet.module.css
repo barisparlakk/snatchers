@@ -1,0 +1,275 @@
+/* Page frame, wallet and transaction dialog. Uses the depot tokens from app/tokens.css. */
+
+.navLink[aria-current="page"] {
+  border-color: var(--sodium);
+  color: var(--sodium);
+}
+
+.sampleBand {
+  margin: 0;
+  padding: 10px 16px;
+  background: var(--sodium);
+  color: var(--ink);
+  text-align: center;
+  font-size: var(--text-small);
+}
+
+/* ---------------- Page head ---------------- */
+
+.pageHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px 32px;
+  padding: 40px 0 28px;
+}
+
+.pageTitle {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: clamp(38px, 5vw, var(--text-display));
+  line-height: 0.95;
+  color: var(--chalk);
+}
+
+.pageTitle:focus-visible {
+  box-shadow: none;
+}
+
+.pageLead {
+  margin: 10px 0 0;
+  max-width: 56ch;
+  color: var(--chalk-muted);
+}
+
+/* ---------------- Buttons ---------------- */
+
+.primaryButton,
+.secondaryButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-height: var(--touch-target);
+  padding: 0 18px;
+  border: 1.5px solid var(--sodium);
+  border-radius: 2px;
+  font-family: var(--font-ui);
+  font-size: var(--text-small);
+  font-weight: 700;
+  line-height: 1.1;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.primaryButton {
+  background: var(--sodium);
+  color: var(--ink);
+}
+
+.secondaryButton {
+  border-color: var(--chalk-muted);
+  background: transparent;
+  color: var(--chalk);
+}
+
+.primaryButton:hover:not(:disabled) {
+  background: var(--chalk);
+  border-color: var(--chalk);
+}
+
+.secondaryButton:hover:not(:disabled) {
+  border-color: var(--sodium);
+  color: var(--sodium);
+}
+
+.primaryButton:disabled,
+.secondaryButton:disabled {
+  background: var(--panel);
+  border: 1.5px dashed var(--chalk-muted);
+  color: var(--chalk-muted);
+  cursor: default;
+}
+
+.textLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-target);
+  color: var(--sodium);
+  font-weight: 700;
+  text-underline-offset: 4px;
+}
+
+/* ---------------- Wallet ---------------- */
+
+.walletBox {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 12px 10px 16px;
+  background: var(--panel);
+  border-left: 4px solid var(--sodium);
+}
+
+.walletText {
+  display: flex;
+  flex-direction: column;
+  max-width: 30ch;
+}
+
+.walletMain {
+  font-weight: 700;
+}
+
+.walletNote,
+.walletWarning {
+  font-size: var(--text-small);
+  color: var(--chalk-muted);
+}
+
+.walletWarning {
+  color: var(--sodium);
+}
+
+/* ---------------- Notice ---------------- */
+
+.notice {
+  padding: 32px 28px;
+  background: var(--asphalt);
+  border: 1.5px dashed var(--yard-line);
+}
+
+.noticeTitle {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: var(--text-title);
+  line-height: 1.05;
+}
+
+.noticeDetail {
+  margin: 8px 0 0;
+  max-width: 60ch;
+  color: var(--chalk-muted);
+}
+
+.noticeActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 20px;
+}
+
+/* ---------------- Dialog ---------------- */
+
+.dialog {
+  box-sizing: border-box;
+  width: min(460px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 24px;
+  overflow-y: auto;
+  background: var(--panel);
+  color: var(--chalk);
+  border: 1.5px solid var(--yard-line);
+  border-top: 4px solid var(--sodium);
+  border-radius: 2px;
+}
+
+.dialog::backdrop {
+  background: rgba(23, 22, 43, 0.82);
+}
+
+.dialogTitle {
+  margin: 0 0 16px;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: var(--text-title);
+  line-height: 1.05;
+}
+
+.dialogActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 20px;
+}
+
+.txStatus {
+  margin-top: 20px;
+  font-weight: 700;
+}
+
+.txStatus:focus-visible,
+.txResult:focus-visible {
+  box-shadow: none;
+}
+
+.txBar {
+  display: block;
+  height: 8px;
+  margin-bottom: 12px;
+  background: repeating-linear-gradient(115deg, var(--sodium) 0 12px, var(--ink) 12px 24px);
+  background-size: 200% 100%;
+  animation: beltRun 1.6s linear infinite;
+}
+
+@keyframes beltRun {
+  to {
+    background-position-x: -53px;
+  }
+}
+
+.txResult p {
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.txDone,
+.txFailed {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: var(--text-lead);
+  line-height: 1.1;
+}
+
+.txDone {
+  color: var(--sodium);
+}
+
+.txFailed {
+  color: var(--alarm);
+}
+
+@media (max-width: 640px) {
+  .pageHead {
+    padding: 28px 0 24px;
+  }
+
+  .walletBox {
+    width: 100%;
+    box-sizing: border-box;
+    justify-content: space-between;
+  }
+
+  .notice {
+    padding: 24px 18px;
+  }
+
+  .dialog {
+    padding: 20px 16px;
+  }
+
+  .dialogActions > * {
+    flex: 1 1 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .txBar {
+    animation: none;
+  }
+}

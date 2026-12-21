@@ -129,8 +129,7 @@ export function createChainSource(config: ChainConfig): CreatureSource {
   const connection = new Connection(config.rpcUrl, {
     commitment: "confirmed",
     disableRetryOnRateLimit: true,
-    fetch: (input, init) =>
-      fetch(input, { ...init, signal: AbortSignal.timeout(RPC_TIMEOUT_MS) }),
+    fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(RPC_TIMEOUT_MS) }),
   });
 
   return {

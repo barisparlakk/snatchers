@@ -95,9 +95,7 @@ export function classifyChainError(err: unknown, logs: readonly string[] = []): 
     return { ok: false, kind: "expired" };
   }
   // `AccountNotFound` is what a fee payer that never held SOL produces.
-  if (
-    /insufficient ?(funds|lamports)|\bAccountNotFound|no record of a prior credit/i.test(text)
-  ) {
+  if (/insufficient ?(funds|lamports)|\bAccountNotFound|no record of a prior credit/i.test(text)) {
     return { ok: false, kind: "insufficient-funds" };
   }
   // The listing account is closed once the creature is sold or the listing is cancelled.

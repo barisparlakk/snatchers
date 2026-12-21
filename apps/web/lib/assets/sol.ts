@@ -7,12 +7,7 @@ const MAX_U64 = (1n << 64n) - 1n;
 const MAX_WHOLE_DIGITS = 11;
 
 export type SolParseError =
-  | "empty"
-  | "not-a-number"
-  | "comma"
-  | "too-many-decimals"
-  | "zero"
-  | "too-large";
+  "empty" | "not-a-number" | "comma" | "too-many-decimals" | "zero" | "too-large";
 
 export type SolParseResult =
   | { readonly ok: true; readonly lamports: bigint }

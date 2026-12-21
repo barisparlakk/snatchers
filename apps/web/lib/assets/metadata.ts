@@ -1,4 +1,11 @@
-import { MUTATIONS, RARITIES, SPECIES, type MutationDef, type RarityDef, type SpeciesDef } from "shared";
+import {
+  MUTATIONS,
+  RARITIES,
+  SPECIES,
+  type MutationDef,
+  type RarityDef,
+  type SpeciesDef,
+} from "shared";
 
 /**
  * Reads the off-chain JSON of a creature. The document comes from a URL stored in an account, so
@@ -37,7 +44,10 @@ export function toHttpsUrl(value: unknown): string | null {
 /** Removes control and bidirectional override characters, collapses spaces and limits length. */
 export function cleanLabel(value: unknown, maxLength = MAX_NAME_LENGTH): string | null {
   if (typeof value !== "string") return null;
-  const text = value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ").replace(/\s+/g, " ").trim();
+  const text = value
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
   if (!text) return null;
   const characters = [...text];
   return characters.length > maxLength ? `${characters.slice(0, maxLength - 1).join("")}…` : text;
