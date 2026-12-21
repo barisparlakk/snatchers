@@ -38,6 +38,8 @@ use solana_signer::Signer;
 use solana_transaction::Transaction;
 use solana_transaction_error::TransactionError;
 
+const DEVNET_EU: Pubkey = pubkey!("MEUGGrYPxKk17hCr7wpT6s8dtNokZj5U2L57vjYMS8e");
+
 type TxResult = std::result::Result<(), Box<FailedTransactionMetadata>>;
 type Seat = (u8, Pubkey, Pubkey);
 
@@ -377,7 +379,7 @@ fn delegation_requires_a_ready_roster() {
     let player = player_pda(room, player.pubkey());
     let base = base_pda(room, 0);
     let creator = game.admin.pubkey();
-    let validator = game.funded_player().pubkey();
+    let validator = DEVNET_EU;
     let derive = |seed: &[u8], target: Pubkey| {
         Pubkey::find_program_address(&[seed, target.as_ref()], &DELEGATION_PROGRAM_ID).0
     };
@@ -423,9 +425,21 @@ fn delegation_requires_a_ready_roster() {
 }
 
 #[test]
-fn a_public_validator_requires_its_slot_duration() {
-    const DEVNET_EU: Pubkey = pubkey!("MEUGGrYPxKk17hCr7wpT6s8dtNokZj5U2L57vjYMS8e");
-    for ms_per_slot in [100, game::DEVNET_MS_PER_SLOT as u16] {
+fn rooms_run_only_on_public_validators_with_their_slot_duration() {
+    const DEVNET_US: Pubkey = pubkey!("MUS3hc9TCw4cGC12vHNoYcCGzJG1txjgQLZWVoeNHNd");
+    const LOCAL: Pubkey = pubkey!("mAGicPQYBMvcYveUZA5F5UNNwyHvfYh5xkLS2Fr1mev");
+    let devnet_ms = game::DEVNET_MS_PER_SLOT as u16;
+    for (validator, ms_per_slot, error) in [
+        (DEVNET_EU, 100, Some(SnatchersError::SlotDurationMismatch)),
+        (
+            Pubkey::new_unique(),
+            devnet_ms,
+            Some(SnatchersError::InvalidValidator),
+        ),
+        (LOCAL, devnet_ms, Some(SnatchersError::InvalidValidator)),
+        (DEVNET_EU, devnet_ms, None),
+        (DEVNET_US, devnet_ms, None),
+    ] {
         let mut game = Game::new();
         let (room, result) = game.create(game::MAX_PLAYERS, ms_per_slot);
         result.unwrap();
@@ -439,7 +453,7 @@ fn a_public_validator_requires_its_slot_duration() {
                 creator: game.admin.pubkey(),
                 room,
                 base,
-                validator: DEVNET_EU,
+                validator,
                 owner_program: ID,
                 delegation_program: DELEGATION_PROGRAM_ID,
                 system_program: system_program::ID,
@@ -450,8 +464,8 @@ fn a_public_validator_requires_its_slot_duration() {
             instruction::DelegateBase { base_idx },
         );
         let result = send(&mut game.svm, &game.admin, ix);
-        if ms_per_slot == 100 {
-            rejects(result, SnatchersError::SlotDurationMismatch);
+        if let Some(error) = error {
+            rejects(result, error);
         } else {
             // The delegation program isn't loaded here, so the transaction fails past the check.
             let logs = result.unwrap_err().meta.logs.join("\n");
