@@ -1,0 +1,26 @@
+{
+  "name": "sp1-er-latency",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Spike S-SP1: MagicBlock ER movement latency and slot time benchmark",
+  "scripts": {
+    "build:program": "anchor build --tools-version v1.52 --arch v0",
+    "stack:local": "mb-stack",
+    "bench:local": "tsx scripts/bench.ts --env local --deploy",
+    "bench:devnet": "tsx scripts/bench.ts --env devnet --deploy",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@coral-xyz/anchor": "0.32.1",
+    "@magicblock-labs/ephemeral-rollups-sdk": "0.20.1",
+    "@magicblock-labs/gum-sdk": "3.0.10",
+    "@solana/web3.js": "^1.98.4"
+  },
+  "devDependencies": {
+    "@magicblock-labs/ephemeral-validator": "2.0.3",
+    "@types/node": "^24.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "~5.8.3"
+  }
+}
