@@ -7,6 +7,7 @@ use crate::{
 };
 
 pub const CONFIG_SEED: &[u8] = b"config";
+pub const BOT_AUTHORITY_SEED: &[u8] = b"bot_authority";
 pub const ROOM_SEED: &[u8] = b"room";
 pub const PLAYER_SEED: &[u8] = b"player";
 pub const BASE_SEED: &[u8] = b"base";
@@ -20,6 +21,14 @@ pub struct Config {
     pub next_room_id: u64,
     /// Legacy slot retained for deployed Config accounts. Creature IDs are allocated by Room.
     pub next_creature_id: u64,
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct BotAuthority {
+    pub authority: Pubkey,
+    pub added_by: Pubkey,
+    pub bump: u8,
 }
 
 #[account]
