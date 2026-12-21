@@ -1,0 +1,413 @@
+/* Effects over the arena. Sits above the HUD (z-index 20) and never takes input,
+   apart from the explorer link. Notices stack under the HUD's top row; set
+   --fx-top on a parent to move the stack. */
+
+.overlay {
+  --fx-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  font-family: var(--font-ui);
+  font-size: var(--text-small);
+  line-height: 1.3;
+  color: var(--chalk);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.confettiCanvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.stack {
+  position: absolute;
+  top: var(--fx-top, 88px);
+  left: 16px;
+  right: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Exits: every notice fades, faster than it came in. */
+.leaving {
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+
+/* ---------------- Being robbed ---------------- */
+
+/* One slow swell every 1.2 s (0.8 Hz); the safety limit is 3 flashes per second. */
+.robberyFrame {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  border: 6px solid var(--alarm);
+  box-shadow: inset 0 0 40px rgba(255, 84, 104, 0.4);
+  opacity: 0.92;
+  animation: robberyPulse 1200ms ease-in-out infinite;
+}
+
+.robberyAlert {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 520px;
+  box-sizing: border-box;
+  padding: 8px 16px;
+  background: var(--ink);
+  border: 2px solid var(--alarm);
+  border-radius: 2px;
+  animation: noticeEnter 180ms var(--fx-ease-out);
+}
+
+.robberyAlert svg {
+  flex-shrink: 0;
+  color: var(--alarm);
+}
+
+.robberyText {
+  display: flex;
+  flex-direction: column;
+}
+
+.robberyHeadline {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: var(--text-lead);
+  line-height: 1.05;
+  letter-spacing: 0.01em;
+  color: var(--alarm);
+}
+
+.thiefArrow {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px 5px 5px;
+  background: var(--ink);
+  border: 2px solid var(--alarm);
+  border-radius: 2px;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: var(--text-body);
+  line-height: 1;
+  white-space: nowrap;
+  will-change: transform;
+}
+
+.thiefArrowGlyph {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--alarm);
+  color: var(--ink);
+}
+
+.thiefCrewPip {
+  width: 8px;
+  height: 14px;
+  border-radius: 1px;
+}
+
+/* ---------------- Legendary on the belt ---------------- */
+
+.legendary {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 10px 28px 12px;
+  background: var(--ink);
+  border: 2px solid var(--sodium);
+  border-radius: 2px;
+  text-align: center;
+  animation: noticeEnter 240ms var(--fx-ease-out);
+}
+
+.legendaryName {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: var(--text-display);
+  line-height: 0.95;
+  color: var(--sodium);
+}
+
+.legendaryDetail {
+  margin-top: 4px;
+  font-size: var(--text-body);
+  font-weight: 700;
+}
+
+/* ---------------- Shipping tags: steal and TAGGED! ---------------- */
+
+.tag {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 10px 16px 10px 30px;
+  background: var(--tag-paper);
+  color: var(--tag-ink);
+  /* Chamfered left end, same 10px notch as the HUD tags */
+  clip-path: polygon(
+    10px 0,
+    100% 0,
+    100% 100%,
+    10px 100%,
+    0 calc(100% - 10px),
+    0 10px
+  );
+  animation: stampLand 180ms var(--fx-ease-out);
+}
+
+.tagEyelet {
+  position: absolute;
+  left: 9px;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  margin-top: -5px;
+  box-sizing: border-box;
+  border: 2px solid var(--tag-ink);
+  border-radius: 50%;
+  background: var(--ink);
+}
+
+.stamp {
+  padding: 2px 8px;
+  border: 3px solid var(--tag-stamp);
+  border-radius: 2px;
+  color: var(--tag-stamp);
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: var(--text-title);
+  line-height: 1;
+  letter-spacing: 0.02em;
+  transform: rotate(-3deg);
+}
+
+.tagText {
+  font-weight: 700;
+}
+
+.tagBarcode {
+  display: block;
+  width: 100%;
+  height: 8px;
+}
+
+.stealRow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.stealValue {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: var(--text-display);
+  line-height: 0.95;
+  font-variant-numeric: tabular-nums;
+}
+
+.explorerLink {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+  min-height: var(--touch-target);
+  padding: 0 14px;
+  border-radius: 2px;
+  background: var(--ink);
+  color: var(--sodium);
+  font-size: var(--text-body);
+  font-weight: 700;
+  text-underline-offset: 3px;
+  pointer-events: auto;
+}
+
+/* Inset ring: the tag's clip-path would cut an outer one */
+.explorerLink:focus-visible {
+  outline: 3px solid var(--sodium);
+  outline-offset: -5px;
+  box-shadow: none;
+}
+
+.taggedAnchor {
+  position: absolute;
+  transform: translate(-50%, -50%);
+}
+
+.taggedTag {
+  width: max-content;
+}
+
+.taggedTag .stamp {
+  font-size: var(--text-headline);
+}
+
+/* ---------------- Last ten seconds and the bell ---------------- */
+
+.countdown {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 18px;
+  background: var(--ink);
+  border: 2px solid var(--alarm);
+  border-radius: 2px;
+  font-size: var(--text-body);
+  font-weight: 700;
+}
+
+.countdownDigits {
+  min-width: 1.1em;
+  text-align: center;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: var(--text-hero);
+  line-height: 0.9;
+  font-variant-numeric: tabular-nums;
+  /* Scale only: a fade each second would read as blinking */
+  animation: digitLand 180ms var(--fx-ease-out);
+}
+
+.bell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 14px 32px 16px;
+  background: var(--sodium);
+  color: var(--ink);
+  border: 2px solid var(--ink);
+  border-radius: 2px;
+  text-align: center;
+  animation: noticeEnter 200ms var(--fx-ease-out);
+}
+
+.bellTitle {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: var(--text-hero);
+  line-height: 0.92;
+}
+
+.bellDetail {
+  margin-top: 4px;
+  font-size: var(--text-body);
+  font-weight: 700;
+}
+
+/* ---------------- Small slip above the HUD's bottom row ---------------- */
+
+.slip {
+  position: absolute;
+  bottom: var(--fx-bottom, 76px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 32px);
+  box-sizing: border-box;
+  padding: 6px 14px;
+  background: var(--panel);
+  border: 1px solid var(--chalk-muted);
+  border-radius: 2px;
+  font-weight: 700;
+  text-align: center;
+}
+
+/* ---------------- Motion: transform and opacity only ---------------- */
+
+@keyframes robberyPulse {
+  0%,
+  100% {
+    opacity: 0.4;
+  }
+  50% {
+    opacity: 0.95;
+  }
+}
+
+@keyframes noticeEnter {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+}
+
+@keyframes stampLand {
+  from {
+    opacity: 0;
+    transform: scale(1.14);
+  }
+}
+
+@keyframes digitLand {
+  from {
+    transform: scale(1.18);
+  }
+}
+
+@media (max-width: 640px) {
+  .stack {
+    top: var(--fx-top, 96px);
+    left: 10px;
+    right: 10px;
+  }
+
+  .slip {
+    bottom: var(--fx-bottom, 92px);
+  }
+
+  .robberyAlert {
+    padding: 7px 12px;
+    gap: 10px;
+  }
+
+  .legendaryName,
+  .stealValue,
+  .bellTitle,
+  .countdownDigits {
+    font-size: var(--text-headline);
+  }
+
+  .stamp,
+  .taggedTag .stamp {
+    font-size: var(--text-title);
+  }
+}
+
+.reducedMotion .robberyFrame,
+.reducedMotion .robberyAlert,
+.reducedMotion .legendary,
+.reducedMotion .tag,
+.reducedMotion .countdownDigits,
+.reducedMotion .bell {
+  animation: none;
+}

@@ -1,0 +1,304 @@
+/* Settings dialog: flat depot surfaces, sodium for the one active choice, 44px targets. */
+
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  box-sizing: border-box;
+  background: rgba(13, 12, 26, 0.78);
+  animation: fadeIn 160ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.dialog {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 440px;
+  max-height: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  background: var(--panel);
+  color: var(--chalk);
+  border: 2px solid var(--chalk-muted);
+  border-radius: 3px;
+  font-family: var(--font-ui);
+  font-size: var(--text-body);
+  animation: dialogIn 200ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+/* Focus lands here on open only to announce the dialog; the first Tab goes to a control */
+.dialog:focus-visible {
+  box-shadow: none;
+}
+
+.header,
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+  padding: 10px 16px;
+  background: var(--ink);
+}
+
+.title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: var(--text-headline);
+  line-height: 1;
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding: 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sectionTitle {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: var(--text-lead);
+  line-height: 1.1;
+}
+
+.soundHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* ---------------- Buttons ---------------- */
+
+.closeButton,
+.muteButton,
+.resetButton,
+.doneButton,
+.segmentedButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: var(--touch-target);
+  padding: 0 14px;
+  box-sizing: border-box;
+  border: 1px solid var(--chalk-muted);
+  border-radius: 2px;
+  background: var(--asphalt);
+  color: var(--chalk);
+  font-family: var(--font-ui);
+  font-size: var(--text-body);
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease,
+    transform 140ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.closeButton:active,
+.muteButton:active,
+.resetButton:active,
+.doneButton:active,
+.segmentedButton:active {
+  transform: scale(0.97);
+}
+
+.closeButton {
+  width: var(--touch-target);
+  padding: 0;
+}
+
+.muteButton {
+  min-width: 128px;
+}
+
+.muted {
+  background: var(--alarm);
+  border-color: var(--alarm);
+  color: var(--ink);
+}
+
+.keyCap {
+  min-width: 22px;
+  padding: 3px 4px;
+  box-sizing: border-box;
+  border-radius: 2px;
+  background: var(--ink);
+  color: var(--chalk);
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: var(--text-small);
+  line-height: 1;
+}
+
+.doneButton {
+  min-width: 108px;
+  border-color: var(--sodium);
+  background: var(--sodium);
+  color: var(--ink);
+}
+
+/* ---------------- Volume sliders ---------------- */
+
+.sliderRow {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+}
+
+.sliderLabel {
+  font-weight: 700;
+}
+
+.sliderValue {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: var(--text-lead);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.sliderInput {
+  --track: linear-gradient(
+    to right,
+    var(--sodium) var(--fill, 0%),
+    var(--ink) var(--fill, 0%)
+  );
+
+  grid-column: 1 / -1;
+  appearance: none;
+  width: 100%;
+  height: var(--touch-target);
+  margin: 0;
+  background: transparent;
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.sliderInput::-webkit-slider-runnable-track {
+  height: 10px;
+  box-sizing: border-box;
+  border: 1px solid var(--chalk-muted);
+  border-radius: 2px;
+  background: var(--track);
+}
+
+.sliderInput::-webkit-slider-thumb {
+  appearance: none;
+  width: 22px;
+  height: 28px;
+  margin-top: -10px;
+  box-sizing: border-box;
+  border: 2px solid var(--ink);
+  border-radius: 2px;
+  background: var(--chalk);
+}
+
+.sliderInput::-moz-range-track {
+  height: 10px;
+  box-sizing: border-box;
+  border: 1px solid var(--chalk-muted);
+  border-radius: 2px;
+  background: var(--track);
+}
+
+.sliderInput::-moz-range-thumb {
+  width: 22px;
+  height: 28px;
+  box-sizing: border-box;
+  border: 2px solid var(--ink);
+  border-radius: 2px;
+  background: var(--chalk);
+}
+
+/* The ring goes on the thumb: around the 44px input it would cut into the label */
+.sliderInput:focus-visible {
+  box-shadow: none;
+}
+
+.sliderInput:focus-visible::-webkit-slider-thumb {
+  box-shadow: var(--focus-ring);
+}
+
+.sliderInput:focus-visible::-moz-range-thumb {
+  box-shadow: var(--focus-ring);
+}
+
+/* ---------------- Segmented controls ---------------- */
+
+.segmentedGroup {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  background: var(--ink);
+  border: 1px solid var(--chalk-muted);
+  border-radius: 2px;
+}
+
+.segmentedButton {
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+}
+
+.segmentedButton[aria-pressed="true"] {
+  background: var(--sodium);
+  color: var(--ink);
+}
+
+.fieldNote {
+  margin: 0;
+  font-size: var(--text-small);
+  line-height: 1.4;
+  color: var(--chalk-muted);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .closeButton:hover,
+  .muteButton:not(.muted):hover,
+  .resetButton:hover,
+  .segmentedButton[aria-pressed="false"]:hover {
+    background: var(--yard-line);
+  }
+
+  .doneButton:hover {
+    background: var(--chalk);
+  }
+}
+
+@media (max-width: 420px) {
+  .backdrop {
+    padding: 10px;
+  }
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes dialogIn {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}

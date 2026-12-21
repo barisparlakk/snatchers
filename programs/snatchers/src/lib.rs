@@ -110,4 +110,50 @@ pub mod snatchers {
     ) -> Result<()> {
         instructions::move_player::handle(ctx, x, y, client_sequence)
     }
+
+    pub fn buy(ctx: Context<Buy>, belt_slot: u8, expected_creature_id: u64) -> Result<()> {
+        instructions::buy::handle(ctx, belt_slot, expected_creature_id)
+    }
+
+    pub fn place<'info>(ctx: Context<'info, OwnPedestal<'info>>, pedestal_idx: u8) -> Result<()> {
+        instructions::place::handle(ctx, pedestal_idx)
+    }
+
+    pub fn sell_to_bank<'info>(
+        ctx: Context<'info, OwnPedestal<'info>>,
+        pedestal_idx: u8,
+    ) -> Result<()> {
+        instructions::sell_to_bank::handle(ctx, pedestal_idx)
+    }
+
+    pub fn buy_insurance<'info>(
+        ctx: Context<'info, OwnPedestal<'info>>,
+        pedestal_idx: u8,
+    ) -> Result<()> {
+        instructions::buy_insurance::handle(ctx, pedestal_idx)
+    }
+
+    pub fn lock_door(ctx: Context<LockDoor>) -> Result<()> {
+        instructions::lock_door::handle(ctx)
+    }
+
+    pub fn grab<'info>(
+        ctx: Context<'info, Raid<'info>>,
+        base_idx: u8,
+        pedestal_idx: u8,
+    ) -> Result<()> {
+        instructions::raid::grab(ctx, base_idx, pedestal_idx)
+    }
+
+    pub fn deposit<'info>(ctx: Context<'info, Deposit<'info>>) -> Result<()> {
+        instructions::deposit::handle(ctx)
+    }
+
+    pub fn tag<'info>(ctx: Context<'info, Raid<'info>>, carrier_base_idx: u8) -> Result<()> {
+        instructions::raid::tag(ctx, carrier_base_idx)
+    }
+
+    pub fn drop<'info>(ctx: Context<'info, DropCreature<'info>>) -> Result<()> {
+        instructions::drop::handle(ctx)
+    }
 }

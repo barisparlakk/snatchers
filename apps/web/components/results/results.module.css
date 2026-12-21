@@ -1,0 +1,258 @@
+/* Results: one paper manifest for the ranking, a yard-side board for the highlights. */
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+  gap: 40px;
+  align-items: start;
+  padding-bottom: 48px;
+}
+
+.manifest {
+  position: relative;
+  padding: 24px 28px 22px 56px;
+  background: var(--tag-paper);
+  color: var(--tag-ink);
+  clip-path: polygon(20px 0, 100% 0, 100% 100%, 20px 100%, 0 calc(100% - 20px), 0 20px);
+}
+
+.manifestEyelet {
+  position: absolute;
+  top: 32px;
+  left: 18px;
+  width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  border: 2.5px solid var(--tag-ink);
+  border-radius: 50%;
+  background: var(--ink);
+}
+
+.manifestHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+  padding-bottom: 12px;
+  border-bottom: 2.5px solid var(--tag-ink);
+  font-size: var(--text-small);
+}
+
+.manifestTitle {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: var(--text-title);
+  line-height: 1;
+}
+
+.ranking {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rankRow {
+  display: grid;
+  grid-template-columns: 28px 14px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 11px 0;
+  border-bottom: 1px dashed rgba(42, 30, 18, 0.45);
+}
+
+.place,
+.worth {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: var(--text-title);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.crew {
+  width: 14px;
+  height: 34px;
+  box-sizing: border-box;
+  border: 2px solid var(--tag-ink);
+}
+
+.who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
+  min-width: 0;
+}
+
+.name {
+  min-width: 0;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.bot {
+  padding: 1px 7px;
+  border: 1.5px solid var(--tag-ink);
+  border-radius: 2px;
+  font-size: var(--text-caption);
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.record {
+  flex-basis: 100%;
+  font-size: var(--text-small);
+}
+
+.rankRow:first-child {
+  padding: 18px 0;
+}
+
+.rankRow:first-child .place,
+.rankRow:first-child .worth {
+  font-size: var(--text-display);
+}
+
+.rankRow:first-child .name {
+  font-size: var(--text-lead);
+}
+
+.rankRow:first-child .crew {
+  height: 48px;
+}
+
+.rankRow:first-child .worth {
+  color: var(--tag-stamp);
+}
+
+.manifestBarcode {
+  display: block;
+  width: 220px;
+  max-width: 100%;
+  height: 18px;
+  margin-top: 18px;
+}
+
+/* ---------------- Highlights ---------------- */
+
+.highlights {
+  border-top: 3px solid var(--sodium);
+}
+
+.highlight {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--yard-line);
+}
+
+.highlight p {
+  margin: 6px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.highlightTitle {
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: 400;
+  color: var(--chalk-muted);
+}
+
+.highlight .figure,
+.highlight .mvpName {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: var(--text-headline);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.highlight .mvpName {
+  font-size: var(--text-title);
+}
+
+/* ---------------- Sections below ---------------- */
+
+.section {
+  padding: 32px 0 48px;
+  border-top: 1px solid var(--yard-line);
+}
+
+.sectionTitle {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: var(--text-title);
+  line-height: 1;
+}
+
+.sectionNote {
+  margin: 8px 0 0;
+  max-width: 60ch;
+  color: var(--chalk-muted);
+}
+
+.receipts,
+.choices {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.receipts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 28px;
+}
+
+.choices li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+}
+
+.choices li > span {
+  flex: 1 1 200px;
+  font-weight: 700;
+}
+
+@media (max-width: 860px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 32px;
+  }
+}
+
+@media (max-width: 640px) {
+  .manifest {
+    padding: 18px 16px 18px 34px;
+    clip-path: polygon(14px 0, 100% 0, 100% 100%, 14px 100%, 0 calc(100% - 14px), 0 14px);
+  }
+
+  .manifestEyelet {
+    top: 24px;
+    left: 11px;
+    width: 12px;
+    height: 12px;
+  }
+
+  .rankRow {
+    grid-template-columns: 18px 10px minmax(0, 1fr) auto;
+    gap: 10px;
+  }
+
+  .crew {
+    width: 10px;
+  }
+
+  .rankRow:first-child .place,
+  .rankRow:first-child .worth {
+    font-size: var(--text-headline);
+  }
+}

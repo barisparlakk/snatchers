@@ -1,0 +1,323 @@
+/* The rack: creatures on one continuous belt, shipping tags hanging below it. */
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.count {
+  margin: 0;
+  color: var(--chalk-muted);
+}
+
+.rackSection {
+  padding: 20px 0 32px;
+}
+
+.rackTitle {
+  margin: 0 0 12px;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: var(--text-title);
+  line-height: 1;
+}
+
+.rack {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  row-gap: 32px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  list-style: none;
+}
+
+.slot {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.bay {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  height: 148px;
+  background: var(--asphalt);
+}
+
+.sprite,
+.picture,
+.crate {
+  width: 128px;
+  height: 128px;
+}
+
+.sprite {
+  background-repeat: no-repeat;
+}
+
+.picture {
+  object-fit: contain;
+}
+
+.crate {
+  width: 88px;
+  height: 88px;
+  fill: var(--panel);
+  stroke: var(--chalk-muted);
+  stroke-width: 2.5;
+}
+
+/* Belt edge with rollers. The last slot carries it, and the floor behind it, to the end. */
+.rail {
+  position: relative;
+  height: 14px;
+  background: repeating-linear-gradient(90deg, var(--yard-line) 0 10px, var(--panel) 10px 26px);
+  border-top: 3px solid var(--sodium);
+}
+
+.slot:last-child .rail::after,
+.slot:last-child .bay::after {
+  content: "";
+  position: absolute;
+  left: 100%;
+  width: 1200px;
+}
+
+.slot:last-child .rail::after {
+  top: -3px;
+  height: 14px;
+  background: inherit;
+  border-top: 3px solid var(--sodium);
+}
+
+.slot:last-child .bay::after {
+  top: 0;
+  height: 148px;
+  background: var(--asphalt);
+}
+
+.tag {
+  position: relative;
+  flex: 1;
+  margin: 18px 14px 0;
+  padding: 24px 16px 12px;
+  background: var(--tag-paper);
+  color: var(--tag-ink);
+  clip-path: polygon(14px 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%, 0 14px);
+  transform: rotate(var(--tag-tilt, 0deg));
+  transform-origin: 50% 0;
+}
+
+.tagEyelet {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  width: 11px;
+  height: 11px;
+  margin-left: -5px;
+  box-sizing: border-box;
+  border: 2px solid var(--tag-ink);
+  border-radius: 50%;
+  background: var(--ink);
+}
+
+.tagName {
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: 700;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.tagTraits,
+.tagNote {
+  margin: 4px 0 0;
+  font-size: var(--text-small);
+  line-height: 1.35;
+}
+
+.raritySwatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border: 1.5px solid var(--tag-ink);
+}
+
+.tagPrice {
+  margin: 10px 0 0;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: var(--text-headline);
+  line-height: 0.95;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.tagUnit {
+  font-size: var(--text-lead);
+}
+
+.tagBarcode {
+  display: block;
+  width: 100%;
+  height: 12px;
+  margin-top: 12px;
+}
+
+.slotAction {
+  display: flex;
+  padding: 16px 14px 0;
+}
+
+.slotAction > * {
+  flex: 1;
+}
+
+/* ---------------- Dialog content ---------------- */
+
+.docket {
+  margin: 0;
+  padding: 6px 16px;
+  background: var(--tag-paper);
+  color: var(--tag-ink);
+}
+
+.docket > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 16px;
+  padding: 10px 0;
+}
+
+.docket > div + div {
+  border-top: 1px dashed rgba(42, 30, 18, 0.45);
+}
+
+.docket dt {
+  font-size: var(--text-small);
+}
+
+.docket dd {
+  margin: 0;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.dialogNote {
+  margin: 12px 0 0;
+  color: var(--chalk-muted);
+}
+
+form > .dialogNote {
+  margin-top: 0;
+}
+
+.priceLabel {
+  display: block;
+  margin: 16px 0 6px;
+  font-weight: 700;
+}
+
+.priceInput {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 56px;
+  padding: 0 14px;
+  background: var(--ink);
+  color: var(--chalk);
+  border: 1.5px solid var(--chalk-muted);
+  border-radius: 2px;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: var(--text-title);
+  font-variant-numeric: tabular-nums;
+}
+
+.priceInput[aria-invalid="true"] {
+  border-color: var(--alarm);
+}
+
+.priceError {
+  margin: 8px 0 0;
+  color: var(--alarm);
+  font-weight: 700;
+}
+
+/* ---------------- Phone: picture beside its tag ---------------- */
+
+@media (max-width: 640px) {
+  .rack {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 24px;
+  }
+
+  .slot {
+    display: grid;
+    grid-template-columns: 112px minmax(0, 1fr);
+    grid-template-rows: 1fr auto auto;
+  }
+
+  .bay {
+    height: auto;
+    min-height: 112px;
+  }
+
+  .slot:last-child .bay::after,
+  .slot:last-child .rail::after {
+    content: none;
+  }
+
+  .sprite,
+  .picture {
+    width: 100px;
+    height: 100px;
+  }
+
+  .crate {
+    width: 72px;
+    height: 72px;
+  }
+
+  .tag {
+    grid-column: 2;
+    grid-row: 1 / 3;
+    margin: 0;
+    padding: 12px 14px 10px 30px;
+    clip-path: polygon(12px 0, 100% 0, 100% 100%, 12px 100%, 0 calc(100% - 12px), 0 12px);
+    transform: none;
+  }
+
+  .tagEyelet {
+    top: 50%;
+    left: 10px;
+    margin: -5px 0 0;
+  }
+
+  .tagPrice {
+    margin-top: 6px;
+    font-size: var(--text-title);
+  }
+
+  .slotAction {
+    grid-column: 1 / 3;
+    padding: 10px 0 0;
+  }
+}

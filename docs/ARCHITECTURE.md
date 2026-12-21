@@ -133,7 +133,7 @@ pub struct Listing {          // L1 only, PDA ["listing", asset]
 | `delegate_room` / `delegate_player` / `delegate_base` | L1 | payer | delegate to ER (template pattern) |
 | `start_round` | ER | creator or crank | state → Running, set start/end slot, pre-roll VRF |
 | `move(x, y)` | ER | session key | step ≤ max_step, rate limit, not in wall bitmap, not inside locked rival base, not stunned |
-| `buy(belt_slot)` | ER | session key | within radius of belt item, not carrying, cash ≥ price |
+| `buy(belt_slot, expected_creature_id)` | ER | session key | within radius of belt item, not carrying, cash ≥ price |
 | `place(pedestal_idx)` | ER | session key | inside own base, pedestal free, carrying |
 | `grab(base_idx, pedestal_idx)` | ER | session key | inside rival base, within radius, not carrying, rival base exists |
 | `deposit()` | ER | session key | crossed own base line while carrying; auto-place; **if Stolen → transfer + commit both Base accounts to L1**; pay insurance if insured |

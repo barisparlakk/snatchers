@@ -21,3 +21,9 @@ Every external asset used in Snatchers is listed here with its source and licens
 |---|---|---|---|---|
 | 12 Original Snatchers Creature Sprites | `assets/creatures/svg/*.svg`, `assets/creatures/normalized/*.png`, `assets/creatures/creatures.png`, `assets/creatures/creatures.json`, `apps/web/public/creatures/*` | Snatchers Team (Original) | Project License (Original Work) | Hand-authored original vector sprites rasterized at 512×512 and normalized to 128×128 RGBA PNGs + 512×384 Phaser atlas. See `assets/creatures/ORIGINALITY.md`. |
 | `@resvg/resvg-js-cli` (build-time rasterizer) | Invoked by `assets/pipeline/rasterize-svg.mjs` | Yisibl / resvg (`github.com/yisibl/resvg-js`) | MIT / Apache-2.0 | Free local SVG-to-PNG rasterizer used only at build time; not bundled in runtime output. |
+
+## Audio
+
+| Asset | File(s) in repo | Author / Source | License | Notes |
+|---|---|---|---|---|
+| Synthesized SFX & Night-Shift Music | `apps/web/game/audio/engine.ts`, `apps/web/game/audio/sfx.ts`, `apps/web/game/audio/music.ts` | Snatchers Team (Original) | Project License (Original Work) | All sound effects and generative background music are synthesized at runtime using the browser Web Audio API (oscillators, procedural noise buffers, envelopes, and filters). No audio files or third-party sample packs are downloaded or bundled, so no external audio licenses apply. |

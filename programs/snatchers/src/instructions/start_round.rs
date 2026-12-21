@@ -44,5 +44,5 @@ pub fn handle<'info>(ctx: Context<'info, StartRound<'info>>) -> Result<()> {
     room.end_slot = now.saturating_add(ms_to_slots(ROUND_DURATION_MS, ms_per_slot));
     room.next_spawn_slot = now.saturating_add(ms_to_slots(CONVEYOR_SPAWN_INTERVAL_MS, ms_per_slot));
     room.state = RoomState::Running;
-    vrf::request_next_roll(room, ctx.remaining_accounts)
+    vrf::request_next_roll(room, now, ctx.remaining_accounts)
 }
