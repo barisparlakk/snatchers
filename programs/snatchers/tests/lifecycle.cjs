@@ -37,10 +37,22 @@ test("Snatchers round lifecycle with real Ephemeral Rollup delegation", {
 
   const pda = (seeds, owner = program.programId) => PublicKey.findProgramAddressSync(seeds, owner)[0];
   const systemProgram = SystemProgram.programId;
+  // Devnet L1 drops unprioritized transactions under load. Pay a small priority fee there
+  // and retry expired attempts with a fresh blockhash.
+  const l1Priority = local ? [] : [ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 50_000 })];
   const send = async (conn, instructions, signer = creator) => {
-    const transaction = new Transaction().add(...[instructions].flat());
+    const build = () => new Transaction().add(...(conn === l1 ? l1Priority : []), ...[instructions].flat());
+    let transaction = build();
     try {
-      return await sendAndConfirmTransaction(conn, transaction, [signer], { commitment: "confirmed" });
+      for (let attempt = 1; ; attempt++) {
+        try {
+          return await sendAndConfirmTransaction(conn, transaction, [signer], { commitment: "confirmed" });
+        } catch (error) {
+          if (attempt >= 3 || !/block height exceeded|has expired/.test(String(error?.message))) throw error;
+          t.diagnostic("Retrying expired transaction " + error.signature);
+          transaction = build();
+        }
+      }
     } catch (error) {
       try {
         const simulation = await conn.simulateTransaction(transaction, [signer]);
