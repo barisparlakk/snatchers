@@ -36,7 +36,13 @@ pub fn handle<'info>(ctx: Context<'info, EndRound<'info>>) -> Result<()> {
         Clock::get()?.slot >= room.end_slot,
         SnatchersError::RoundStillRunning
     );
-    crank_tick::advance(room, ctx.bumps.room, room.end_slot, ctx.remaining_accounts)
+    crank_tick::advance(
+        room,
+        ctx.bumps.room,
+        room.end_slot,
+        false,
+        ctx.remaining_accounts,
+    )
 }
 
 #[commit]

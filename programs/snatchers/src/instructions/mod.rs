@@ -62,3 +62,9 @@ pub(crate) use crank_tick::{__client_accounts_crank_tick, __client_accounts_sche
 pub(crate) use crank_tick::{
     __cpi_client_accounts_crank_tick, __cpi_client_accounts_schedule_crank,
 };
+
+pub mod vrf;
+pub use vrf::VrfCallback;
+pub(crate) use vrf::__client_accounts_vrf_callback;
+#[cfg(feature = "cpi")]
+pub(crate) use vrf::__cpi_client_accounts_vrf_callback;

@@ -50,6 +50,7 @@ pub struct Room {
     /// Fractional milli-cash carried forward per seat, with a denominator of 1000.
     pub income_remainders: [u16; BASE_SLOT_COUNT],
     pub crank_scheduled: bool,
+    pub vrf_request_pending: bool,
 }
 
 impl Room {

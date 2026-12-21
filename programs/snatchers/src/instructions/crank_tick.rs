@@ -14,7 +14,10 @@ use crate::{
         CRANK_INTERVAL_MS,
     },
     errors::SnatchersError,
-    instructions::end_round::{seat_account_keys, validate_seat_keys},
+    instructions::{
+        end_round::{seat_account_keys, validate_seat_keys},
+        vrf,
+    },
     state::{Base, BeltItem, CreatureRec, PlayerState, Room, RoomState, ROOM_SEED},
 };
 
@@ -92,6 +95,7 @@ pub fn schedule(ctx: Context<ScheduleCrank>) -> Result<()> {
     // Trigger already marks the crank writable. Match that flag in the scheduled tick
     // so the final tick can cancel the crank and return the sponsor's rent.
     metas.extend(hydra.scheduled_metas());
+    metas.extend(vrf::scheduled_metas());
 
     let interval = ms_to_slots(CRANK_INTERVAL_MS, u64::from(room.ms_per_slot));
     let id = room.id.to_le_bytes();
@@ -134,23 +138,29 @@ pub fn handle<'info>(ctx: Context<'info, CrankTick<'info>>) -> Result<()> {
         SnatchersError::RoundNotRunning
     );
     let slot = Clock::get()?.slot.min(room.end_slot);
-    advance(room, ctx.bumps.room, slot, ctx.remaining_accounts)
+    advance(room, ctx.bumps.room, slot, true, ctx.remaining_accounts)
 }
 
 pub(super) fn advance<'info>(
     room: &mut Account<'info, Room>,
     bump: u8,
     slot: u64,
+    allow_vrf: bool,
     accounts: &'info [AccountInfo<'info>],
 ) -> Result<()> {
     let seats = room.occupied_seats();
     let (seat_accounts, extras) = accounts
         .split_at_checked(2 * seats.count_ones() as usize)
         .ok_or(SnatchersError::InvalidRoomAccounts)?;
-    require!(
-        extras.is_empty() || (room.crank_scheduled && extras.len() == 4),
-        SnatchersError::InvalidRoomAccounts
-    );
+    // Extra accounts are the optional four Hydra accounts followed by the optional
+    // five VRF accounts. Their distinct lengths let keepers pass either group.
+    let (hydra, vrf) = match extras.len() {
+        0 => (extras, extras),
+        4 if room.crank_scheduled => (extras, &[][..]),
+        5 if allow_vrf => (&[][..], extras),
+        9 if room.crank_scheduled && allow_vrf => extras.split_at(4),
+        _ => return err!(SnatchersError::InvalidRoomAccounts),
+    };
     validate_seat_keys(room, room.key(), seats, seats, seat_accounts)?;
     settle_income(room, slot, seat_accounts)?;
 
@@ -164,12 +174,14 @@ pub(super) fn advance<'info>(
 
     if slot == room.end_slot {
         if room.crank_scheduled {
-            cancel(room, bump, extras)?;
+            cancel(room, bump, hydra)?;
         }
         room.pending_roll = None;
+        room.vrf_request_pending = false;
         room.state = RoomState::Settling;
     } else {
         spawn(room, slot)?;
+        vrf::request_next_roll(room, vrf)?;
     }
     Ok(())
 }

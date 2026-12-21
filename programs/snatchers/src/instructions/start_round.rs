@@ -3,6 +3,7 @@ use anchor_lang::prelude::*;
 use crate::{
     constants::{ms_to_slots, CONVEYOR_SPAWN_INTERVAL_MS, MIN_PLAYERS, ROUND_DURATION_MS},
     errors::SnatchersError,
+    instructions::vrf,
     state::{Room, RoomState, ROOM_SEED},
 };
 
@@ -20,7 +21,7 @@ pub struct StartRound<'info> {
     pub room: Box<Account<'info, Room>>,
 }
 
-pub fn handle(ctx: Context<StartRound>) -> Result<()> {
+pub fn handle<'info>(ctx: Context<'info, StartRound<'info>>) -> Result<()> {
     let room = &mut ctx.accounts.room;
     let seats = room.occupied_seats();
     require!(
@@ -43,5 +44,5 @@ pub fn handle(ctx: Context<StartRound>) -> Result<()> {
     room.end_slot = now.saturating_add(ms_to_slots(ROUND_DURATION_MS, ms_per_slot));
     room.next_spawn_slot = now.saturating_add(ms_to_slots(CONVEYOR_SPAWN_INTERVAL_MS, ms_per_slot));
     room.state = RoomState::Running;
-    Ok(())
+    vrf::request_next_roll(room, ctx.remaining_accounts)
 }
