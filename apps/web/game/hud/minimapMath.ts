@@ -1,4 +1,4 @@
-import type { ArenaContract, ArenaPx, ArenaRect } from "../render/types";
+import type { ArenaBelt, ArenaContract, ArenaPx, ArenaRect } from "../render/types";
 
 export interface MinimapLayout {
   readonly x: number;
@@ -204,6 +204,98 @@ export function wallRectsToSvgPath(
     parts.push(`M${x} ${y}h${w}v${h}h-${w}Z`);
   }
   return parts.join("");
+}
+
+export interface MinimapBeltChevron {
+  readonly direction: "left" | "right";
+  readonly cx: number;
+  readonly tipX: number;
+  readonly tailX: number;
+  readonly path: string;
+}
+
+export interface MinimapBeltMarks {
+  readonly beltRect: ArenaRect;
+  readonly displayY: number;
+  readonly displayH: number;
+  readonly spawnPoint: ArenaPx;
+  readonly spawnBox: ArenaRect;
+  readonly spawnCore: ArenaRect;
+  readonly chevrons: readonly MinimapBeltChevron[];
+}
+
+/**
+ * Computes centre-out belt chevrons (left half pointing left, right half pointing right)
+ * and a compact centre spawn hatch marker strictly from `belt.pxRect` and `belt.spawnPx`.
+ */
+export function computeMinimapBeltMarks(
+  belt: ArenaBelt,
+  layout: MinimapLayout,
+): MinimapBeltMarks {
+  const beltRect = projectRectToMinimap(belt.pxRect, layout);
+  const spawnPoint = projectToMinimap(belt.spawnPx, layout);
+  const beltMidY = beltRect.y + beltRect.h / 2;
+  const displayH = Math.max(4, beltRect.h);
+  const displayY = beltMidY - displayH / 2;
+
+  const chevronHalfH = Math.max(1.7, Math.min(3.0, displayH * 0.38));
+  const chevronW = chevronHalfH * 1.05;
+
+  const leftSpan = Math.max(0, spawnPoint.x - beltRect.x);
+  const rightSpan = Math.max(0, beltRect.x + beltRect.w - spawnPoint.x);
+  const outwardFractions = [0.34, 0.7] as const;
+
+  const chevrons: MinimapBeltChevron[] = [];
+
+  for (const fraction of outwardFractions) {
+    const cx = spawnPoint.x - leftSpan * fraction;
+    const tipX = cx - chevronW / 2;
+    const tailX = cx + chevronW / 2;
+    chevrons.push({
+      direction: "left",
+      cx,
+      tipX,
+      tailX,
+      path: `M${tailX.toFixed(2)} ${(beltMidY - chevronHalfH).toFixed(2)}L${tipX.toFixed(2)} ${beltMidY.toFixed(2)}L${tailX.toFixed(2)} ${(beltMidY + chevronHalfH).toFixed(2)}`,
+    });
+  }
+
+  for (const fraction of outwardFractions) {
+    const cx = spawnPoint.x + rightSpan * fraction;
+    const tipX = cx + chevronW / 2;
+    const tailX = cx - chevronW / 2;
+    chevrons.push({
+      direction: "right",
+      cx,
+      tipX,
+      tailX,
+      path: `M${tailX.toFixed(2)} ${(beltMidY - chevronHalfH).toFixed(2)}L${tipX.toFixed(2)} ${beltMidY.toFixed(2)}L${tailX.toFixed(2)} ${(beltMidY + chevronHalfH).toFixed(2)}`,
+    });
+  }
+
+  const spawnBoxW = Math.max(4.6, Math.min(6.4, displayH * 1.05));
+  const spawnBoxH = displayH + 2;
+  const spawnCoreSize = Math.max(2, Math.min(2.8, spawnBoxW * 0.42));
+
+  return {
+    beltRect,
+    displayY,
+    displayH,
+    spawnPoint,
+    spawnBox: {
+      x: spawnPoint.x - spawnBoxW / 2,
+      y: beltMidY - spawnBoxH / 2,
+      w: spawnBoxW,
+      h: spawnBoxH,
+    },
+    spawnCore: {
+      x: spawnPoint.x - spawnCoreSize / 2,
+      y: beltMidY - spawnCoreSize / 2,
+      w: spawnCoreSize,
+      h: spawnCoreSize,
+    },
+    chevrons,
+  };
 }
 
 /**

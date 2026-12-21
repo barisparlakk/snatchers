@@ -5,6 +5,7 @@ import { DEPOT_COLORS, getBaseColorTheme } from "../render/palette";
 import type { ArenaContract } from "../render/types";
 import {
   buildMinimapAriaLabel,
+  computeMinimapBeltMarks,
   computeMinimapLayout,
   extractWallRects,
   projectRectToMinimap,
@@ -54,7 +55,6 @@ const StaticArenaLayer = memo(function StaticArenaLayer({
       h: Math.max(1, layout.height - layout.padding * 2),
     };
     const plazaRect = projectRectToMinimap(arena.plaza.pxRect, layout);
-    const beltRect = projectRectToMinimap(arena.belt.pxRect, layout);
     const wallPath = wallRectsToSvgPath(wallRects, layout);
 
     const bases = arena.bases.map((base) => ({
@@ -64,25 +64,16 @@ const StaticArenaLayer = memo(function StaticArenaLayer({
       theme: getBaseColorTheme(base.index),
     }));
 
-    // Build 3 crisp direction chevrons inside the belt strip pointing left-to-right.
-    const beltMidY = beltRect.y + beltRect.h / 2;
-    const chevronHalfH = Math.max(1.8, Math.min(3.2, beltRect.h * 0.42));
-    const chevronW = chevronHalfH * 1.05;
-    const chevronPositions = [0.24, 0.5, 0.76];
-    const beltChevrons = chevronPositions.map((fraction) => {
-      const cx = beltRect.x + beltRect.w * fraction;
-      const x1 = cx - chevronW / 2;
-      const x2 = cx + chevronW / 2;
-      return `M${x1.toFixed(2)} ${(beltMidY - chevronHalfH).toFixed(2)}L${x2.toFixed(2)} ${beltMidY.toFixed(2)}L${x1.toFixed(2)} ${(beltMidY + chevronHalfH).toFixed(2)}`;
-    });
+    // Build outward-pointing direction chevrons on each half of the centre-out belt
+    // and a compact centre spawn hatch marker from arena.belt.spawnPx.
+    const beltMarks = computeMinimapBeltMarks(arena.belt, layout);
 
     return {
       innerRect,
       plazaRect,
-      beltRect,
+      beltMarks,
       wallPath,
       bases,
-      beltChevrons,
     };
   }, [arena, layout, wallRects]);
 
@@ -151,27 +142,46 @@ const StaticArenaLayer = memo(function StaticArenaLayer({
         );
       })}
 
-      {/* Conveyor belt strip with left-to-right direction chevrons */}
+      {/* Conveyor belt strip with outward centre-out chevrons and spawn hatch mark */}
       <rect
-        x={geometry.beltRect.x}
-        y={geometry.beltRect.y}
-        width={geometry.beltRect.w}
-        height={Math.max(4, geometry.beltRect.h)}
+        x={geometry.beltMarks.beltRect.x}
+        y={geometry.beltMarks.displayY}
+        width={geometry.beltMarks.beltRect.w}
+        height={geometry.beltMarks.displayH}
         fill={DEPOT_COLORS.inkHex}
         stroke={DEPOT_COLORS.sodiumHex}
         strokeWidth={1}
       />
-      {geometry.beltChevrons.map((d, idx) => (
+      {geometry.beltMarks.chevrons.map((chevron, idx) => (
         <path
           key={idx}
-          d={d}
+          d={chevron.path}
           fill="none"
           stroke={DEPOT_COLORS.sodiumHex}
           strokeWidth={1.2}
           strokeLinecap="square"
           strokeLinejoin="miter"
+          data-belt-chevron={chevron.direction}
         />
       ))}
+      <g data-testid="minimap-belt-spawn">
+        <rect
+          x={geometry.beltMarks.spawnBox.x}
+          y={geometry.beltMarks.spawnBox.y}
+          width={geometry.beltMarks.spawnBox.w}
+          height={geometry.beltMarks.spawnBox.h}
+          fill={DEPOT_COLORS.inkHex}
+          stroke={DEPOT_COLORS.sodiumHex}
+          strokeWidth={1.15}
+        />
+        <rect
+          x={geometry.beltMarks.spawnCore.x}
+          y={geometry.beltMarks.spawnCore.y}
+          width={geometry.beltMarks.spawnCore.w}
+          height={geometry.beltMarks.spawnCore.h}
+          fill={DEPOT_COLORS.chalkHex}
+        />
+      </g>
     </g>
   );
 });
