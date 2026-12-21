@@ -9,36 +9,75 @@ import type {
 
 export type { BotDifficulty, PointPx };
 
+/**
+ * Creature currently carried by a player.
+ *
+ * Monetary fields (`incomePerSec`, `bankValue`, `price`) are in **whole units**
+ * (the on-chain program stores milli-units scaled by `CASH_SCALE = 1000`; the runner
+ * adapter divides before constructing `WorldView`).
+ * `creatureId` is the low 32 bits of the on-chain creature id (unique within a room).
+ */
 export interface CarriedCreature {
+  /** Low 32-bit creature identifier (unique within a room). */
   readonly creatureId: number;
   readonly kind: "bought" | "stolen";
-  readonly originalOwnerSeat: number;
+  /**
+   * Mirrors the program's `Carried.from_base`: the seat this creature was last
+   * stolen from (or the buyer's own seat for bought carries) — NOT `original_buyer`.
+   */
+  readonly fromSeat: number;
   readonly fromPedestal?: number;
   readonly rarity?: RarityId;
   readonly mutation?: MutationId;
+  /** Whole cash units per second. */
   readonly incomePerSec?: number;
+  /** Whole cash units. */
   readonly bankValue?: number;
+  /** Whole cash units. */
   readonly price?: number;
 }
 
+/**
+ * Creature parked on a base pedestal.
+ * `id` is the low 32 bits (unique within a room); `incomePerSec` and `bankValue`
+ * are whole cash units (adapter divides on-chain milli-units by `CASH_SCALE`).
+ */
 export interface CreatureView {
+  /** Low 32-bit creature identifier (unique within a room). */
   readonly id: number;
   readonly rarity: RarityId;
   readonly mutation: MutationId;
+  /** Whole cash units per second. */
   readonly incomePerSec: number;
+  /** Whole cash units. */
   readonly bankValue: number;
   readonly species?: SpeciesId;
 }
 
+/**
+ * Active creature riding the conveyor belt.
+ *
+ * `expiresAtSlot` must reflect the item's remaining belt distance when dropped
+ * mid-belt (`spawnSlot + ceil(remainingPx / beltLengthPx * rideDurationSlots)`),
+ * matching `crank_tick::belt_position`.
+ * `price`, `incomePerSec`, and `bankValue` are whole cash units.
+ */
 export interface BeltItemView {
+  /** Low 32-bit creature identifier (unique within a room). */
   readonly id: number;
+  /** Conveyor slot index (`0..CONVEYOR_MAX_VISIBLE_ITEMS - 1`), required by the on-chain `buy` instruction. */
+  readonly beltSlot: number;
   readonly position: PointPx;
   readonly direction: "ltr" | "rtl";
+  /** Whole cash units. */
   readonly price: number;
   readonly rarity: RarityId;
+  /** Slot at which the item falls off the belt, accounting for mid-belt drop offset. */
   readonly expiresAtSlot: number;
   readonly mutation?: MutationId;
+  /** Whole cash units per second. */
   readonly incomePerSec?: number;
+  /** Whole cash units. */
   readonly bankValue?: number;
   readonly species?: SpeciesId;
 }
@@ -47,9 +86,11 @@ export interface MeView {
   readonly seat: number;
   readonly position: PointPx;
   readonly carrying: CarriedCreature | null;
+  /** Whole cash units (adapter divides on-chain milli-cash by `CASH_SCALE`). */
   readonly cash: number;
   readonly stunnedUntilSlot: number;
   readonly recentMoves?: readonly MoveWindowEntry[];
+  /** Low 32-bit creature id recorded on inward own-door crossing (`PlayerState.deposit_crossing_creature_id`). */
   readonly depositCrossingCreatureId?: number | null;
 }
 
@@ -73,6 +114,12 @@ export interface BaseView {
   readonly active?: boolean;
 }
 
+/**
+ * Pure snapshot of the arena passed to `BotBrain.tick`.
+ * All positions are integer px, all timers are ER slots, all cash/price/income/bank
+ * values are whole units (adapter divides on-chain milli-units by `CASH_SCALE`),
+ * and creature ids are low 32-bit integers unique within a room.
+ */
 export interface WorldView {
   readonly slot: number;
   readonly msPerSlot: number;
@@ -86,7 +133,11 @@ export interface WorldView {
 
 export type BotIntent =
   | { readonly kind: "move"; readonly to: PointPx }
-  | { readonly kind: "buy"; readonly beltItemId: number }
+  | {
+      readonly kind: "buy";
+      readonly beltSlot: number;
+      readonly expectedCreatureId: number;
+    }
   | { readonly kind: "place"; readonly pedestalIdx: number }
   | { readonly kind: "grab"; readonly seat: number; readonly pedestalIdx: number }
   | { readonly kind: "deposit" }
@@ -165,12 +216,42 @@ export interface BrainOptions {
   readonly difficulty: BotDifficulty;
   readonly rng: Rng;
   readonly guarantees?: ScriptedGuarantees;
+  /** Optional override for the brain's assumed interaction range (defaults to `TAG_RANGE_PX = 40`). */
+  readonly interactRangePx?: number;
 }
 
 export interface BotBrain {
   tick(view: WorldView): BotIntent;
   onRejected(intent: BotIntent, rejection: Rejection, view: WorldView): void;
   getState(): BrainState;
+}
+
+/** Canonical stable key identifying an intent's action and target for rejection tracking. */
+export function actionTargetKey(intent: BotIntent): string {
+  switch (intent.kind) {
+    case "buy":
+      return `buy:${intent.expectedCreatureId}`;
+    case "grab":
+      return `grab:${intent.seat}:${intent.pedestalIdx}`;
+    case "place":
+      return `place:${intent.pedestalIdx}`;
+    case "deposit":
+      return "deposit";
+    case "tag":
+      return `tag:${intent.carrierSeat}`;
+    case "drop":
+      return "drop";
+    case "lockDoor":
+      return "lockDoor";
+    case "buyInsurance":
+      return `buyInsurance:${intent.pedestalIdx}`;
+    case "sellToBank":
+      return `sellToBank:${intent.pedestalIdx}`;
+    case "move":
+      return "move";
+    case "idle":
+      return "idle";
+  }
 }
 
 /** Deterministic mulberry32 PRNG for tests and reproducible bot runs. */

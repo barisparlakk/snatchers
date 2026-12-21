@@ -4,6 +4,7 @@ import {
   CONVEYOR_MAX_VISIBLE_ITEMS,
   CONVEYOR_RIDE_DURATION_SLOTS,
   CONVEYOR_SPAWN_INTERVAL_SLOTS,
+  CRANK_INTERVAL_SLOTS,
   DOOR_LOCK_DURATION_SLOTS,
   DOOR_LOCK_RECHARGE_SLOTS,
   ER_SLOT_TIME_MS,
@@ -39,6 +40,7 @@ import {
 } from "shared";
 import { createBrain } from "./brain.js";
 import {
+  actionTargetKey,
   createRng,
   type BaseView,
   type BeltItemView,
@@ -53,9 +55,11 @@ import {
   type WorldView,
 } from "./types.js";
 
-/** Default interaction radius matching the on-chain buy/grab/tag instructions (`TAG_RANGE_PX = 40`). */
+/** Default interaction radius matching on-chain buy/grab/tag instructions (`TAG_RANGE_PX = 40`). */
 const DEFAULT_WORLD_INTERACT_RANGE_PX = TAG_RANGE_PX;
 const CONFINED_BOX_PX = 48;
+const CARRY_CONFINED_RADIUS_PX = 96;
+const REJECTION_LOOP_WINDOW_TICKS = 100; // 10 s at 10 Hz
 
 export interface SimRoundOptions {
   readonly seed: number;
@@ -69,6 +73,14 @@ export interface SimRoundOptions {
   readonly viewDelayTicks?: number;
   /** World-enforced range for buy, grab, and kiosk insurance (defaults to `TAG_RANGE_PX = 40`). */
   readonly interactRangePx?: number;
+  /** Optional override for the brain's assumed interaction range. */
+  readonly brainInteractRangePx?: number;
+  /** Probability [0, 1] that a non-idle intent is silently dropped (no world effect, no rejection). */
+  readonly dropRate?: number;
+  /** Probability [0, 1] that a view is replaced with an older snapshot (out-of-order view). */
+  readonly staleViewRate?: number;
+  /** Delay in ticks before `brain.onRejected` is delivered. */
+  readonly rejectionDelayTicks?: number;
 }
 
 export interface SeatSimMetrics {
@@ -88,12 +100,16 @@ export interface SeatSimMetrics {
   readonly insurances: number;
   readonly sales: number;
   readonly drops: number;
+  readonly stolenWalkOuts: number;
   readonly maxStuckTicks: number;
   readonly longestConfinedTicks: number;
+  readonly longestCarryingConfinedTicks: number;
   readonly longestIdleStreakTicks: number;
-  readonly maxConsecutiveSameRejection: number;
+  readonly maxWindowSameActionRejections: number;
   readonly moveRejections: number;
   readonly nonMoveRejections: number;
+  readonly tooFastRejections: number;
+  readonly alreadyOrNotCarryingRejections: number;
 }
 
 export interface SimRoundSummary {
@@ -109,15 +125,20 @@ export interface SimRoundSummary {
   readonly insurances: number;
   readonly sales: number;
   readonly drops: number;
+  readonly stolenWalkOuts: number;
   readonly moveAttempts: number;
   readonly moveRejections: number;
   readonly nonMoveRejections: number;
+  readonly depositRejections: number;
   readonly rejectionsByReason: Readonly<Partial<Record<Rejection, number>>>;
   readonly rejectionsByActionKind: Readonly<Partial<Record<BotIntent["kind"], number>>>;
   readonly maxStuckTicksBySeat: readonly number[];
   readonly longestConfinedTicksBySeat: readonly number[];
+  readonly longestCarryingConfinedTicksBySeat: readonly number[];
   readonly longestIdleStreakTicksBySeat: readonly number[];
-  readonly maxConsecutiveSameRejection: number;
+  readonly maxWindowSameActionRejections: number;
+  readonly tooFastBySeat: readonly number[];
+  readonly alreadyOrNotCarryingBySeat: readonly number[];
   readonly netWorthBySeat: readonly number[];
   readonly perSeat: readonly SeatSimMetrics[];
 }
@@ -140,6 +161,13 @@ interface SimCarried extends CarriedCreature {
   readonly fromPedestal: number;
 }
 
+interface QueuedRejection {
+  readonly deliverTick: number;
+  readonly intent: BotIntent;
+  readonly reason: Rejection;
+  readonly view: WorldView;
+}
+
 interface SimPlayer {
   readonly seat: number;
   readonly difficulty: BotDifficulty;
@@ -154,14 +182,17 @@ interface SimPlayer {
   anchorPos: PointPx;
   ticksAtAnchor: number;
   maxStuckTicks: number;
-  // Confined-box tracking (48x48 px, includes idle ticks, excludes stun)
+  // General 48x48 confined tracking (includes idle, excludes stun)
   nonStunnedPositions: PointPx[];
+  // Carrying 96px-radius confined tracking (contiguous carrying runs, excludes stun)
+  carryingSegmentPositions: PointPx[];
+  longestCarryingConfinedTicks: number;
   currentIdleStreak: number;
   longestIdleStreakTicks: number;
-  // Consecutive identical rejected (action + target) tracker
-  lastRejectedActionKey: string | null;
-  consecutiveSameRejection: number;
-  maxConsecutiveSameRejection: number;
+  // Sliding 10s window rejection loop detector per actionTargetKey (not reset by moves)
+  rejectionTimestampsByKey: Map<string, number[]>;
+  maxWindowSameActionRejections: number;
+  pendingRejections: QueuedRejection[];
   // Counters
   buys: number;
   places: number;
@@ -173,8 +204,11 @@ interface SimPlayer {
   insurances: number;
   sales: number;
   drops: number;
+  stolenWalkOuts: number;
   moveRejections: number;
   nonMoveRejections: number;
+  tooFastRejections: number;
+  alreadyOrNotCarryingRejections: number;
 }
 
 interface SimBase {
@@ -223,10 +257,10 @@ function pickWeighted<T>(
 
 function beltItemPosition(item: SimBeltItem, slot: number): PointPx | null {
   const belt = ARENA_CONTRACT.belt;
-  const span = Math.max(1, item.expiresAtSlot - item.spawnSlot);
   const elapsed = Math.max(0, slot - item.spawnSlot);
   const offset =
-    item.startOffsetPx + Math.floor((elapsed * belt.lengthPx) / span);
+    item.startOffsetPx +
+    Math.floor((elapsed * belt.lengthPx) / CONVEYOR_RIDE_DURATION_SLOTS);
   if (offset >= belt.lengthPx) {
     return null;
   }
@@ -279,45 +313,17 @@ function isInsideAnyBase(pt: PointPx): boolean {
   return false;
 }
 
-function intentActionKey(intent: BotIntent): string {
-  switch (intent.kind) {
-    case "buy":
-      return `buy:${intent.beltItemId}`;
-    case "grab":
-      return `grab:${intent.seat}:${intent.pedestalIdx}`;
-    case "place":
-      return `place:${intent.pedestalIdx}`;
-    case "deposit":
-      return "deposit";
-    case "tag":
-      return `tag:${intent.carrierSeat}`;
-    case "drop":
-      return "drop";
-    case "lockDoor":
-      return "lockDoor";
-    case "buyInsurance":
-      return `buyInsurance:${intent.pedestalIdx}`;
-    case "sellToBank":
-      return `sellToBank:${intent.pedestalIdx}`;
-    case "move":
-      return "move";
-    case "idle":
-      return "idle";
-  }
-}
-
 /**
- * Computes the longest contiguous subsequence of non-stunned positions that stays
- * inside any axis-aligned `boxSize x boxSize` px box.
+ * Computes the longest contiguous subsequence of positions that fits inside either
+ * an axis-aligned `boxSize x boxSize` box or a circle of radius `radiusPx`.
  */
 function computeLongestConfinedTicks(
   positions: readonly PointPx[],
-  boxSize: number,
+  mode: { readonly kind: "box"; readonly size: number } | { readonly kind: "radius"; readonly radius: number },
 ): number {
   const n = positions.length;
   if (n === 0) return 0;
 
-  // Monotonic deques storing indices for min/max X and Y in [left, right]
   const minX: number[] = [];
   const maxX: number[] = [];
   const minY: number[] = [];
@@ -329,6 +335,16 @@ function computeLongestConfinedTicks(
 
   let left = 0;
   let best = 0;
+  const maxDiagSq = mode.kind === "radius" ? 4 * mode.radius * mode.radius : 0;
+
+  const exceedsBound = (): boolean => {
+    const dx = positions[maxX[maxXHead]!]!.x - positions[minX[minXHead]!]!.x;
+    const dy = positions[maxY[maxYHead]!]!.y - positions[minY[minYHead]!]!.y;
+    if (mode.kind === "box") {
+      return dx > mode.size || dy > mode.size;
+    }
+    return dx * dx + dy * dy > maxDiagSq;
+  };
 
   for (let right = 0; right < n; right += 1) {
     const pt = positions[right]!;
@@ -353,10 +369,7 @@ function computeLongestConfinedTicks(
     }
     maxY.push(right);
 
-    while (
-      positions[maxX[maxXHead]!]!.x - positions[minX[minXHead]!]!.x > boxSize ||
-      positions[maxY[maxYHead]!]!.y - positions[minY[minYHead]!]!.y > boxSize
-    ) {
+    while (exceedsBound()) {
       left += 1;
       if (minX[minXHead]! < left) minXHead += 1;
       if (maxX[maxXHead]! < left) maxXHead += 1;
@@ -402,6 +415,12 @@ export function runHeadlessRound(options: SimRoundOptions): SimRoundSummary {
   const interactRangePx = options.interactRangePx ?? DEFAULT_WORLD_INTERACT_RANGE_PX;
   const interactRangeSq = interactRangePx * interactRangePx;
   const tagRangeSq = TAG_RANGE_PX * TAG_RANGE_PX;
+  const dropRate = Math.max(0, Math.min(1, options.dropRate ?? 0));
+  const staleViewRate = Math.max(0, Math.min(1, options.staleViewRate ?? 0));
+  const rejectionDelayTicks = Math.max(
+    0,
+    Math.floor(options.rejectionDelayTicks ?? 0),
+  );
 
   const worldRng = createRng(options.seed ^ 0x9e3779b9);
 
@@ -429,11 +448,13 @@ export function runHeadlessRound(options: SimRoundOptions): SimRoundSummary {
       ticksAtAnchor: 0,
       maxStuckTicks: 0,
       nonStunnedPositions: [],
+      carryingSegmentPositions: [],
+      longestCarryingConfinedTicks: 0,
       currentIdleStreak: 0,
       longestIdleStreakTicks: 0,
-      lastRejectedActionKey: null,
-      consecutiveSameRejection: 0,
-      maxConsecutiveSameRejection: 0,
+      rejectionTimestampsByKey: new Map(),
+      maxWindowSameActionRejections: 0,
+      pendingRejections: [],
       buys: 0,
       places: 0,
       grabs: 0,
@@ -444,8 +465,11 @@ export function runHeadlessRound(options: SimRoundOptions): SimRoundSummary {
       insurances: 0,
       sales: 0,
       drops: 0,
+      stolenWalkOuts: 0,
       moveRejections: 0,
       nonMoveRejections: 0,
+      tooFastRejections: 0,
+      alreadyOrNotCarryingRejections: 0,
     });
 
     bases.push({
@@ -465,23 +489,42 @@ export function runHeadlessRound(options: SimRoundOptions): SimRoundSummary {
           difficulty,
           rng: createRng((options.seed * 1000003 + seat * 7919 + 17) >>> 0),
           guarantees: options.guaranteesBySeat?.[seat],
+          interactRangePx: options.brainInteractRangePx,
         }),
     );
   }
 
-  let belt: SimBeltItem[] = [];
+  // Fixed-slot conveyor mirroring Room.conveyor (`CONVEYOR_MAX_VISIBLE_ITEMS = 5`)
+  const belt: (SimBeltItem | null)[] = new Array<SimBeltItem | null>(
+    CONVEYOR_MAX_VISIBLE_ITEMS,
+  ).fill(null);
   let nextCreatureId = 1;
   let nextSpawnSlot = roundStartSlot;
   let nextIncomeSlot = roundStartSlot + INCOME_SETTLE_INTERVAL_SLOTS;
+  let nextCrankSlot = roundStartSlot + CRANK_INTERVAL_SLOTS;
 
   let moveAttempts = 0;
   let moveRejections = 0;
   let nonMoveRejections = 0;
+  let depositRejections = 0;
   const rejectionsByReason: Partial<Record<Rejection, number>> = {};
   const rejectionsByActionKind: Partial<Record<BotIntent["kind"], number>> = {};
 
+  const flushCarryingConfinement = (p: SimPlayer): void => {
+    if (p.carryingSegmentPositions.length > 0) {
+      const span = computeLongestConfinedTicks(p.carryingSegmentPositions, {
+        kind: "radius",
+        radius: CARRY_CONFINED_RADIUS_PX,
+      });
+      if (span > p.longestCarryingConfinedTicks) {
+        p.longestCarryingConfinedTicks = span;
+      }
+      p.carryingSegmentPositions = [];
+    }
+  };
+
   const restoreStolenToVictim = (carried: SimCarried): void => {
-    const origBase = bases[carried.originalOwnerSeat]!;
+    const origBase = bases[carried.fromSeat]!;
     const fp = carried.fromPedestal;
     if (fp >= 0 && fp < origBase.pedestals.length) {
       origBase.pedestals[fp] = carried.creature;
@@ -491,11 +534,14 @@ export function runHeadlessRound(options: SimRoundOptions): SimRoundSummary {
 
   const captureSnapshot = (slot: number): WorldSnapshot => {
     const beltViews: BeltItemView[] = [];
-    for (const item of belt) {
+    for (let i = 0; i < belt.length; i += 1) {
+      const item = belt[i];
+      if (!item) continue;
       const pos = beltItemPosition(item, slot);
       if (!pos) continue;
       beltViews.push({
         id: item.creature.id,
+        beltSlot: i,
         position: pos,
         direction: item.direction,
         price: item.creature.price,
@@ -517,7 +563,7 @@ export function runHeadlessRound(options: SimRoundOptions): SimRoundSummary {
           ? {
               creatureId: p.carrying.creatureId,
               kind: p.carrying.kind,
-              originalOwnerSeat: p.carrying.originalOwnerSeat,
+              fromSeat: p.carrying.fromSeat,
               fromPedestal: p.carrying.fromPedestal,
               rarity: p.carrying.rarity,
               mutation: p.carrying.mutation,
@@ -582,28 +628,52 @@ export function runHeadlessRound(options: SimRoundOptions): SimRoundSummary {
     intent: BotIntent,
     reason: Rejection,
     view: WorldView,
+    tick: number,
   ): void => {
     rejectionsByReason[reason] = (rejectionsByReason[reason] ?? 0) + 1;
     rejectionsByActionKind[intent.kind] =
       (rejectionsByActionKind[intent.kind] ?? 0) + 1;
+
+    if (reason === "TooFast") {
+      player.tooFastRejections += 1;
+    }
+    if (reason === "AlreadyCarrying" || reason === "NotCarrying") {
+      player.alreadyOrNotCarryingRejections += 1;
+    }
+    if (intent.kind === "deposit") {
+      depositRejections += 1;
+    }
+
     if (intent.kind === "move") {
       moveRejections += 1;
       player.moveRejections += 1;
     } else {
       nonMoveRejections += 1;
       player.nonMoveRejections += 1;
-      const key = intentActionKey(intent);
-      if (player.lastRejectedActionKey === key) {
-        player.consecutiveSameRejection += 1;
-      } else {
-        player.lastRejectedActionKey = key;
-        player.consecutiveSameRejection = 1;
+      // Sliding 10s window loop detector (accepted moves never reset it)
+      const key = actionTargetKey(intent);
+      const cutoff = tick - REJECTION_LOOP_WINDOW_TICKS;
+      const list = player.rejectionTimestampsByKey.get(key) ?? [];
+      while (list.length > 0 && list[0]! < cutoff) {
+        list.shift();
       }
-      if (player.consecutiveSameRejection > player.maxConsecutiveSameRejection) {
-        player.maxConsecutiveSameRejection = player.consecutiveSameRejection;
+      list.push(tick);
+      player.rejectionTimestampsByKey.set(key, list);
+      if (list.length > player.maxWindowSameActionRejections) {
+        player.maxWindowSameActionRejections = list.length;
       }
     }
-    brain.onRejected(intent, reason, view);
+
+    if (rejectionDelayTicks <= 0) {
+      brain.onRejected(intent, reason, view);
+    } else {
+      player.pendingRejections.push({
+        deliverTick: tick + rejectionDelayTicks,
+        intent,
+        reason,
+        view,
+      });
+    }
   };
 
   const seatOrder = Array.from({ length: playerCount }, (_, i) => i);
@@ -612,13 +682,32 @@ export function runHeadlessRound(options: SimRoundOptions): SimRoundSummary {
     const slot = roundStartSlot + tick * slotsPerTick;
 
     // 1. Expire finished belt items
-    if (belt.length > 0) {
-      belt = belt.filter((item) => beltItemPosition(item, slot) !== null);
+    for (let i = 0; i < belt.length; i += 1) {
+      const item = belt[i];
+      if (item !== null && item !== undefined && beltItemPosition(item, slot) === null) {
+        belt[i] = null;
+      }
     }
 
-    // 2. Spawn conveyor item on schedule
+    // 1b. Crank timer expiry (mirrors crank_tick.rs expire_timer resetting timers to 0)
+    if (slot >= nextCrankSlot) {
+      for (const b of bases) {
+        if (b.lockUntilSlot > 0 && b.lockUntilSlot <= slot) {
+          b.lockUntilSlot = 0;
+        }
+        for (let pi = 0; pi < b.insuredUntilSlot.length; pi += 1) {
+          if (b.insuredUntilSlot[pi]! > 0 && b.insuredUntilSlot[pi]! <= slot) {
+            b.insuredUntilSlot[pi] = 0;
+          }
+        }
+      }
+      nextCrankSlot += CRANK_INTERVAL_SLOTS;
+    }
+
+    // 2. Spawn conveyor item (mirrors crank_tick.rs::spawn — do NOT advance nextSpawnSlot when full)
     if (slot >= nextSpawnSlot) {
-      if (belt.length < CONVEYOR_MAX_VISIBLE_ITEMS) {
+      const emptyIdx = belt.findIndex((s) => s === null);
+      if (emptyIdx >= 0) {
         const sp = pickWeighted(worldRng, SPECIES, (s) => s.spawnWeight);
         const ra = pickWeighted(worldRng, RARITIES, (r) => r.chanceBps);
         const mu = pickWeighted(worldRng, MUTATIONS, (m) => m.chanceBps);
@@ -635,15 +724,15 @@ export function runHeadlessRound(options: SimRoundOptions): SimRoundSummary {
           bankValue: calcCreatureBankValue(speciesId, rarityId, mutationId),
         };
         nextCreatureId += 1;
-        belt.push({
+        belt[emptyIdx] = {
           creature,
           spawnSlot: slot,
           expiresAtSlot: slot + CONVEYOR_RIDE_DURATION_SLOTS,
           direction: beltDirection,
           startOffsetPx: 0,
-        });
+        };
+        nextSpawnSlot = slot + CONVEYOR_SPAWN_INTERVAL_SLOTS;
       }
-      nextSpawnSlot += CONVEYOR_SPAWN_INTERVAL_SLOTS;
     }
 
     // 3. Settle income every 1 s
@@ -660,11 +749,10 @@ export function runHeadlessRound(options: SimRoundOptions): SimRoundSummary {
       nextIncomeSlot += INCOME_SETTLE_INTERVAL_SLOTS;
     }
 
-    // Prune move windows at tick start and capture delayed-view snapshot if needed
     for (const p of players) {
       p.recentMoves = pruneMoveWindow(p.recentMoves, slot, windowSlots);
     }
-    if (viewDelayTicks > 0) {
+    if (viewDelayTicks > 0 || staleViewRate > 0) {
       snapshotHistory.push(captureSnapshot(slot));
     }
 
@@ -682,26 +770,56 @@ export function runHeadlessRound(options: SimRoundOptions): SimRoundSummary {
       const brain = brains[seat]!;
       player.recentMoves = pruneMoveWindow(player.recentMoves, slot, windowSlots);
 
-      const view =
-        viewDelayTicks > 0
-          ? viewFromSnapshot(
-              snapshotHistory[Math.max(0, snapshotHistory.length - 1 - viewDelayTicks)]!,
-              seat,
-            )
-          : viewFromSnapshot(captureSnapshot(slot), seat);
+      // Deliver any queued delayed rejections due on this tick
+      if (player.pendingRejections.length > 0) {
+        const remaining: QueuedRejection[] = [];
+        for (const qr of player.pendingRejections) {
+          if (qr.deliverTick <= tick) {
+            brain.onRejected(qr.intent, qr.reason, qr.view);
+          } else {
+            remaining.push(qr);
+          }
+        }
+        player.pendingRejections = remaining;
+      }
+
+      // Select view (with optional view delay and out-of-order stale-view fault injection)
+      let view: WorldView;
+      if (viewDelayTicks > 0 || staleViewRate > 0) {
+        const baseIdx = Math.max(0, snapshotHistory.length - 1 - viewDelayTicks);
+        let chosenIdx = baseIdx;
+        if (staleViewRate > 0 && baseIdx > 0 && worldRng() < staleViewRate) {
+          const back = 1 + Math.floor(worldRng() * Math.min(4, baseIdx));
+          chosenIdx = baseIdx - back;
+        }
+        view = viewFromSnapshot(snapshotHistory[chosenIdx]!, seat);
+      } else {
+        view = viewFromSnapshot(captureSnapshot(slot), seat);
+      }
 
       const intent = brain.tick(view);
       const stunned = slot < player.stunnedUntilSlot;
       const ownArenaBase = ARENA_CONTRACT.bases[seat]!;
       const ownBase = bases[seat]!;
 
-      let rejected = false;
       const reject = (reason: Rejection): void => {
-        rejected = true;
-        recordRejection(player, brain, intent, reason, view);
+        recordRejection(player, brain, intent, reason, view, tick);
       };
 
-      if (stunned && intent.kind !== "idle") {
+      // Optional silent intent drop fault injection (non-idle intents)
+      const dropped =
+        dropRate > 0 && intent.kind !== "idle" && worldRng() < dropRate;
+
+      // Section E: While stunned, reject ONLY move, buy, grab, and tag (matching active_slot vs running_slot)
+      const stunBlockedAction =
+        intent.kind === "move" ||
+        intent.kind === "buy" ||
+        intent.kind === "grab" ||
+        intent.kind === "tag";
+
+      if (dropped) {
+        // Silently lost in transit: no world state change and no rejection callback
+      } else if (stunned && stunBlockedAction) {
         reject("Stunned");
       } else {
         switch (intent.kind) {
@@ -738,12 +856,19 @@ export function runHeadlessRound(options: SimRoundOptions): SimRoundSummary {
                 to,
                 windowSlots,
               );
+              const wasInsideOwn = isInsideBase(from, ownArenaBase);
+              const nowInsideOwn = isInsideBase(to, ownArenaBase);
+              if (
+                player.carrying !== null &&
+                player.carrying.kind === "stolen" &&
+                wasInsideOwn &&
+                !nowInsideOwn
+              ) {
+                player.stolenWalkOuts += 1;
+              }
               // Mirror move_player.rs deposit_crossing_creature_id tracking
-              if (player.carrying !== null && isInsideBase(to, ownArenaBase)) {
-                if (
-                  !isInsideBase(from, ownArenaBase) &&
-                  crossesDoorInward(from, to, ownArenaBase)
-                ) {
+              if (player.carrying !== null && nowInsideOwn) {
+                if (!wasInsideOwn && crossesDoorInward(from, to, ownArenaBase)) {
                   player.depositCrossingCreatureId = player.carrying.creatureId;
                 }
               } else {
@@ -761,12 +886,14 @@ export function runHeadlessRound(options: SimRoundOptions): SimRoundSummary {
               reject("AlreadyCarrying");
               break;
             }
-            const idx = belt.findIndex((b) => b.creature.id === intent.beltItemId);
-            if (idx < 0) {
+            const item =
+              intent.beltSlot >= 0 && intent.beltSlot < belt.length
+                ? belt[intent.beltSlot]
+                : null;
+            if (!item || item.creature.id !== intent.expectedCreatureId) {
               reject("EmptyBeltSlot");
               break;
             }
-            const item = belt[idx]!;
             const itemPos = beltItemPosition(item, slot);
             if (!itemPos) {
               reject("EmptyBeltSlot");
@@ -781,11 +908,11 @@ export function runHeadlessRound(options: SimRoundOptions): SimRoundSummary {
               break;
             }
             player.cash -= item.creature.price;
-            belt.splice(idx, 1);
+            belt[intent.beltSlot] = null;
             player.carrying = {
               creatureId: item.creature.id,
               kind: "bought",
-              originalOwnerSeat: seat,
+              fromSeat: seat,
               fromPedestal: -1,
               rarity: item.creature.rarity,
               mutation: item.creature.mutation,
@@ -870,7 +997,7 @@ export function runHeadlessRound(options: SimRoundOptions): SimRoundSummary {
             player.carrying = {
               creatureId: c.id,
               kind: "stolen",
-              originalOwnerSeat: targetSeat,
+              fromSeat: targetSeat,
               fromPedestal: pIdx,
               rarity: c.rarity,
               mutation: c.mutation,
@@ -906,11 +1033,11 @@ export function runHeadlessRound(options: SimRoundOptions): SimRoundSummary {
             player.deposits += 1;
             if (carried.kind === "stolen") {
               player.steals += 1;
-              const vBase = bases[carried.originalOwnerSeat]!;
+              const vBase = bases[carried.fromSeat]!;
               const fp = carried.fromPedestal;
               if (fp >= 0) {
                 if ((vBase.insuredUntilSlot[fp] ?? 0) > slot) {
-                  players[carried.originalOwnerSeat]!.cash +=
+                  players[carried.fromSeat]!.cash +=
                     (carried.creature.bankValue * INSURANCE_PAYOUT_BANK_VALUE_PCT) /
                     100;
                 }
@@ -934,7 +1061,7 @@ export function runHeadlessRound(options: SimRoundOptions): SimRoundSummary {
             }
             if (
               carrier.carrying.kind !== "stolen" ||
-              carrier.carrying.originalOwnerSeat !== seat
+              carrier.carrying.fromSeat !== seat
             ) {
               reject("NotOwner");
               break;
@@ -963,23 +1090,36 @@ export function runHeadlessRound(options: SimRoundOptions): SimRoundSummary {
             const carried = player.carrying;
             if (carried.kind === "stolen") {
               restoreStolenToVictim(carried);
-            } else if (belt.length < CONVEYOR_MAX_VISIBLE_ITEMS) {
-              const beltGeo = ARENA_CONTRACT.belt;
-              const rawOffset =
-                beltDirection === "ltr"
-                  ? player.position.x - beltGeo.startPx.x
-                  : beltGeo.endPx.x - player.position.x;
-              const clampedOffset = Math.max(
-                0,
-                Math.min(beltGeo.lengthPx - 1, rawOffset),
+            } else {
+              const emptyIdx = belt.findIndex(
+                (s) => s === null || beltItemPosition(s, slot) === null,
               );
-              belt.push({
-                creature: carried.creature,
-                spawnSlot: slot,
-                expiresAtSlot: slot + CONVEYOR_RIDE_DURATION_SLOTS,
-                direction: beltDirection,
-                startOffsetPx: clampedOffset,
-              });
+              if (emptyIdx >= 0) {
+                const beltGeo = ARENA_CONTRACT.belt;
+                const rawOffset =
+                  beltDirection === "ltr"
+                    ? player.position.x - beltGeo.startPx.x
+                    : beltGeo.endPx.x - player.position.x;
+                const clampedOffset = Math.max(
+                  0,
+                  Math.min(beltGeo.lengthPx - 1, rawOffset),
+                );
+                // Section D: expiresAtSlot reflects remaining belt distance from mid-belt drop offset
+                const remainingPx = beltGeo.lengthPx - clampedOffset;
+                const remainingSlots = Math.max(
+                  1,
+                  Math.ceil(
+                    (remainingPx * CONVEYOR_RIDE_DURATION_SLOTS) / beltGeo.lengthPx,
+                  ),
+                );
+                belt[emptyIdx] = {
+                  creature: carried.creature,
+                  spawnSlot: slot,
+                  expiresAtSlot: slot + remainingSlots,
+                  direction: beltDirection,
+                  startOffsetPx: clampedOffset,
+                };
+              }
             }
             player.carrying = null;
             player.depositCrossingCreatureId = null;
@@ -1026,7 +1166,7 @@ export function runHeadlessRound(options: SimRoundOptions): SimRoundSummary {
           }
 
           case "sellToBank": {
-            // Mirrors sell_to_bank.rs (OwnPedestal::validate): inside own base, no kiosk distance check
+            // Mirrors sell_to_bank.rs: inside own base, no kiosk distance check, does NOT clear insurance
             if (!isInsideBase(player.position, ownArenaBase)) {
               reject("NotInRange");
               break;
@@ -1043,22 +1183,20 @@ export function runHeadlessRound(options: SimRoundOptions): SimRoundSummary {
             }
             player.cash += c.bankValue;
             ownBase.pedestals[pIdx] = null;
-            ownBase.insuredUntilSlot[pIdx] = 0;
             player.sales += 1;
             break;
           }
         }
       }
 
-      // Reset consecutive-same-rejection streak whenever a non-move action succeeds or player moves/idles
-      if (!rejected && intent.kind !== "idle") {
-        player.lastRejectedActionKey = null;
-        player.consecutiveSameRejection = 0;
-      }
-
       // Progress & confinement tracking
       if (!stunned) {
         player.nonStunnedPositions.push(player.position);
+        if (player.carrying !== null) {
+          player.carryingSegmentPositions.push(player.position);
+        } else {
+          flushCarryingConfinement(player);
+        }
         if (intent.kind === "idle") {
           player.currentIdleStreak += 1;
           if (player.currentIdleStreak > player.longestIdleStreakTicks) {
@@ -1069,6 +1207,7 @@ export function runHeadlessRound(options: SimRoundOptions): SimRoundSummary {
         }
       } else {
         player.currentIdleStreak = 0;
+        flushCarryingConfinement(player);
       }
 
       // Legacy stuck tracking: +/- 2 px while not stunned and not idle by choice
@@ -1090,8 +1229,9 @@ export function runHeadlessRound(options: SimRoundOptions): SimRoundSummary {
     }
   }
 
-  // End of round: return any carried creatures (matching crank_tick.rs return_carries)
+  // Finalize open carrying confinement segments and return carries (crank_tick.rs return_carries)
   for (const p of players) {
+    flushCarryingConfinement(p);
     if (!p.carrying) continue;
     if (p.carrying.kind === "stolen") {
       restoreStolenToVictim(p.carrying);
@@ -1120,7 +1260,7 @@ export function runHeadlessRound(options: SimRoundOptions): SimRoundSummary {
     }
     const longestConfinedTicks = computeLongestConfinedTicks(
       p.nonStunnedPositions,
-      CONFINED_BOX_PX,
+      { kind: "box", size: CONFINED_BOX_PX },
     );
     return {
       seat: p.seat,
@@ -1139,12 +1279,16 @@ export function runHeadlessRound(options: SimRoundOptions): SimRoundSummary {
       insurances: p.insurances,
       sales: p.sales,
       drops: p.drops,
+      stolenWalkOuts: p.stolenWalkOuts,
       maxStuckTicks: p.maxStuckTicks,
       longestConfinedTicks,
+      longestCarryingConfinedTicks: p.longestCarryingConfinedTicks,
       longestIdleStreakTicks: p.longestIdleStreakTicks,
-      maxConsecutiveSameRejection: p.maxConsecutiveSameRejection,
+      maxWindowSameActionRejections: p.maxWindowSameActionRejections,
       moveRejections: p.moveRejections,
       nonMoveRejections: p.nonMoveRejections,
+      tooFastRejections: p.tooFastRejections,
+      alreadyOrNotCarryingRejections: p.alreadyOrNotCarryingRejections,
     };
   });
 
@@ -1161,17 +1305,26 @@ export function runHeadlessRound(options: SimRoundOptions): SimRoundSummary {
     insurances: perSeat.reduce((s, p) => s + p.insurances, 0),
     sales: perSeat.reduce((s, p) => s + p.sales, 0),
     drops: perSeat.reduce((s, p) => s + p.drops, 0),
+    stolenWalkOuts: perSeat.reduce((s, p) => s + p.stolenWalkOuts, 0),
     moveAttempts,
     moveRejections,
     nonMoveRejections,
+    depositRejections,
     rejectionsByReason,
     rejectionsByActionKind,
     maxStuckTicksBySeat: perSeat.map((p) => p.maxStuckTicks),
     longestConfinedTicksBySeat: perSeat.map((p) => p.longestConfinedTicks),
+    longestCarryingConfinedTicksBySeat: perSeat.map(
+      (p) => p.longestCarryingConfinedTicks,
+    ),
     longestIdleStreakTicksBySeat: perSeat.map((p) => p.longestIdleStreakTicks),
-    maxConsecutiveSameRejection: Math.max(
+    maxWindowSameActionRejections: Math.max(
       0,
-      ...perSeat.map((p) => p.maxConsecutiveSameRejection),
+      ...perSeat.map((p) => p.maxWindowSameActionRejections),
+    ),
+    tooFastBySeat: perSeat.map((p) => p.tooFastRejections),
+    alreadyOrNotCarryingBySeat: perSeat.map(
+      (p) => p.alreadyOrNotCarryingRejections,
     ),
     netWorthBySeat: perSeat.map((p) => p.netWorth),
     perSeat,

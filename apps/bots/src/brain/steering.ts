@@ -344,7 +344,11 @@ export function steerToward(
       const movedSq =
         (fallback.x - fromInt.x) * (fallback.x - fromInt.x) +
         (fallback.y - fromInt.y) * (fallback.y - fromInt.y);
-      const needsRepath = res.reason === "DoorLocked" || movedSq < 16;
+      const beforeDist = Math.hypot(targetInt.x - fromInt.x, targetInt.y - fromInt.y);
+      const afterDist = Math.hypot(targetInt.x - fallback.x, targetInt.y - fallback.y);
+      const progressPx = beforeDist - afterDist;
+      const needsRepath =
+        res.reason === "DoorLocked" || movedSq < 16 || progressPx < 4;
       return {
         kind: "move",
         to: fallback,
