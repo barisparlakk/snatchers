@@ -90,6 +90,14 @@ pub fn handle(ctx: Context<MovePlayer>, x: u16, y: u16, client_sequence: u64) ->
     let distance_px = distance_squared.isqrt() as u16;
     let window_slots = ms_to_slots(MOVE_WINDOW_MS, u64::from(room.ms_per_slot));
     record_move(player, now, window_slots, distance_px, budget)?;
+    let own_base = &BASES[usize::from(player.base_idx)];
+    if let Some(carry) = player.carrying.filter(|_| inside_base(to, own_base)) {
+        if !inside_base(from, own_base) && crosses_door_inward(from, to, own_base) {
+            player.deposit_crossing_creature_id = Some(carry.creature.id);
+        }
+    } else {
+        player.deposit_crossing_creature_id = None;
+    }
     player.x = x;
     player.y = y;
     player.last_move_slot = now;
@@ -178,6 +186,25 @@ pub(super) fn inside_base(point: PointPx, base: &BaseDef) -> bool {
             } else {
                 point.y >= base.door.line.y1
             })
+}
+
+fn crosses_door_inward(from: PointPx, to: PointPx, base: &BaseDef) -> bool {
+    let line = base.door.line;
+    let crosses_y = if base.door.inward_normal_y < 0 {
+        from.y > line.y1 && to.y <= line.y1
+    } else {
+        from.y < line.y1 && to.y >= line.y1
+    };
+    if !crosses_y {
+        return false;
+    }
+
+    // Compare against the door endpoints at the intersection of the move
+    // segment and the horizontal door line, without rounding that coordinate.
+    let height = i64::from(from.y.abs_diff(to.y));
+    let rise = i64::from(from.y.abs_diff(line.y1));
+    let x = i64::from(from.x) * (height - rise) + i64::from(to.x) * rise;
+    x >= i64::from(line.x1) * height && x < i64::from(line.x2) * height
 }
 
 fn validate_base_entry(

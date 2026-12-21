@@ -76,3 +76,17 @@ pub use {buy::Buy, place::OwnPedestal};
 pub(crate) use {buy::__client_accounts_buy, place::__client_accounts_own_pedestal};
 #[cfg(feature = "cpi")]
 pub(crate) use {buy::__cpi_client_accounts_buy, place::__cpi_client_accounts_own_pedestal};
+
+pub mod deposit;
+pub mod drop;
+pub mod raid;
+pub use {deposit::Deposit, drop::DropCreature, raid::Raid};
+pub(crate) use {
+    deposit::__client_accounts_deposit, drop::__client_accounts_drop_creature,
+    raid::__client_accounts_raid,
+};
+#[cfg(feature = "cpi")]
+pub(crate) use {
+    deposit::__cpi_client_accounts_deposit, drop::__cpi_client_accounts_drop_creature,
+    raid::__cpi_client_accounts_raid,
+};

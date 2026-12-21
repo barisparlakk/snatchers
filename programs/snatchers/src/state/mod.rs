@@ -148,6 +148,7 @@ pub struct CreatureRec {
 pub struct BeltItem {
     pub creature: CreatureRec,
     pub spawn_slot: u64,
+    /// Initial horizontal offset in pixels from the start of the belt.
     pub position: u16,
 }
 

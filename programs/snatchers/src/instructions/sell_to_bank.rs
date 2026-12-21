@@ -19,6 +19,5 @@ pub fn handle<'info>(ctx: Context<'info, OwnPedestal<'info>>, pedestal_idx: u8) 
         .checked_add(value)
         .ok_or(SnatchersError::CounterOverflow)?;
     accounts.base.pedestals[index] = None;
-    accounts.base.insured_until_slot[index] = 0;
     Ok(())
 }

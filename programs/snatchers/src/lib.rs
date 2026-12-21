@@ -113,4 +113,24 @@ pub mod snatchers {
     ) -> Result<()> {
         instructions::sell_to_bank::handle(ctx, pedestal_idx)
     }
+
+    pub fn grab<'info>(
+        ctx: Context<'info, Raid<'info>>,
+        base_idx: u8,
+        pedestal_idx: u8,
+    ) -> Result<()> {
+        instructions::raid::grab(ctx, base_idx, pedestal_idx)
+    }
+
+    pub fn deposit<'info>(ctx: Context<'info, Deposit<'info>>) -> Result<()> {
+        instructions::deposit::handle(ctx)
+    }
+
+    pub fn tag<'info>(ctx: Context<'info, Raid<'info>>, carrier_base_idx: u8) -> Result<()> {
+        instructions::raid::tag(ctx, carrier_base_idx)
+    }
+
+    pub fn drop<'info>(ctx: Context<'info, DropCreature<'info>>) -> Result<()> {
+        instructions::drop::handle(ctx)
+    }
 }

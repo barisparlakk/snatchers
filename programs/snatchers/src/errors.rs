@@ -75,4 +75,6 @@ pub enum SnatchersError {
     InvalidPedestal,
     #[msg("The selected pedestal has no creature")]
     EmptyPedestal,
+    #[msg("Cross your own door inward while carrying this creature")]
+    DepositCrossingRequired,
 }

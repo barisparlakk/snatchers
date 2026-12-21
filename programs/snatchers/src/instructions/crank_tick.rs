@@ -10,15 +10,16 @@ use hydra_api::instruction::{SchedMeta, ScheduledIx};
 use crate::{
     constants::{
         calc_creature_income_milli_per_sec, calc_creature_price, ms_to_slots, PointPx,
-        BELT_LENGTH_PX, BELT_START_PX, CONVEYOR_MAX_VISIBLE_ITEMS, CONVEYOR_RIDE_DURATION_MS,
-        CONVEYOR_SPAWN_INTERVAL_MS, CRANK_INTERVAL_MS,
+        BASE_SLOT_COUNT, BELT_LENGTH_PX, BELT_START_PX, CONVEYOR_MAX_VISIBLE_ITEMS,
+        CONVEYOR_RIDE_DURATION_MS, CONVEYOR_SPAWN_INTERVAL_MS, CRANK_INTERVAL_MS,
     },
     errors::SnatchersError,
     instructions::{
         end_round::{seat_account_keys, validate_seat_keys},
+        raid::restore_stolen,
         vrf,
     },
-    state::{Base, BeltItem, CreatureRec, PlayerState, Room, RoomState, ROOM_SEED},
+    state::{Base, BeltItem, CarryKind, CreatureRec, PlayerState, Room, RoomState, ROOM_SEED},
 };
 
 const CRANK_SEED: [u8; 32] = [0; 32];
@@ -171,6 +172,7 @@ pub(super) fn advance<'info>(
     }
 
     if slot == room.end_slot {
+        return_carries(seats, seat_accounts)?;
         if room.crank_scheduled {
             cancel(room, bump, hydra)?;
         }
@@ -180,6 +182,36 @@ pub(super) fn advance<'info>(
     } else {
         spawn(room, slot)?;
         vrf::request_next_roll(room, vrf)?;
+    }
+    Ok(())
+}
+
+fn return_carries<'info>(seats: u8, accounts: &'info [AccountInfo<'info>]) -> Result<()> {
+    for pair in accounts.chunks_exact(2) {
+        let mut player = Account::<PlayerState>::try_from(&pair[0])?;
+        if player.carrying.is_none() && player.deposit_crossing_creature_id.is_none() {
+            continue;
+        }
+        if let Some(carry) = player
+            .carrying
+            .filter(|carry| carry.kind == CarryKind::Stolen)
+        {
+            require!(
+                usize::from(carry.from_base) < BASE_SLOT_COUNT
+                    && carry.from_base != player.base_idx,
+                SnatchersError::InvalidRoomAccounts
+            );
+            let victim_bit = 1 << carry.from_base;
+            require!(seats & victim_bit != 0, SnatchersError::InvalidRoomAccounts);
+            let victim_position = (seats & (victim_bit - 1)).count_ones() as usize;
+            let mut victim = Account::<Base>::try_from(&accounts[victim_position * 2 + 1])?;
+            restore_stolen(&mut victim, carry)?;
+            victim.exit(&crate::ID)?;
+        }
+        // Bought carries are discarded at the bell. Only pedestals persist.
+        player.carrying = None;
+        player.deposit_crossing_creature_id = None;
+        player.exit(&crate::ID)?;
     }
     Ok(())
 }
@@ -279,14 +311,7 @@ fn spawn(room: &mut Account<Room>, slot: u64) -> Result<()> {
     let Some(roll) = room.pending_roll else {
         return Ok(());
     };
-    // Rooms created before these trailing fields were added have room for one fewer
-    // belt item. Their previously unused conveyor bytes accommodate the new fields.
-    let capacity =
-        if room.to_account_info().data_len() < Room::DISCRIMINATOR.len() + Room::INIT_SPACE {
-            CONVEYOR_MAX_VISIBLE_ITEMS - 1
-        } else {
-            CONVEYOR_MAX_VISIBLE_ITEMS
-        };
+    let capacity = conveyor_capacity(room);
     let Some(index) = room.conveyor[..capacity].iter().position(Option::is_none) else {
         return Ok(());
     };
@@ -315,6 +340,15 @@ fn spawn(room: &mut Account<Room>, slot: u64) -> Result<()> {
         u64::from(room.ms_per_slot),
     ));
     Ok(())
+}
+
+pub(super) fn conveyor_capacity(room: &Account<Room>) -> usize {
+    // Pre-crank rooms use one conveyor item's space for the current trailing fields.
+    if room.to_account_info().data_len() < Room::DISCRIMINATOR.len() + Room::INIT_SPACE {
+        CONVEYOR_MAX_VISIBLE_ITEMS - 1
+    } else {
+        CONVEYOR_MAX_VISIBLE_ITEMS
+    }
 }
 
 fn cancel<'info>(
