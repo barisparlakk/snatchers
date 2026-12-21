@@ -26,7 +26,7 @@ export function createGame(
   const config: Phaser.Types.Core.GameConfig = {
     type: Phaser.AUTO,
     parent: container,
-    backgroundColor: "#0f172a",
+    backgroundColor: "#17162b",
     disableContextMenu: true,
     scale: {
       mode: Phaser.Scale.RESIZE,

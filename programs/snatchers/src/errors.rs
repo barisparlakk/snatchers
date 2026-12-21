@@ -65,4 +65,8 @@ pub enum SnatchersError {
     InvalidSettlementBatch,
     #[msg("The room and all delegated seat accounts must be back on the base layer")]
     SettlementPending,
+    #[msg("Bots are not enabled for this room")]
+    BotsDisabled,
+    #[msg("The bot authority pubkey is invalid")]
+    InvalidBotAuthority,
 }
