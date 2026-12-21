@@ -63,6 +63,10 @@ def aggregate_results(
     base_wins = [0] * cfg.base_slot_count
     base_nw_sums = [0.0] * cfg.base_slot_count
     base_counts = [0] * cfg.base_slot_count
+    base_buys = [0] * cfg.base_slot_count
+    base_grabs = [0] * cfg.base_slot_count
+    base_steals_completed = [0] * cfg.base_slot_count
+    base_stolen_from = [0] * cfg.base_slot_count
 
     arch_wins: dict[str, int] = {}
     arch_nw_sums: dict[str, float] = {}
@@ -143,6 +147,10 @@ def aggregate_results(
 
             base_nw_sums[p.base_idx] += p.net_worth
             base_counts[p.base_idx] += 1
+            base_buys[p.base_idx] += p.buys
+            base_grabs[p.base_idx] += p.grabs
+            base_steals_completed[p.base_idx] += p.steals_completed
+            base_stolen_from[p.base_idx] += p.stolen_from
             if p.base_idx == r.winner_idx:
                 base_wins[p.base_idx] += 1
 
@@ -273,6 +281,14 @@ def aggregate_results(
                 "base_idx": bidx,
                 "win_rate_pct": (base_wins[bidx] / n_rounds * 100.0),
                 "mean_net_worth": (base_nw_sums[bidx] / cnt) if cnt > 0 else 0.0,
+                "buys_per_round": (base_buys[bidx] / cnt) if cnt > 0 else 0.0,
+                "grabs_per_round": (base_grabs[bidx] / cnt) if cnt > 0 else 0.0,
+                "steals_completed_per_round": (
+                    (base_steals_completed[bidx] / cnt) if cnt > 0 else 0.0
+                ),
+                "stolen_from_per_round": (
+                    (base_stolen_from[bidx] / cnt) if cnt > 0 else 0.0
+                ),
             }
         )
 
@@ -291,6 +307,7 @@ def aggregate_results(
         "meta": {
             "rounds": n_rounds,
             "num_players": n_players,
+            "belt_mode": results[0].belt_mode,
             "elapsed_s": elapsed_s,
             "ms_per_round": (elapsed_s / n_rounds) * 1000.0,
         },

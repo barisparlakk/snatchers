@@ -20,11 +20,15 @@ from sim.config import (
     validate_config_against_schema,
 )
 from sim.engine import (
+    ARCHETYPES,
+    BELT_MODES,
     BaseState,
+    BeltItem,
     Creature,
     PlayerState,
-    ARCHETYPES,
+    _intercept_belt_item,
     _step_player_with_walls,
+    belt_item_endpoints,
     segment_min_distance,
     simulate_round,
 )
@@ -57,7 +61,9 @@ class TestContractAndMap(unittest.TestCase):
         self.assertTrue(any("sum to 100" in e for e in errors))
 
         broken2 = copy.deepcopy(raw)
-        broken2["movement"]["carryingSpeedPxPerSec"] = 150  # Mismatches 200 * 0.6
+        broken2["movement"]["carryingSpeedPxPerSec"] = (
+            raw["movement"]["carryingSpeedPxPerSec"] + 10
+        )
         errors2 = validate_config_against_schema(broken2, DEFAULT_SCHEMA_PATH)
         self.assertTrue(any("carryingSpeedPxPerSec" in e for e in errors2))
 
@@ -78,19 +84,25 @@ class TestContractAndMap(unittest.TestCase):
         self.assertFalse(self.arena.crossed_door_inward(3, 384, 1020, 384, 990))  # Outward
 
     def test_economy_formulas_match_game_design(self) -> None:
-        # Pebblehog (0): basePrice=20, baseIncome=1
-        # Legendary (3): priceMult=25, incomeMult=25
-        # Rainbow (3): incomeMult=10, mutationAffectsBuyPrice=False
-        self.assertEqual(self.cfg.calc_price(0, 0, 0), 20.0)
-        self.assertEqual(self.cfg.calc_price(0, 3, 3), 500.0)  # Mutation does not raise price
-        self.assertEqual(self.cfg.calc_income_per_sec(0, 3, 3), 250.0)  # 1 * 25 * 10
-        # Bank value = 50% * 20 * 25 * 10 = 2500
-        self.assertEqual(self.cfg.calc_bank_value(0, 3, 3), 2500.0)
+        # Pebblehog (0): basePrice=20, baseIncome=0.6
+        # Legendary (3): priceMult=8, incomeMult=7
+        # Rainbow (3): incomeMult=5, mutationAffectsBuyPrice=False
+        # bankValueRatePct=70
+        self.assertAlmostEqual(self.cfg.calc_price(0, 0, 0), 20.0, places=6)
+        self.assertAlmostEqual(
+            self.cfg.calc_price(0, 3, 3), 160.0, places=6
+        )  # Mutation does not raise price
+        self.assertAlmostEqual(
+            self.cfg.calc_income_per_sec(0, 3, 3), 21.0, places=6
+        )  # 0.6 * 7 * 5
+        # Bank value = 70% * 20 * 8 * 5 = 560
+        self.assertAlmostEqual(self.cfg.calc_bank_value(0, 3, 3), 560.0, places=6)
 
-        # Quackazoid (11): basePrice=600, baseIncome=28, Rare (1, 3x), Gold (1, 2x)
-        self.assertEqual(self.cfg.calc_price(11, 1, 1), 1800.0)
-        self.assertEqual(self.cfg.calc_income_per_sec(11, 1, 1), 168.0)
-        self.assertEqual(self.cfg.calc_bank_value(11, 1, 1), 1800.0)
+        # Quackazoid (11): basePrice=600, baseIncome=16.8, Rare (1, 2x/2x), Gold (1, 2x)
+        self.assertAlmostEqual(self.cfg.calc_price(11, 1, 1), 1200.0, places=6)
+        self.assertAlmostEqual(self.cfg.calc_income_per_sec(11, 1, 1), 67.2, places=6)
+        # Bank value = 70% * 600 * 2 * 2 = 1680
+        self.assertAlmostEqual(self.cfg.calc_bank_value(11, 1, 1), 1680.0, places=6)
 
 
 class TestMechanicsAndPhysics(unittest.TestCase):
@@ -284,6 +296,153 @@ class TestMechanicsAndPhysics(unittest.TestCase):
                 self.assertAlmostEqual(p.net_worth, expected_nw, places=6)
         finally:
             tmp_path.unlink(missing_ok=True)
+
+
+class TestBeltDirectionModes(unittest.TestCase):
+    def setUp(self) -> None:
+        self.cfg = load_game_config(DEFAULT_CONFIG_PATH, DEFAULT_SCHEMA_PATH, validate=True)
+        self.arena = load_arena_map(DEFAULT_ARENA_PATH)
+        self.belt = self.arena.belt
+        self.dummy_creature = Creature(
+            cid=1,
+            species_id=0,
+            rarity_id=0,
+            mutation_id=0,
+            price=20.0,
+            income_per_sec=0.6,
+            bank_value=14.0,
+        )
+
+    def _make_item(self, belt_mode: str, spawn_idx: int, spawn_time: float = 0.0) -> BeltItem:
+        start_x, end_x = belt_item_endpoints(self.belt, belt_mode, spawn_idx)
+        return BeltItem(
+            creature=self.dummy_creature,
+            spawn_time=spawn_time,
+            expire_time=spawn_time + self.cfg.ride_duration_s,
+            start_x=start_x,
+            end_x=end_x,
+            y=self.belt.start_y,
+        )
+
+    def test_ltr_reproduces_previous_spawn_position_and_trajectory(self) -> None:
+        for spawn_idx in range(6):
+            item = self._make_item("ltr", spawn_idx)
+            self.assertEqual(item.start_x, self.belt.start_x)
+            self.assertEqual(item.end_x, self.belt.end_x)
+            for frac in (0.0, 0.25, 0.5, 0.75, 1.0):
+                self.assertEqual(
+                    item.position_at_fraction(frac),
+                    self.belt.position_at_fraction(frac),
+                )
+
+    def test_alternating_switches_start_and_end_each_spawn(self) -> None:
+        for spawn_idx in range(6):
+            item = self._make_item("alternating", spawn_idx)
+            if spawn_idx % 2 == 0:
+                self.assertEqual(item.start_x, self.belt.start_x)
+                self.assertEqual(item.end_x, self.belt.end_x)
+                self.assertEqual(item.position_at_fraction(0.0), (self.belt.start_x, self.belt.start_y))
+                self.assertEqual(item.position_at_fraction(1.0), (self.belt.end_x, self.belt.start_y))
+            else:
+                self.assertEqual(item.start_x, self.belt.end_x)
+                self.assertEqual(item.end_x, self.belt.start_x)
+                self.assertEqual(item.position_at_fraction(0.0), (self.belt.end_x, self.belt.start_y))
+                self.assertEqual(item.position_at_fraction(1.0), (self.belt.start_x, self.belt.start_y))
+            # Midpoint matches at frac=0.5 in both directions
+            mid_x = 0.5 * (self.belt.start_x + self.belt.end_x)
+            self.assertAlmostEqual(item.position_at_fraction(0.5)[0], mid_x, places=6)
+
+    def test_center_starts_at_midpoint_and_alternates_target_ends(self) -> None:
+        mid_x = 0.5 * (self.belt.start_x + self.belt.end_x)
+        for spawn_idx in range(6):
+            item = self._make_item("center", spawn_idx)
+            self.assertAlmostEqual(item.start_x, mid_x, places=6)
+            self.assertAlmostEqual(item.position_at_fraction(0.0)[0], mid_x, places=6)
+            if spawn_idx % 2 == 0:
+                self.assertEqual(item.end_x, self.belt.end_x)
+                self.assertGreater(item.position_at_fraction(0.5)[0], mid_x)
+            else:
+                self.assertEqual(item.end_x, self.belt.start_x)
+                self.assertLess(item.position_at_fraction(0.5)[0], mid_x)
+
+    def test_all_modes_keep_items_inside_belt_rect(self) -> None:
+        rect = self.belt.px_rect
+        ride_s = self.cfg.ride_duration_s
+        for mode in BELT_MODES:
+            for spawn_idx in range(6):
+                item = self._make_item(mode, spawn_idx, spawn_time=10.0)
+                # Sample across before-spawn, entire ride, and after-expiry
+                for step in range(-2, int(ride_s / 0.25) + 4):
+                    t = 10.0 + step * 0.25
+                    x, y = item.position_at_time(t)
+                    self.assertTrue(
+                        rect.contains(x, y),
+                        f"mode={mode} spawn_idx={spawn_idx} t={t} pos=({x}, {y}) outside belt rect {rect}",
+                    )
+
+    def test_intercept_tracks_moving_items_in_all_modes(self) -> None:
+        # Right-side player (Base 2 outer threshold) should reach a fresh odd alternating spawn quickly
+        b2_ox, b2_oy = self.arena.bases[2].outer_threshold
+        odd_alt = self._make_item("alternating", spawn_idx=1, spawn_time=0.0)
+        ok, travel_t, ix, iy = _intercept_belt_item(
+            self.arena, self.cfg, b2_ox, b2_oy, -1, odd_alt, now_t=0.0
+        )
+        self.assertTrue(ok)
+        self.assertLess(travel_t, 3.0)
+        # Item moves left from end_x, so intercept_x < end_x and inside belt rect
+        self.assertLess(ix, self.belt.end_x)
+        self.assertTrue(self.belt.px_rect.contains(ix, iy))
+
+        # Middle-side player (Base 1 outer threshold) should reach a center spawn quickly
+        b1_ox, b1_oy = self.arena.bases[1].outer_threshold
+        for spawn_idx in (0, 1):
+            c_item = self._make_item("center", spawn_idx=spawn_idx, spawn_time=0.0)
+            ok_c, travel_c, c_ix, c_iy = _intercept_belt_item(
+                self.arena, self.cfg, b1_ox, b1_oy, -1, c_item, now_t=0.0
+            )
+            self.assertTrue(ok_c)
+            self.assertLess(travel_c, 3.0)
+            self.assertTrue(self.belt.px_rect.contains(c_ix, c_iy))
+
+    def test_simulate_round_and_parallel_determinism_for_all_belt_modes(self) -> None:
+        from sim.run import run_batch
+
+        for mode in BELT_MODES:
+            r1 = simulate_round(self.cfg, self.arena, seed=42, num_players=6, belt_mode=mode)
+            r2 = simulate_round(self.cfg, self.arena, seed=42, num_players=6, belt_mode=mode)
+            self.assertEqual(r1.belt_mode, mode)
+            self.assertEqual(r1.winner_idx, r2.winner_idx)
+            self.assertEqual(
+                [p.net_worth for p in r1.players], [p.net_worth for p in r2.players]
+            )
+
+            s1, _ = run_batch(
+                DEFAULT_CONFIG_PATH,
+                DEFAULT_ARENA_PATH,
+                rounds=8,
+                seed=77,
+                num_players=6,
+                workers=1,
+                belt_mode=mode,
+            )
+            s2, _ = run_batch(
+                DEFAULT_CONFIG_PATH,
+                DEFAULT_ARENA_PATH,
+                rounds=8,
+                seed=77,
+                num_players=6,
+                workers=2,
+                belt_mode=mode,
+            )
+            self.assertEqual(s1["meta"]["belt_mode"], mode)
+            s1["meta"].pop("elapsed_s")
+            s1["meta"].pop("ms_per_round")
+            s2["meta"].pop("elapsed_s")
+            s2["meta"].pop("ms_per_round")
+            self.assertEqual(s1, s2)
+
+        with self.assertRaises(ValueError):
+            simulate_round(self.cfg, self.arena, seed=42, num_players=6, belt_mode="invalid")
 
 
 if __name__ == "__main__":
