@@ -2,16 +2,20 @@ import type { BN } from "@coral-xyz/anchor";
 import { PublicKey } from "@solana/web3.js";
 import {
   BASE_SEED,
+  BOT_AUTHORITY_SEED,
   BPF_LOADER_UPGRADEABLE_ID,
   BUFFER_SEED,
   CONFIG_SEED,
   DELEGATION_METADATA_SEED,
   DELEGATION_PROGRAM_ID,
   DELEGATION_RECORD_SEED,
+  HYDRA_CRANK_SEED,
+  HYDRA_EPHEMERAL_PROGRAM_ID,
   PLAYER_SEED,
   ROOM_SEED,
   SNATCHERS_PROGRAM_ID,
   UNDELEGATE_BUFFER_SEED,
+  VRF_IDENTITY_SEED,
 } from "./constants.js";
 
 export type U64Input = bigint | number | BN;
@@ -94,6 +98,32 @@ export function findBasePda(
   return PublicKey.findProgramAddressSync(
     [BASE_SEED, room.toBytes(), Uint8Array.of(baseIdx)],
     programId,
+  );
+}
+
+/** Derives the whitelist PDA of a bot wallet (`["bot_authority", authority]`). */
+export function findBotAuthorityPda(
+  authority: PublicKey,
+  programId: PublicKey = SNATCHERS_PROGRAM_ID,
+): [PublicKey, number] {
+  return PublicKey.findProgramAddressSync([BOT_AUTHORITY_SEED, authority.toBytes()], programId);
+}
+
+/** Derives the program identity PDA that signs VRF requests (`["identity"]`). */
+export function findVrfIdentityPda(
+  programId: PublicKey = SNATCHERS_PROGRAM_ID,
+): [PublicKey, number] {
+  return PublicKey.findProgramAddressSync([VRF_IDENTITY_SEED], programId);
+}
+
+/** Derives the room's Hydra crank PDA. The room sponsors it with an all-zero seed. */
+export function findHydraCrankPda(
+  room: PublicKey,
+  hydraProgramId: PublicKey = HYDRA_EPHEMERAL_PROGRAM_ID,
+): [PublicKey, number] {
+  return PublicKey.findProgramAddressSync(
+    [HYDRA_CRANK_SEED, room.toBytes(), new Uint8Array(32)],
+    hydraProgramId,
   );
 }
 

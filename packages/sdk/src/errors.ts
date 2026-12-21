@@ -34,6 +34,9 @@ export const SnatchersErrorCode = {
   RoundNotSettling: 6028,
   InvalidSettlementBatch: 6029,
   SettlementPending: 6030,
+  BotsDisabled: 6031,
+  InvalidBotAuthority: 6032,
+  CrankAlreadyScheduled: 6033,
 } as const;
 
 export type SnatchersErrorName = keyof typeof SnatchersErrorCode;

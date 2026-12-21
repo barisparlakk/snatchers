@@ -5,6 +5,7 @@ import { SNATCHERS_PROGRAM_ID } from "./constants.js";
 import { getSnatchersCoder, type Snatchers } from "./idl/index.js";
 import {
   findBasePda,
+  findBotAuthorityPda,
   findConfigPda,
   findPlayerPda,
   resolveRoomAddress,
@@ -15,6 +16,7 @@ export type ConfigAccount = IdlAccounts<Snatchers>["config"];
 export type RoomAccount = IdlAccounts<Snatchers>["room"];
 export type PlayerStateAccount = IdlAccounts<Snatchers>["playerState"];
 export type BaseAccount = IdlAccounts<Snatchers>["base"];
+export type BotAuthorityAccount = IdlAccounts<Snatchers>["botAuthority"];
 
 export type CreatureRec = IdlTypes<Snatchers>["creatureRec"];
 export type BeltItem = IdlTypes<Snatchers>["beltItem"];
@@ -28,7 +30,7 @@ export type SessionTokenV2 = IdlTypes<Snatchers>["sessionTokenV2"];
 export type RoomStateName = "lobby" | "running" | "ended" | "settled" | "settling";
 export type CarryKindName = "bought" | "stolen";
 
-export type SnatchersAccountName = "config" | "room" | "playerState" | "base";
+export type SnatchersAccountName = "config" | "room" | "playerState" | "base" | "botAuthority";
 
 export interface FetchAccountOptions {
   commitment?: Commitment;
@@ -72,6 +74,10 @@ export function decodePlayerState(data: Uint8Array | Buffer): PlayerStateAccount
 
 export function decodeBase(data: Uint8Array | Buffer): BaseAccount {
   return decodeAccount("base", data);
+}
+
+export function decodeBotAuthority(data: Uint8Array | Buffer): BotAuthorityAccount {
+  return decodeAccount("botAuthority", data);
 }
 
 export function encodeConfig(account: ConfigAccount): Promise<Buffer> {
@@ -141,6 +147,18 @@ export function getOccupiedSeats(
   return seats;
 }
 
+/** Occupied seat accounts in the order `crank_tick` and `end_round` expect: player, then base. */
+export function getSeatAccounts(
+  roomAddress: PublicKey,
+  room: RoomAccount,
+  programId: PublicKey = SNATCHERS_PROGRAM_ID,
+): PublicKey[] {
+  return getOccupiedSeats(roomAddress, room, programId).flatMap((seat) => [
+    seat.playerAddress,
+    seat.baseAddress,
+  ]);
+}
+
 export async function fetchConfig(
   connection: Connection,
   options: FetchAccountOptions = {},
@@ -148,6 +166,17 @@ export async function fetchConfig(
   const [address] = findConfigPda(options.programId ?? SNATCHERS_PROGRAM_ID);
   const info = await connection.getAccountInfo(address, options.commitment);
   return info ? decodeConfig(info.data) : null;
+}
+
+/** Returns the whitelist entry of a bot wallet, or null if it may not call `assign_bot`. */
+export async function fetchBotAuthority(
+  connection: Connection,
+  authority: PublicKey,
+  options: FetchAccountOptions = {},
+): Promise<BotAuthorityAccount | null> {
+  const [address] = findBotAuthorityPda(authority, options.programId ?? SNATCHERS_PROGRAM_ID);
+  const info = await connection.getAccountInfo(address, options.commitment);
+  return info ? decodeBotAuthority(info.data) : null;
 }
 
 export async function fetchRoom(
