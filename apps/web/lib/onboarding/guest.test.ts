@@ -1,10 +1,10 @@
-import { Keypair, type Connection } from "@solana/web3.js";
-import { ConnectionManager, type SessionStorage } from "sdk";
+import { Keypair, type Connection, type PublicKey } from "@solana/web3.js";
+import { ConnectionManager, findConfigPda, findRoomPda, type SessionStorage } from "sdk";
 import { describe, expect, it, vi } from "vitest";
 import {
   BURNER_STORAGE_KEY,
-  MIN_GUEST_LAMPORTS,
   loadOrCreateBurner,
+  requiredGuestLamports,
   startGuestSession,
   type GuestStep,
 } from "./guest";
@@ -30,7 +30,77 @@ function configData(nextRoomId: number): Buffer {
   return data;
 }
 
+const DRIP = 50_000_000;
+
+const l1Conn = (overrides: Record<string, unknown>) =>
+  ({
+    getAccountInfo: vi.fn(async () => ({ data: configData(7) })),
+    getLatestBlockhash: vi.fn(async () => ({
+      blockhash: Keypair.generate().publicKey.toBase58(),
+      lastValidBlockHeight: 10,
+    })),
+    sendRawTransaction: vi.fn(async () => "sig"),
+    confirmTransaction: vi.fn(async () => ({ value: { err: null } })),
+    ...overrides,
+  }) as unknown as Connection;
+
 describe("guest onboarding", () => {
+  it("covers a full first round with one faucet drip", () => {
+    expect(requiredGuestLamports(6, false)).toBeLessThanOrEqual(DRIP);
+  });
+
+  it("skips the faucet when the balance covers the remaining steps", async () => {
+    const fetchImpl = vi.fn();
+    const conn = l1Conn({ getBalance: vi.fn(async () => requiredGuestLamports(4, false)) });
+    await startGuestSession({
+      connections: new ConnectionManager({ createConnection: () => conn }),
+      faucetUrl: undefined,
+      storage: new MemoryStorage(),
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      maxPlayers: 4,
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("names a missing faucet URL", async () => {
+    const conn = l1Conn({ getBalance: vi.fn(async () => 0) });
+    await expect(
+      startGuestSession({
+        connections: new ConnectionManager({ createConnection: () => conn }),
+        faucetUrl: undefined,
+        storage: new MemoryStorage(),
+      }),
+    ).rejects.toMatchObject({
+      step: "funding",
+      message: expect.stringContaining("NEXT_PUBLIC_FAUCET_URL"),
+    });
+  });
+
+  it("doesn't open a second room when creating one fails for another reason", async () => {
+    const reads = vi.fn();
+    const conn = l1Conn({
+      getBalance: vi.fn(async () => DRIP),
+      getAccountInfo: vi.fn(async (key: PublicKey) => {
+        reads(key.toBase58());
+        return key.equals(findConfigPda()[0]) ? { data: configData(7) } : null;
+      }),
+      sendRawTransaction: vi
+        .fn()
+        .mockResolvedValueOnce("session")
+        .mockRejectedValue(new Error("custom program error: 0x1")),
+    });
+    await expect(
+      startGuestSession({
+        connections: new ConnectionManager({ createConnection: () => conn }),
+        faucetUrl: undefined,
+        storage: new MemoryStorage(),
+        pollIntervalMs: 1,
+      }),
+    ).rejects.toMatchObject({ step: "room" });
+    expect(conn.sendRawTransaction).toHaveBeenCalledTimes(2);
+    expect(reads).toHaveBeenCalledWith(findRoomPda(7n)[0].toBase58());
+  });
+
   it("reuses a stored burner and replaces a corrupt one", () => {
     const storage = new MemoryStorage();
     const first = loadOrCreateBurner(storage);
@@ -63,8 +133,8 @@ describe("guest onboarding", () => {
     } as unknown as Connection;
     const connections = new ConnectionManager({ createConnection: () => conn });
     const fetchImpl = vi.fn(async () => {
-      balance = MIN_GUEST_LAMPORTS;
-      return new Response(JSON.stringify({ signature: "s", amountLamports: MIN_GUEST_LAMPORTS }), {
+      balance = DRIP;
+      return new Response(JSON.stringify({ signature: "s", amountLamports: DRIP }), {
         status: 200,
       });
     });
@@ -99,10 +169,14 @@ describe("guest onboarding", () => {
         faucetUrl: "https://faucet.test",
         storage: new MemoryStorage(),
         fetchImpl: (async () =>
-          new Response(JSON.stringify({ error: "rate_limited" }), {
+          new Response(JSON.stringify({ error: "rate_limited", retryAfterSec: 1200 }), {
             status: 429,
           })) as unknown as typeof fetch,
       }),
-    ).rejects.toMatchObject({ step: "funding", message: expect.stringContaining("rate_limited") });
+    ).rejects.toMatchObject({
+      step: "funding",
+      message: expect.stringContaining("rate_limited"),
+      retryAfterSec: 1200,
+    });
   });
 });
