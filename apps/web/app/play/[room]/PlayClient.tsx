@@ -10,6 +10,7 @@ import type {
 import { resolvePlayQuality } from "@/game/render3d/liveCamera";
 import type { GameHandle, SceneKey } from "@/game/types";
 import { Arena3DProvider, useArena3D, type Arena3DContextValue } from "./Arena3DContext";
+import "@/game/render3d/labels3d.css";
 import styles from "./play.module.css";
 
 export { Arena3DProvider, useArena3D, type Arena3DContextValue };
