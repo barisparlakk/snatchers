@@ -1,0 +1,580 @@
+use std::path::Path;
+
+use anchor_lang::{
+    error::ErrorCode,
+    prelude::{Clock, Pubkey},
+    solana_program::instruction::Instruction,
+    system_program, AccountDeserialize, AccountSerialize, InstructionData, ToAccountMetas,
+};
+use litesvm::{
+    types::{FailedTransactionMetadata, TransactionMetadata},
+    LiteSVM,
+};
+use mpl_core::{
+    accounts::BaseAssetV1,
+    instructions::{CreateCollectionV2Builder, CreateV2Builder},
+    types::{Attribute, Attributes, Plugin, PluginAuthority, PluginAuthorityPair},
+};
+use snatchers::state::{Config, CONFIG_SEED};
+use snatchers_market::{
+    accounts,
+    errors::MarketError,
+    instruction,
+    state::{Listing, LISTING_SEED},
+    ID,
+};
+use solana_account::Account;
+use solana_instruction_error::InstructionError;
+use solana_keypair::Keypair;
+use solana_signer::Signer;
+use solana_transaction::Transaction;
+use solana_transaction_error::TransactionError;
+
+type TxResult = std::result::Result<TransactionMetadata, Box<FailedTransactionMetadata>>;
+
+const SOL: u64 = 1_000_000_000;
+const SIG_FEE: u64 = 5_000;
+
+struct MarketEnv {
+    svm: LiteSVM,
+    authority: Keypair,
+    collection: Pubkey,
+    config: Pubkey,
+}
+
+impl MarketEnv {
+    fn new() -> Self {
+        let mut svm = LiteSVM::new().with_transaction_history(0);
+        load_market_program(&mut svm);
+        load_mpl_core_program(&mut svm);
+
+        let authority = Keypair::new();
+        svm.airdrop(&authority.pubkey(), 10 * SOL).unwrap();
+
+        let collection = create_collection_with(&mut svm, &authority, "Snatchers Creatures");
+        let config = config_pda();
+        write_config_account(
+            &mut svm,
+            config,
+            snatchers::ID,
+            authority.pubkey(),
+            collection,
+        );
+
+        Self {
+            svm,
+            authority,
+            collection,
+            config,
+        }
+    }
+
+    fn funded_wallet(&mut self, lamports: u64) -> Keypair {
+        let kp = Keypair::new();
+        self.svm.airdrop(&kp.pubkey(), lamports).unwrap();
+        kp
+    }
+
+    fn create_other_collection(&mut self) -> Pubkey {
+        create_collection_with(&mut self.svm, &self.authority, "Foreign Collection")
+    }
+
+    fn mint_asset(&mut self, owner: Pubkey, collection: Option<Pubkey>) -> Pubkey {
+        self.mint_asset_with_plugins(owner, collection, None)
+    }
+
+    fn mint_asset_with_plugins(
+        &mut self,
+        owner: Pubkey,
+        collection: Option<Pubkey>,
+        plugins: Option<Vec<PluginAuthorityPair>>,
+    ) -> Pubkey {
+        let asset = Keypair::new();
+        let mut builder = CreateV2Builder::new();
+        builder
+            .asset(asset.pubkey())
+            .payer(self.authority.pubkey())
+            .owner(Some(owner))
+            .system_program(system_program::ID)
+            .name("Moss Gremlin #1".to_string())
+            .uri("https://snatchers.example/creatures/1.json".to_string());
+
+        if let Some(col) = collection {
+            builder
+                .collection(Some(col))
+                .authority(Some(self.authority.pubkey()));
+        } else {
+            builder.update_authority(Some(self.authority.pubkey()));
+        }
+
+        if let Some(plugin_list) = plugins {
+            builder.plugins(plugin_list);
+        }
+
+        let ix = builder.instruction();
+        send_with_signers(
+            &mut self.svm,
+            &self.authority,
+            &[&self.authority, &asset],
+            ix,
+        )
+        .unwrap();
+        asset.pubkey()
+    }
+
+    fn list(
+        &mut self,
+        seller: &Keypair,
+        config: Pubkey,
+        collection: Pubkey,
+        asset: Pubkey,
+        price_lamports: u64,
+    ) -> TxResult {
+        let listing = listing_pda(asset);
+        let ix = build(
+            accounts::List {
+                seller: seller.pubkey(),
+                config,
+                collection,
+                asset,
+                listing,
+                mpl_core_program: mpl_core::ID,
+                system_program: system_program::ID,
+            },
+            instruction::List { price_lamports },
+        );
+        send(&mut self.svm, seller, ix)
+    }
+
+    fn buy(
+        &mut self,
+        buyer: &Keypair,
+        seller: Pubkey,
+        collection: Pubkey,
+        asset: Pubkey,
+    ) -> TxResult {
+        let listing = listing_pda(asset);
+        let ix = build(
+            accounts::BuyListing {
+                buyer: buyer.pubkey(),
+                seller,
+                collection,
+                asset,
+                listing,
+                mpl_core_program: mpl_core::ID,
+                system_program: system_program::ID,
+            },
+            instruction::BuyListing {},
+        );
+        send(&mut self.svm, buyer, ix)
+    }
+
+    fn cancel(&mut self, seller: &Keypair, collection: Pubkey, asset: Pubkey) -> TxResult {
+        let listing = listing_pda(asset);
+        let ix = build(
+            accounts::CancelListing {
+                seller: seller.pubkey(),
+                collection,
+                asset,
+                listing,
+                mpl_core_program: mpl_core::ID,
+                system_program: system_program::ID,
+            },
+            instruction::CancelListing {},
+        );
+        send(&mut self.svm, seller, ix)
+    }
+
+    fn read_asset(&self, asset: Pubkey) -> BaseAssetV1 {
+        let account = self.svm.get_account(&asset).expect("asset account missing");
+        BaseAssetV1::from_bytes(&account.data).expect("valid BaseAssetV1")
+    }
+
+    fn read_listing(&self, asset: Pubkey) -> Listing {
+        let listing = listing_pda(asset);
+        let account = self
+            .svm
+            .get_account(&listing)
+            .expect("listing account missing");
+        Listing::try_deserialize(&mut account.data.as_slice()).expect("valid Listing")
+    }
+
+    fn set_unix_timestamp(&mut self, ts: i64) {
+        let mut clock = self.svm.get_sysvar::<Clock>();
+        clock.unix_timestamp = ts;
+        self.svm.set_sysvar(&clock);
+    }
+}
+
+fn load_market_program(svm: &mut LiteSVM) {
+    let artifact =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/deploy/snatchers_market.so");
+    svm.add_program_from_file(ID, artifact)
+        .expect("build the snatchers-market program with pnpm build:program first");
+}
+
+fn load_mpl_core_program(svm: &mut LiteSVM) {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mpl_core.so");
+    svm.add_program_from_file(mpl_core::ID, fixture)
+        .expect("mpl_core.so fixture missing");
+}
+
+fn create_collection_with(svm: &mut LiteSVM, authority: &Keypair, name: &str) -> Pubkey {
+    let collection = Keypair::new();
+    let ix = CreateCollectionV2Builder::new()
+        .collection(collection.pubkey())
+        .update_authority(Some(authority.pubkey()))
+        .payer(authority.pubkey())
+        .system_program(system_program::ID)
+        .name(name.to_string())
+        .uri("https://snatchers.example/collection.json".to_string())
+        .instruction();
+    send_with_signers(svm, authority, &[authority, &collection], ix).unwrap();
+    collection.pubkey()
+}
+
+fn write_config_account(
+    svm: &mut LiteSVM,
+    address: Pubkey,
+    owner: Pubkey,
+    admin: Pubkey,
+    core_collection: Pubkey,
+) {
+    let config = Config {
+        admin,
+        treasury: admin,
+        core_collection,
+        next_room_id: 0,
+        next_creature_id: 0,
+    };
+    let mut data = Vec::new();
+    config.try_serialize(&mut data).unwrap();
+    let lamports = svm.minimum_balance_for_rent_exemption(data.len());
+    svm.set_account(
+        address,
+        Account {
+            lamports,
+            data,
+            owner,
+            executable: false,
+            rent_epoch: 0,
+        },
+    )
+    .unwrap();
+}
+
+fn config_pda() -> Pubkey {
+    Pubkey::find_program_address(&[CONFIG_SEED], &snatchers::ID).0
+}
+
+fn listing_pda(asset: Pubkey) -> Pubkey {
+    Pubkey::find_program_address(&[LISTING_SEED, asset.as_ref()], &ID).0
+}
+
+fn build(accounts: impl ToAccountMetas, instruction: impl InstructionData) -> Instruction {
+    Instruction {
+        program_id: ID,
+        accounts: accounts.to_account_metas(None),
+        data: instruction.data(),
+    }
+}
+
+fn send(svm: &mut LiteSVM, signer: &Keypair, ix: Instruction) -> TxResult {
+    send_with_signers(svm, signer, &[signer], ix)
+}
+
+fn send_with_signers(
+    svm: &mut LiteSVM,
+    payer: &Keypair,
+    signers: &[&Keypair],
+    ix: Instruction,
+) -> TxResult {
+    let tx = Transaction::new_signed_with_payer(
+        &[ix],
+        Some(&payer.pubkey()),
+        signers,
+        svm.latest_blockhash(),
+    );
+    svm.send_transaction(tx).map_err(Box::new)
+}
+
+fn assert_market_error(result: TxResult, expected: MarketError) {
+    let failure = result.expect_err("expected transaction failure");
+    assert_eq!(
+        failure.err,
+        TransactionError::InstructionError(0, InstructionError::Custom(expected.into())),
+        "unexpected error; logs: {:?}",
+        failure.meta.logs
+    );
+}
+
+fn assert_anchor_error(result: TxResult, expected: ErrorCode) {
+    let failure = result.expect_err("expected transaction failure");
+    assert_eq!(
+        failure.err,
+        TransactionError::InstructionError(0, InstructionError::Custom(expected.into())),
+        "unexpected error; logs: {:?}",
+        failure.meta.logs
+    );
+}
+
+#[test]
+fn list_and_buy_transfers_asset_and_exact_price_to_seller() {
+    let mut env = MarketEnv::new();
+    env.set_unix_timestamp(1_750_000_000);
+
+    let seller = env.funded_wallet(2 * SOL);
+    let buyer = env.funded_wallet(5 * SOL);
+    let asset = env.mint_asset(seller.pubkey(), Some(env.collection));
+    let price = 1_250_000_000; // 1.25 SOL
+
+    let seller_before_list = env.svm.get_balance(&seller.pubkey()).unwrap();
+    env.list(&seller, env.config, env.collection, asset, price)
+        .unwrap();
+
+    let listing_key = listing_pda(asset);
+    let listing_rent = env.svm.get_balance(&listing_key).unwrap();
+    assert!(listing_rent > 0);
+
+    let listing = env.read_listing(asset);
+    assert_eq!(listing.seller, seller.pubkey());
+    assert_eq!(listing.asset, asset);
+    assert_eq!(listing.price_lamports, price);
+    assert_eq!(listing.created_at, 1_750_000_000);
+    assert_eq!(env.read_asset(asset).owner, listing_key);
+
+    let seller_after_list = env.svm.get_balance(&seller.pubkey()).unwrap();
+    let buyer_before_buy = env.svm.get_balance(&buyer.pubkey()).unwrap();
+
+    env.buy(&buyer, seller.pubkey(), env.collection, asset)
+        .unwrap();
+
+    // Asset belongs to buyer and listing PDA is closed.
+    assert_eq!(env.read_asset(asset).owner, buyer.pubkey());
+    assert!(env
+        .svm
+        .get_account(&listing_key)
+        .is_none_or(|acc| acc.lamports == 0 && acc.data.is_empty()));
+
+    // Seller receives exact price + reclaimed listing rent on buy; net across list->buy
+    // (excluding seller's own list tx fee) is exactly `price`.
+    let seller_after_buy = env.svm.get_balance(&seller.pubkey()).unwrap();
+    let buyer_after_buy = env.svm.get_balance(&buyer.pubkey()).unwrap();
+    assert_eq!(seller_after_buy - seller_after_list, price + listing_rent);
+    assert_eq!(seller_after_buy + SIG_FEE - seller_before_list, price);
+    assert_eq!(buyer_before_buy - buyer_after_buy, price + SIG_FEE);
+}
+
+#[test]
+fn list_and_buy_handles_asset_with_attributes_plugin() {
+    let mut env = MarketEnv::new();
+    let seller = env.funded_wallet(2 * SOL);
+    let buyer = env.funded_wallet(3 * SOL);
+    let plugins = vec![PluginAuthorityPair {
+        plugin: Plugin::Attributes(Attributes {
+            attribute_list: vec![
+                Attribute {
+                    key: "species".to_string(),
+                    value: "3".to_string(),
+                },
+                Attribute {
+                    key: "rarity".to_string(),
+                    value: "4".to_string(),
+                },
+                Attribute {
+                    key: "mutation".to_string(),
+                    value: "2".to_string(),
+                },
+            ],
+        }),
+        authority: Some(PluginAuthority::UpdateAuthority),
+    }];
+    let asset = env.mint_asset_with_plugins(seller.pubkey(), Some(env.collection), Some(plugins));
+    let price = 500_000_000;
+
+    env.list(&seller, env.config, env.collection, asset, price)
+        .unwrap();
+    env.buy(&buyer, seller.pubkey(), env.collection, asset)
+        .unwrap();
+    assert_eq!(env.read_asset(asset).owner, buyer.pubkey());
+}
+
+#[test]
+fn cancel_returns_asset_and_rent_and_allows_relist() {
+    let mut env = MarketEnv::new();
+    let seller = env.funded_wallet(2 * SOL);
+    let asset = env.mint_asset(seller.pubkey(), Some(env.collection));
+
+    let seller_before_list = env.svm.get_balance(&seller.pubkey()).unwrap();
+    env.list(&seller, env.config, env.collection, asset, 500_000_000)
+        .unwrap();
+
+    let listing_key = listing_pda(asset);
+    assert_eq!(env.read_asset(asset).owner, listing_key);
+
+    env.cancel(&seller, env.collection, asset).unwrap();
+    assert_eq!(env.read_asset(asset).owner, seller.pubkey());
+    assert!(env
+        .svm
+        .get_account(&listing_key)
+        .is_none_or(|acc| acc.lamports == 0 && acc.data.is_empty()));
+
+    let seller_after_cancel = env.svm.get_balance(&seller.pubkey()).unwrap();
+    assert_eq!(seller_before_list - seller_after_cancel, 2 * SIG_FEE);
+
+    // Re-listing the same asset succeeds after cancellation.
+    env.list(&seller, env.config, env.collection, asset, 750_000_000)
+        .unwrap();
+    assert_eq!(env.read_listing(asset).price_lamports, 750_000_000);
+}
+
+#[test]
+fn rejects_buyer_equal_to_seller() {
+    let mut env = MarketEnv::new();
+    let seller = env.funded_wallet(3 * SOL);
+    let asset = env.mint_asset(seller.pubkey(), Some(env.collection));
+
+    env.list(&seller, env.config, env.collection, asset, 500_000_000)
+        .unwrap();
+
+    let res = env.buy(&seller, seller.pubkey(), env.collection, asset);
+    assert_market_error(res, MarketError::BuyerIsSeller);
+    assert_eq!(env.read_asset(asset).owner, listing_pda(asset));
+}
+
+#[test]
+fn rejects_non_seller_cancel() {
+    let mut env = MarketEnv::new();
+    let seller = env.funded_wallet(2 * SOL);
+    let intruder = env.funded_wallet(2 * SOL);
+    let asset = env.mint_asset(seller.pubkey(), Some(env.collection));
+
+    env.list(&seller, env.config, env.collection, asset, 500_000_000)
+        .unwrap();
+
+    let res = env.cancel(&intruder, env.collection, asset);
+    assert_market_error(res, MarketError::UnauthorizedSeller);
+    assert_eq!(env.read_asset(asset).owner, listing_pda(asset));
+}
+
+#[test]
+fn rejects_asset_outside_snatchers_collection() {
+    let mut env = MarketEnv::new();
+    let seller = env.funded_wallet(2 * SOL);
+
+    // Case 1: asset belonging to a different Core collection.
+    let other_collection = env.create_other_collection();
+    let foreign_asset = env.mint_asset(seller.pubkey(), Some(other_collection));
+
+    let res_wrong_col_arg = env.list(&seller, env.config, other_collection, foreign_asset, SOL);
+    assert_market_error(res_wrong_col_arg, MarketError::InvalidCollection);
+
+    let res_snatchers_col_arg = env.list(&seller, env.config, env.collection, foreign_asset, SOL);
+    assert_market_error(res_snatchers_col_arg, MarketError::AssetNotInCollection);
+
+    // Case 2: standalone asset with no collection.
+    let uncollected_asset = env.mint_asset(seller.pubkey(), None);
+    let res_uncollected = env.list(&seller, env.config, env.collection, uncollected_asset, SOL);
+    assert_market_error(res_uncollected, MarketError::AssetNotInCollection);
+}
+
+#[test]
+fn rejects_wrong_or_foreign_config() {
+    let mut env = MarketEnv::new();
+    let seller = env.funded_wallet(2 * SOL);
+    let foreign_collection = env.create_other_collection();
+    let foreign_asset = env.mint_asset(seller.pubkey(), Some(foreign_collection));
+
+    // Fake Config owned by a foreign program at a non-PDA address.
+    let fake_program = Pubkey::new_unique();
+    let fake_config_addr = Pubkey::new_unique();
+    write_config_account(
+        &mut env.svm,
+        fake_config_addr,
+        fake_program,
+        env.authority.pubkey(),
+        foreign_collection,
+    );
+    let res_foreign_owner = env.list(
+        &seller,
+        fake_config_addr,
+        foreign_collection,
+        foreign_asset,
+        SOL,
+    );
+    assert_anchor_error(res_foreign_owner, ErrorCode::AccountOwnedByWrongProgram);
+
+    // Fake Config owned by snatchers::ID but at a wrong (non-["config"]) address.
+    let wrong_addr_config = Pubkey::new_unique();
+    write_config_account(
+        &mut env.svm,
+        wrong_addr_config,
+        snatchers::ID,
+        env.authority.pubkey(),
+        foreign_collection,
+    );
+    let res_wrong_pda = env.list(
+        &seller,
+        wrong_addr_config,
+        foreign_collection,
+        foreign_asset,
+        SOL,
+    );
+    assert_anchor_error(res_wrong_pda, ErrorCode::ConstraintSeeds);
+
+    // Real config PDA address overwritten to be owned by a foreign program.
+    write_config_account(
+        &mut env.svm,
+        env.config,
+        fake_program,
+        env.authority.pubkey(),
+        foreign_collection,
+    );
+    let res_hijacked_owner = env.list(&seller, env.config, foreign_collection, foreign_asset, SOL);
+    assert_anchor_error(res_hijacked_owner, ErrorCode::AccountOwnedByWrongProgram);
+}
+
+#[test]
+fn rejects_double_list() {
+    let mut env = MarketEnv::new();
+    let seller = env.funded_wallet(2 * SOL);
+    let asset = env.mint_asset(seller.pubkey(), Some(env.collection));
+
+    env.list(&seller, env.config, env.collection, asset, SOL)
+        .unwrap();
+
+    // Listing the same asset a second time fails because the listing PDA already exists.
+    let res = env.list(&seller, env.config, env.collection, asset, 2 * SOL);
+    assert!(res.is_err(), "double list must fail");
+    assert_eq!(env.read_listing(asset).price_lamports, SOL);
+}
+
+#[test]
+fn rejects_buy_of_cancelled_listing() {
+    let mut env = MarketEnv::new();
+    let seller = env.funded_wallet(2 * SOL);
+    let buyer = env.funded_wallet(3 * SOL);
+    let asset = env.mint_asset(seller.pubkey(), Some(env.collection));
+
+    env.list(&seller, env.config, env.collection, asset, SOL)
+        .unwrap();
+    env.cancel(&seller, env.collection, asset).unwrap();
+
+    let res = env.buy(&buyer, seller.pubkey(), env.collection, asset);
+    assert_anchor_error(res, ErrorCode::AccountNotInitialized);
+    assert_eq!(env.read_asset(asset).owner, seller.pubkey());
+}
+
+#[test]
+fn rejects_zero_price_and_non_owner_list() {
+    let mut env = MarketEnv::new();
+    let seller = env.funded_wallet(2 * SOL);
+    let thief = env.funded_wallet(2 * SOL);
+    let asset = env.mint_asset(seller.pubkey(), Some(env.collection));
+
+    let res_zero = env.list(&seller, env.config, env.collection, asset, 0);
+    assert_market_error(res_zero, MarketError::InvalidPrice);
+
+    let res_not_owner = env.list(&thief, env.config, env.collection, asset, SOL);
+    assert_market_error(res_not_owner, MarketError::NotAssetOwner);
+}
