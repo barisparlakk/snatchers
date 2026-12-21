@@ -313,6 +313,115 @@ export type Snatchers = {
       ];
     },
     {
+      name: "cashOut";
+      discriminator: [1, 110, 57, 58, 159, 157, 243, 192];
+      accounts: [
+        {
+          name: "payer";
+          docs: [
+            "Pays for the NFT. It can differ from `owner`, whose guest wallet may be almost empty.",
+          ];
+          writable: true;
+          signer: true;
+        },
+        {
+          name: "owner";
+          docs: ["The player's own wallet. Session keys can't cash out."];
+          signer: true;
+          relations: ["base"];
+        },
+        {
+          name: "recipient";
+        },
+        {
+          name: "room";
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [114, 111, 111, 109];
+              },
+              {
+                kind: "account";
+                path: "room.id";
+                account: "room";
+              },
+            ];
+          };
+          relations: ["base"];
+        },
+        {
+          name: "base";
+          writable: true;
+        },
+        {
+          name: "config";
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [99, 111, 110, 102, 105, 103];
+              },
+            ];
+          };
+        },
+        {
+          name: "collection";
+          writable: true;
+        },
+        {
+          name: "collectionAuthority";
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [
+                  99,
+                  111,
+                  108,
+                  108,
+                  101,
+                  99,
+                  116,
+                  105,
+                  111,
+                  110,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121,
+                ];
+              },
+            ];
+          };
+        },
+        {
+          name: "asset";
+          writable: true;
+        },
+        {
+          name: "mplCoreProgram";
+          address: "CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d";
+        },
+        {
+          name: "systemProgram";
+          address: "11111111111111111111111111111111";
+        },
+      ];
+      args: [
+        {
+          name: "pedestalIdx";
+          type: "u8";
+        },
+      ];
+    },
+    {
       name: "crankTick";
       discriminator: [150, 187, 23, 252, 153, 201, 51, 133];
       accounts: [
@@ -1771,6 +1880,88 @@ export type Snatchers = {
       ];
     },
     {
+      name: "setCollection";
+      discriminator: [192, 254, 206, 76, 168, 182, 59, 223];
+      accounts: [
+        {
+          name: "admin";
+          writable: true;
+          signer: true;
+          relations: ["config"];
+        },
+        {
+          name: "config";
+          writable: true;
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [99, 111, 110, 102, 105, 103];
+              },
+            ];
+          };
+        },
+        {
+          name: "collection";
+          writable: true;
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [99, 111, 108, 108, 101, 99, 116, 105, 111, 110];
+              },
+            ];
+          };
+        },
+        {
+          name: "collectionAuthority";
+          pda: {
+            seeds: [
+              {
+                kind: "const";
+                value: [
+                  99,
+                  111,
+                  108,
+                  108,
+                  101,
+                  99,
+                  116,
+                  105,
+                  111,
+                  110,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121,
+                ];
+              },
+            ];
+          };
+        },
+        {
+          name: "mplCoreProgram";
+          address: "CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d";
+        },
+        {
+          name: "systemProgram";
+          address: "11111111111111111111111111111111";
+        },
+      ];
+      args: [
+        {
+          name: "uri";
+          type: "string";
+        },
+      ];
+    },
+    {
       name: "settleRound";
       discriminator: [40, 101, 18, 1, 31, 129, 52, 77];
       accounts: [
@@ -1980,6 +2171,10 @@ export type Snatchers = {
     },
   ];
   events: [
+    {
+      name: "creatureCashedOut";
+      discriminator: [13, 212, 91, 123, 49, 146, 240, 167];
+    },
     {
       name: "creatureStolen";
       discriminator: [213, 218, 183, 248, 197, 199, 2, 0];
@@ -2196,6 +2391,16 @@ export type Snatchers = {
       name: "beltFull";
       msg: "The conveyor has no free slot for the dropped creature";
     },
+    {
+      code: 6042;
+      name: "roundNotEnded";
+      msg: "The round has not ended and returned to L1 yet";
+    },
+    {
+      code: 6043;
+      name: "invalidCollection";
+      msg: "The creature collection or its metadata URI is invalid";
+    },
   ];
   types: [
     {
@@ -2376,6 +2581,34 @@ export type Snatchers = {
               "Legacy slot retained for deployed Config accounts. Creature IDs are allocated by Room.",
             ];
             type: "u64";
+          },
+        ];
+      };
+    },
+    {
+      name: "creatureCashedOut";
+      type: {
+        kind: "struct";
+        fields: [
+          {
+            name: "room";
+            type: "pubkey";
+          },
+          {
+            name: "creatureId";
+            type: "u64";
+          },
+          {
+            name: "owner";
+            type: "pubkey";
+          },
+          {
+            name: "recipient";
+            type: "pubkey";
+          },
+          {
+            name: "asset";
+            type: "pubkey";
           },
         ];
       };

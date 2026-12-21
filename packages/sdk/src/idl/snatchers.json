@@ -307,6 +307,97 @@
       ]
     },
     {
+      "name": "cash_out",
+      "discriminator": [1, 110, 57, 58, 159, 157, 243, 192],
+      "accounts": [
+        {
+          "name": "payer",
+          "docs": [
+            "Pays for the NFT. It can differ from `owner`, whose guest wallet may be almost empty."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "owner",
+          "docs": ["The player's own wallet. Session keys can't cash out."],
+          "signer": true,
+          "relations": ["base"]
+        },
+        {
+          "name": "recipient"
+        },
+        {
+          "name": "room",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [114, 111, 111, 109]
+              },
+              {
+                "kind": "account",
+                "path": "room.id",
+                "account": "Room"
+              }
+            ]
+          },
+          "relations": ["base"]
+        },
+        {
+          "name": "base",
+          "writable": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [99, 111, 110, 102, 105, 103]
+              }
+            ]
+          }
+        },
+        {
+          "name": "collection",
+          "writable": true
+        },
+        {
+          "name": "collection_authority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99, 111, 108, 108, 101, 99, 116, 105, 111, 110, 95, 97, 117, 116, 104, 111, 114,
+                  105, 116, 121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "asset",
+          "writable": true
+        },
+        {
+          "name": "mpl_core_program",
+          "address": "CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "pedestal_idx",
+          "type": "u8"
+        }
+      ]
+    },
+    {
       "name": "crank_tick",
       "discriminator": [150, 187, 23, 252, 153, 201, 51, 133],
       "accounts": [
@@ -1518,6 +1609,70 @@
       ]
     },
     {
+      "name": "set_collection",
+      "discriminator": [192, 254, 206, 76, 168, 182, 59, 223],
+      "accounts": [
+        {
+          "name": "admin",
+          "writable": true,
+          "signer": true,
+          "relations": ["config"]
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [99, 111, 110, 102, 105, 103]
+              }
+            ]
+          }
+        },
+        {
+          "name": "collection",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [99, 111, 108, 108, 101, 99, 116, 105, 111, 110]
+              }
+            ]
+          }
+        },
+        {
+          "name": "collection_authority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99, 111, 108, 108, 101, 99, 116, 105, 111, 110, 95, 97, 117, 116, 104, 111, 114,
+                  105, 116, 121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "mpl_core_program",
+          "address": "CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "uri",
+          "type": "string"
+        }
+      ]
+    },
+    {
       "name": "settle_round",
       "discriminator": [40, 101, 18, 1, 31, 129, 52, 77],
       "accounts": [
@@ -1727,6 +1882,10 @@
     }
   ],
   "events": [
+    {
+      "name": "CreatureCashedOut",
+      "discriminator": [13, 212, 91, 123, 49, 146, 240, 167]
+    },
     {
       "name": "CreatureStolen",
       "discriminator": [213, 218, 183, 248, 197, 199, 2, 0]
@@ -1942,6 +2101,16 @@
       "code": 6041,
       "name": "BeltFull",
       "msg": "The conveyor has no free slot for the dropped creature"
+    },
+    {
+      "code": 6042,
+      "name": "RoundNotEnded",
+      "msg": "The round has not ended and returned to L1 yet"
+    },
+    {
+      "code": 6043,
+      "name": "InvalidCollection",
+      "msg": "The creature collection or its metadata URI is invalid"
     }
   ],
   "types": [
@@ -2123,6 +2292,34 @@
               "Legacy slot retained for deployed Config accounts. Creature IDs are allocated by Room."
             ],
             "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "CreatureCashedOut",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "room",
+            "type": "pubkey"
+          },
+          {
+            "name": "creature_id",
+            "type": "u64"
+          },
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "recipient",
+            "type": "pubkey"
+          },
+          {
+            "name": "asset",
+            "type": "pubkey"
           }
         ]
       }
