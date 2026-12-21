@@ -24,6 +24,7 @@ export function RoundOver({ session, ranking }: RoundOverProps) {
   const [settlement, setSettlement] = useState<Settlement>("settling");
   const [creatures, setCreatures] = useState<readonly OwnedCreature[]>([]);
   const [cashOuts, setCashOuts] = useState<Readonly<Record<string, CashOut>>>({});
+  const [canCashOut, setCanCashOut] = useState(true);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -31,11 +32,12 @@ export function RoundOver({ session, ranking }: RoundOverProps) {
     const timer = window.setTimeout(() => {
       session
         .settle()
-        .then(() => session.ownedCreatures())
+        .then(() => Promise.all([session.ownedCreatures(), session.canCashOut()]))
         .then(
-          (owned) => {
+          ([owned, affordable]) => {
             if (cancelled) return;
             setCreatures(owned);
+            setCanCashOut(affordable);
             setSettlement("settled");
           },
           (error: unknown) => {
@@ -61,6 +63,7 @@ export function RoundOver({ session, ranking }: RoundOverProps) {
       console.warn("[cash out]", error);
       update({ state: "failed" });
     }
+    await session.canCashOut().then(setCanCashOut, () => undefined);
   };
 
   const place = ranking.findIndex((row) => row.isLocal) + 1;
@@ -72,7 +75,7 @@ export function RoundOver({ session, ranking }: RoundOverProps) {
       <ol className={live.ranking}>
         {ranking.map((row) => (
           <li key={row.baseIndex} className={row.isLocal ? live.me : undefined}>
-            <span>{row.name}</span>
+            <span>{row.isLocal ? `${row.name} (You)` : row.name}</span>
             <span>{formatCash(row.netWorthMilli)}</span>
           </li>
         ))}
@@ -96,6 +99,11 @@ export function RoundOver({ session, ranking }: RoundOverProps) {
             >
               Check again
             </button>
+          </p>
+        ) : null}
+        {settlement === "settled" && creatures.length > 0 && !canCashOut ? (
+          <p className={live.gateDetail}>
+            Your guest wallet is out of devnet SOL. The other creatures stay yours in this room.
           </p>
         ) : null}
         {settlement === "settled" && creatures.length === 0 ? (
@@ -125,7 +133,7 @@ export function RoundOver({ session, ranking }: RoundOverProps) {
                   ) : (
                     <span>NFT minted</span>
                   )
-                ) : (
+                ) : canCashOut || status?.state === "sending" ? (
                   <button
                     type="button"
                     className={live.primary}
@@ -138,7 +146,7 @@ export function RoundOver({ session, ranking }: RoundOverProps) {
                         ? "Try again"
                         : "Cash out as NFT"}
                   </button>
-                )}
+                ) : null}
               </li>
             );
           })}

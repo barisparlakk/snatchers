@@ -51,6 +51,8 @@ export const GUEST_COSTS = {
   delegateRoom: 2_980_000,
   /** Taking a seat in a room that already exists. */
   joinRoom: 2_610_000,
+  /** Minting one creature as an NFT, paid after the round. */
+  cashOut: 2_940_000,
   /** The burner must stay rent-exempt, plus a few signatures. */
   reserve: 400_000,
 } as const;

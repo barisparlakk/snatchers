@@ -160,7 +160,8 @@
 .settings {
   position: absolute;
   left: 16px;
-  bottom: 16px;
+  /* Above the lockup bays. */
+  bottom: 96px;
   z-index: 30;
   min-height: var(--touch-target);
   padding: 0 14px;
@@ -170,4 +171,15 @@
   color: var(--chalk);
   font: 700 var(--text-small) / 1.2 var(--font-ui);
   cursor: pointer;
+}
+
+/* On phones the joystick has the bottom left corner, so this sits under the round timer. */
+@media (max-width: 640px) {
+  .settings {
+    left: 50%;
+    top: 70px;
+    bottom: auto;
+    min-height: 32px;
+    transform: translateX(-50%);
+  }
 }

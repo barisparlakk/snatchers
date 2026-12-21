@@ -33,7 +33,7 @@ import type { BaseRenderState, CreatureRenderState, PlayerRenderState } from "..
 import { hudModel, seatName } from "./hudModel";
 import { RemoteTrack } from "./remoteTrack";
 import { bankValue, roundEvents, speciesName } from "./roundEvents";
-import { insuranceTarget, interactTarget, tagTarget } from "./targets";
+import { freePedestal, insuranceTarget, interactTarget, tagTarget } from "./targets";
 
 /** Local and confirmed position may differ this much for this long before the client gives in. */
 const MAX_DRIFT_PX = 160;
@@ -42,6 +42,8 @@ const TOAST_MS = 5_000;
 const MAX_TOASTS = 3;
 /** A second press of E right after a purchase must not throw the creature away. */
 const DROP_GUARD_MS = 1_200;
+/** Pause between automatic attempts to store a creature at home. */
+const STORE_RETRY_MS = 1_000;
 const L1_COMMIT_TIMEOUT_MS = 15_000;
 const BELL_COUNTDOWN_SEC = 10;
 
@@ -99,6 +101,9 @@ export class LiveRound {
   private distancePx = 0;
   private steals = 0;
   private carryingSince = 0;
+  private nextStoreAt = 0;
+  /** Creature that already got the "no free pedestal" message. */
+  private fullFor: string | null = null;
   private driftSince: number | null = null;
   private bellSecond = BELL_COUNTDOWN_SEC + 1;
   private readonly lockPhase = new Map<number, "locked" | "ending">();
@@ -212,9 +217,7 @@ export class LiveRound {
         return;
       }
       case "place":
-        await this.act(() => seat.place(target.pedestalIdx), () => {
-          this.options.bus.emit({ type: "place" });
-        });
+        await this.place(target.pedestalIdx);
         return;
       case "grab": {
         const creature = this.snapshot.bases.get(target.seat)!.state.pedestals[target.pedestalIdx]!;
@@ -253,7 +256,7 @@ export class LiveRound {
       return;
     }
     await this.act(() => seat.tag(thief), () => {
-      this.toast("info", `You tagged ${seatName(thief, null)}. It's back home`);
+      this.toast("info", `You tagged ${seatName(thief)}. It's back home`);
     });
   }
 
@@ -386,7 +389,7 @@ export class LiveRound {
       }
       this.report(previous, next);
     }
-    this.depositOnArrival();
+    this.storeOnArrival();
     if (!this.rang && next.room && getRoomStateName(next.room.state) !== "running") {
       this.rang = true;
       this.seat?.stop();
@@ -419,7 +422,7 @@ export class LiveRound {
       for (const { seatIndex, state } of next.players.values()) {
         if (seatIndex === this.localSeat) continue;
         if (state.carrying?.creature.id.toString() !== id) continue;
-        this.toast("stolen", `${seatName(seatIndex, null)} grabbed your ${speciesName(creature)}`);
+        this.toast("stolen", `${seatName(seatIndex)} grabbed your ${speciesName(creature)}`);
       }
     }
     for (const [seat, { state }] of next.bases) {
@@ -429,18 +432,38 @@ export class LiveRound {
         if (!creature || had[index] || !creature.stealCount) continue;
         const carried: Carried | null | undefined = previous.players.get(seat)?.state.carrying;
         if (carried?.fromBase !== this.localSeat) continue;
-        this.toast("stolen", `${seatName(seat, null)} got away with your ${speciesName(creature)}`);
+        this.toast("stolen", `${seatName(seat)} got away with your ${speciesName(creature)}`);
       }
     }
   }
 
-  /** Crossing the own line with a stolen creature is the steal. Nobody should have to press E. */
-  private depositOnArrival(): void {
-    const state = this.localSeat === null ? null : this.seat?.state;
-    const crossing = state?.depositCrossingCreatureId;
-    if (!state?.carrying || !crossing || this.depositing || this.busy) return;
-    if (getCarryKindName(state.carrying.kind) !== "stolen") return;
-    if (crossing.eq(state.carrying.creature.id)) void this.deposit();
+  /** Carrying a creature over the own line stores it. Nobody should have to press E at home. */
+  private storeOnArrival(): void {
+    const { seat, localSeat } = this;
+    if (!seat || localSeat === null || this.depositing || this.busy) return;
+    const { state } = seat;
+    if (!state.carrying || !isInsideBase(state, ARENA_CONTRACT.bases[localSeat]!)) return;
+    const { kind, creature } = state.carrying;
+    const isStolen = getCarryKindName(kind) === "stolen";
+    if (isStolen && !state.depositCrossingCreatureId?.eq(creature.id)) return;
+
+    const now = Date.now();
+    const pedestal = freePedestal(this.snapshot, localSeat, state);
+    if (pedestal === null) {
+      const id = creature.id.toString();
+      if (this.fullFor !== id) this.refuse("No free pedestal. Sell one first");
+      this.fullFor = id;
+      return;
+    }
+    if (now < this.nextStoreAt) return;
+    this.nextStoreAt = now + STORE_RETRY_MS;
+    void (isStolen ? this.deposit() : this.place(pedestal));
+  }
+
+  private async place(pedestalIdx: number): Promise<void> {
+    await this.act(() => this.seat!.place(pedestalIdx), () => {
+      this.options.bus.emit({ type: "place" });
+    });
   }
 
   private isBeingRobbed(): boolean {
@@ -520,7 +543,7 @@ export class LiveRound {
       const pose = local ?? this.tracks.get(seatIndex)?.pose(nowMs);
       poses.set(seatIndex, {
         id: `seat-${seatIndex}`,
-        name: seatName(seatIndex, this.localSeat),
+        name: seatName(seatIndex),
         baseIndex: seatIndex,
         x: pose?.x ?? state.x,
         y: pose?.y ?? state.y,

@@ -4,8 +4,9 @@ import type { HudLockStatus, HudScoreboardRow, HudToast, HudViewModel } from "..
 import { getBaseColorTheme } from "../render/palette";
 import { bankValue, speciesName } from "./roundEvents";
 
-export function seatName(seat: number, localSeat: number | null): string {
-  return seat === localSeat ? "You" : `${getBaseColorTheme(seat).name} crew`;
+/** Everybody is known by their base color. The HUD adds "(You)" to the local player. */
+export function seatName(seat: number): string {
+  return `${getBaseColorTheme(seat).name} crew`;
 }
 
 /** Cash plus the bank value of everything owned, including what the player carries home. */
@@ -23,7 +24,7 @@ export function scoreboard(snapshot: RoomSnapshot, localSeat: number | null): Hu
   return (seats ?? [])
     .map((seat) => ({
       baseIndex: seat,
-      name: seatName(seat, localSeat),
+      name: seatName(seat),
       netWorthMilli: netWorthMilli(snapshot, seat),
       isLocal: seat === localSeat,
     }))

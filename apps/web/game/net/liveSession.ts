@@ -12,6 +12,7 @@ import {
   type CreatureRec,
 } from "sdk";
 import {
+  GUEST_COSTS,
   GuestOnboardingError,
   joinGuestRoom,
   runGuestLobby,
@@ -21,6 +22,7 @@ import {
 import { explorerTxUrl, type ExplorerTarget } from "../../lib/wallet/cluster";
 import type { FxBus } from "../fx/events";
 import { LiveRound } from "./liveRound";
+import { bankValue } from "./roundEvents";
 
 /** The round starts this long after the lobby opens, with at least the minimum seats taken. */
 const START_AFTER_MS = 6_000;
@@ -177,14 +179,22 @@ export class LiveSession {
     );
   }
 
-  /** The creatures this player owns on Solana after settlement. */
+  /** The creatures this player owns on Solana after settlement, the most valuable first. */
   async ownedCreatures(): Promise<OwnedCreature[]> {
     const seat = this.round.localSeat;
     if (seat === null) return [];
     const base = await this.client.fetchBase(findBasePda(this.room, seat)[0], "l1");
-    return (base?.pedestals ?? []).flatMap((creature, pedestalIdx) =>
-      creature ? [{ pedestalIdx, creature }] : [],
+    return (base?.pedestals ?? [])
+      .flatMap((creature, pedestalIdx) => (creature ? [{ pedestalIdx, creature }] : []))
+      .sort((a, b) => bankValue(b.creature) - bankValue(a.creature));
+  }
+
+  /** Whether the guest's burner still holds enough devnet SOL to mint one more NFT. */
+  async canCashOut(): Promise<boolean> {
+    const balance = await this.client.connections.withL1Fallback((conn) =>
+      conn.getBalance(this.burner.publicKey),
     );
+    return balance >= GUEST_COSTS.cashOut + GUEST_COSTS.reserve;
   }
 
   /** Mints a creature from the player's pedestal as an NFT in the player's wallet. */

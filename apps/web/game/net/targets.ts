@@ -33,11 +33,9 @@ export function interactTarget(
     if (!inside) return { kind: "drop" };
     if (inside.index !== seat) return { kind: "none", reason: "Your hands are full. Run home!" };
     if (getCarryKindName(me.carrying.kind) === "stolen") return { kind: "deposit" };
-    const free = own.pedestals.flatMap((item, index) =>
-      item === null && !(own.reservedPedestals & (1 << index)) ? [index] : [],
-    );
-    if (free.length === 0) return { kind: "none", reason: "No free pedestal. Sell one first" };
-    return { kind: "place", pedestalIdx: nearestPedestal(seat, free, at) };
+    const pedestalIdx = freePedestal(snapshot, seat, at);
+    if (pedestalIdx === null) return { kind: "none", reason: "No free pedestal. Sell one first" };
+    return { kind: "place", pedestalIdx };
   }
 
   if (inside && inside.index !== seat) {
@@ -75,6 +73,15 @@ export function interactTarget(
   }
   if (!best) return { kind: "none", reason: "Walk up to a creature on the belt" };
   return { kind: "buy", beltSlot: best.beltSlot, creatureId: best.creatureId };
+}
+
+/** The nearest own pedestal that can take a creature, or null when all are full or reserved. */
+export function freePedestal(snapshot: RoomSnapshot, seat: number, at: PointPx): number | null {
+  const own = snapshot.bases.get(seat)?.state;
+  const free = (own?.pedestals ?? []).flatMap((item, index) =>
+    item === null && !(own!.reservedPedestals & (1 << index)) ? [index] : [],
+  );
+  return free.length > 0 ? nearestPedestal(seat, free, at) : null;
 }
 
 function nearestPedestal(seat: number, indexes: readonly number[], at: PointPx): number {
