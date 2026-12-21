@@ -12,7 +12,8 @@
       "import": "./dist/index.js"
     },
     "./game-config.json": "./game-config.json",
-    "./game-config.schema.json": "./game-config.schema.json"
+    "./game-config.schema.json": "./game-config.schema.json",
+    "./map/arena.json": "./map/arena.json"
   },
   "files": ["dist", "game-config.json", "game-config.schema.json"],
   "scripts": {
