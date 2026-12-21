@@ -251,6 +251,10 @@ export function TouchControls({
       pointers.delete(event.pointerId);
       syncPressedActions();
     }
+    // A cancelled press never produces a click, so the next keyboard activation must not be swallowed.
+    if (event.type === "pointercancel") {
+      skipNextClickRef.current.delete(action);
+    }
     if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
       try {
         event.currentTarget.releasePointerCapture(event.pointerId);
