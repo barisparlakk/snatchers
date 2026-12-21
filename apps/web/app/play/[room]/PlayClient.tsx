@@ -20,7 +20,10 @@ export function PlayClient({ roomId }: PlayClientProps) {
     let cancelled = false;
     let handle: GameHandle | null = null;
 
-    void import("@/game/createGame").then(({ createGame }) => {
+    void Promise.all([
+      import("@/game/createGame"),
+      import("@/game/ui/fonts").then(({ loadGameFonts }) => loadGameFonts()),
+    ]).then(([{ createGame }]) => {
       if (cancelled) return;
       handle = createGame(container, {
         roomId,
