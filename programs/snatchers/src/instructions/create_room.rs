@@ -1,10 +1,16 @@
-use anchor_lang::prelude::*;
+use anchor_lang::{prelude::*, system_program};
 
 use crate::{
     constants::{MAX_PLAYERS, MIN_PLAYERS},
     errors::SnatchersError,
     state::{Config, Room, CONFIG_SEED, ROOM_SEED},
 };
+
+/// Lamports the room holds above rent exemption. The room sponsors its Hydra crank on the
+/// ER (about 30k lamports of crank rent), which would otherwise leave it below rent
+/// exemption. Cancelling the crank refunds the rent, and finalize_room returns everything
+/// to the creator when it closes the room.
+pub const ROOM_SPONSOR_BUFFER_LAMPORTS: u64 = 100_000;
 
 #[derive(Accounts)]
 pub struct CreateRoom<'info> {
@@ -37,6 +43,17 @@ pub fn handle(
         (5..=100).contains(&ms_per_slot),
         SnatchersError::SlotDurationOutOfRange
     );
+
+    system_program::transfer(
+        CpiContext::new(
+            ctx.accounts.system_program.key(),
+            system_program::Transfer {
+                from: ctx.accounts.creator.to_account_info(),
+                to: ctx.accounts.room.to_account_info(),
+            },
+        ),
+        ROOM_SPONSOR_BUFFER_LAMPORTS,
+    )?;
 
     let config = &mut ctx.accounts.config;
     let id = config.next_room_id;

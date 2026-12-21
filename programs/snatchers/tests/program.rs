@@ -131,7 +131,12 @@ impl Game {
 }
 
 fn load_program(svm: &mut LiteSVM, address: Pubkey) {
-    let artifact = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/deploy/snatchers.so");
+    // SNATCHERS_SO lets parallel worktrees that share one target dir test their own build.
+    let artifact = std::env::var_os("SNATCHERS_SO")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/deploy/snatchers.so")
+        });
     svm.add_program_from_file(address, artifact)
         .expect("build the Snatchers program with pnpm build:program first");
 }
@@ -215,6 +220,13 @@ fn create_room_validates_capacity_and_slot_duration() {
     assert_eq!(u64::from(state.ms_per_slot), game::LOCAL_MS_PER_SLOT);
     assert!(state.players.iter().all(|key| *key == Pubkey::default()));
     assert_eq!(game.read::<Config>(game.config).next_room_id, 1);
+    let account = game.svm.get_account(&room).unwrap();
+    assert_eq!(
+        account.lamports,
+        game.svm
+            .minimum_balance_for_rent_exemption(account.data.len())
+            + snatchers::instructions::create_room::ROOM_SPONSOR_BUFFER_LAMPORTS
+    );
     for duration in [5, 10, 100] {
         let (room, result) = game.create(game::MIN_PLAYERS, duration);
         result.unwrap();
