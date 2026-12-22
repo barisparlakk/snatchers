@@ -106,6 +106,7 @@ interface StoredTx {
   err: unknown;
   logs: string[];
   addresses: Set<string>;
+  version: "legacy" | 0 | 1;
 }
 
 /**
@@ -178,7 +179,7 @@ class FakeSolanaConnection {
     signature: string,
     addresses: readonly SdkPublicKey[],
     logs: string[],
-    options: { err?: unknown; emitLogs?: boolean } = {},
+    options: { err?: unknown; emitLogs?: boolean; version?: StoredTx["version"] } = {},
   ): void {
     const slot = ++this.slot;
     const addrSet = new Set(addresses.map((a) => a.toBase58()));
@@ -188,6 +189,7 @@ class FakeSolanaConnection {
       err: options.err ?? null,
       logs,
       addresses: addrSet,
+      version: options.version ?? "legacy",
     });
     if (options.emitLogs !== false) {
       for (const listener of [...this.logListeners.values()]) {
@@ -327,11 +329,23 @@ class FakeSolanaConnection {
     if (!tx) return null;
     return {
       slot: tx.slot,
+      version: tx.version,
       meta: {
         err: tx.err,
         logMessages: tx.logs,
       },
     };
+  }
+
+  /** Refuses transactions above the requested version, like a real node. */
+  async _rpcRequest(method: string, args: [string, { maxSupportedTransactionVersion: number }]) {
+    if (method !== "getTransaction") throw new Error(`Unexpected RPC method ${method}`);
+    const tx = await this.getTransaction(args[0]);
+    if (tx && tx.version !== "legacy" && tx.version > args[1].maxSupportedTransactionVersion) {
+      const message = `Transaction version (${tx.version}) is not supported by the requesting client`;
+      return { error: { code: -32015, message } };
+    }
+    return { result: tx };
   }
 
   get activeListenerCount(): number {
@@ -1628,6 +1642,34 @@ describe("RoomTracker settlement reads", () => {
     expect(named("settled_with_incomplete_history")).toEqual([
       expect.objectContaining({ roomId: "134", attempts: 10, l1HistoryRead: false }),
     ]);
+    await tracker.stop();
+  });
+
+  it("reads version 1 transactions, which the ER uses for its commits", async () => {
+    const { l1, er, store, named, ended, tracker } = await seedCashedOutRoom(138n);
+    const commitLogs = [
+      ...wrapProgramLogs([], DELEGATION_PROGRAM_ID),
+      ...wrapProgramLogs(["Program log: Instruction: ProcessUndelegation"]),
+    ];
+    l1.addTransaction("commit-v1", [ended.roomAddress], commitLogs, { version: 1 });
+    er.addTransaction("mirror-v1", [ended.roomAddress], [], { version: 1 });
+
+    await tracker.start();
+    expect(store.rooms.get("138")?.status).toBe("settled");
+    expect(store.rooms.get("138")?.commitSignatures).toEqual(["commit-v1", "finalize"]);
+    expect(named("watcher_settlement_retry_scheduled")).toEqual([]);
+    await tracker.stop();
+  });
+
+  it("treats an RPC error response like a failed read", async () => {
+    const { l1, store, tracker, pollAfter, expectCorrectResult } = await seedCashedOutRoom(139n);
+    vi.spyOn(l1, "_rpcRequest").mockResolvedValueOnce({
+      error: { code: -32005, message: "Node is behind" },
+    });
+    await tracker.start();
+    expect(store.rooms.get("139")?.status).toBe("ended");
+    await pollAfter(2_000);
+    expectCorrectResult();
     await tracker.stop();
   });
 

@@ -48,6 +48,7 @@ import {
   type RoomWriteInput,
 } from "./results.js";
 import type { StoredRoomRecord, UpsertRoomResult, WatcherStore } from "./store.js";
+import { readTransactionLogs, type TransactionLogs } from "./transactionLogs.js";
 
 const MAX_SIGNATURES_PER_BACKFILL = 100;
 const MAX_COMMIT_SIGNATURES = 50;
@@ -1042,14 +1043,6 @@ export class RoomTracker {
    * answers with `null` are read again next time but are no gap, because it drops old history.
    */
   private async backfillErLogs(tracked: TrackedRoom): Promise<boolean> {
-    const er = this.connections.er;
-    if (
-      typeof er.getSignaturesForAddress !== "function" ||
-      typeof er.getTransaction !== "function"
-    ) {
-      return true;
-    }
-
     const finality = this.connections.commitment === "finalized" ? "finalized" : "confirmed";
     let complete = true;
     try {
@@ -1067,13 +1060,10 @@ export class RoomTracker {
         .map((info) => info.signature);
       for (const signature of pendingSigs) {
         if (this.stopping) break;
-        let tx: Awaited<ReturnType<ConnectionManager["er"]["getTransaction"]>>;
+        let tx: TransactionLogs | null;
         try {
           tx = await this.connections.withErFallback((conn) =>
-            conn.getTransaction(signature, {
-              commitment: finality,
-              maxSupportedTransactionVersion: 0,
-            }),
+            readTransactionLogs(conn, signature, finality),
           );
         } catch (err) {
           // Not marked as seen, so a later backfill reads it again.
@@ -1086,13 +1076,12 @@ export class RoomTracker {
           });
           continue;
         }
-        if (!tx?.meta) continue;
-        if (tx.meta.err !== null) {
+        if (!tx) continue;
+        if (tx.err !== null) {
           tracked.seenErSignatures.add(signature);
           continue;
         }
-        const logMessages = tx.meta.logMessages ?? [];
-        this.ingestErStealLogs(tracked, signature, logMessages);
+        this.ingestErStealLogs(tracked, signature, tx.logs);
       }
     } catch (err) {
       complete = false;
@@ -1708,14 +1697,6 @@ export class RoomTracker {
 
   /** Returns `false` when a read failed or a transaction was not available yet. */
   private async scanL1RoomHistory(tracked: TrackedRoom, l1Snap: RoomSnapshot): Promise<boolean> {
-    const l1 = this.connections.l1;
-    if (
-      typeof l1.getSignaturesForAddress !== "function" ||
-      typeof l1.getTransaction !== "function"
-    ) {
-      return true;
-    }
-
     const addressesToScan: SdkPublicKey[] = [tracked.roomAddress];
     // If any committed steals were seen on ER, also check occupied bases for L1 commit receipts.
     if (tracked.stealRecords.some((r) => r.committed)) {
@@ -1755,13 +1736,10 @@ export class RoomTracker {
         if (this.stopping) break;
         if (isRoomAddr && signature === tracked.l1HistoryFloorSignature) break;
         if (txError !== null || tracked.seenL1Signatures.has(signature)) continue;
-        let tx: Awaited<ReturnType<ConnectionManager["l1"]["getTransaction"]>>;
+        let tx: TransactionLogs | null;
         try {
           tx = await this.connections.withL1Fallback((conn) =>
-            conn.getTransaction(signature, {
-              commitment: finality,
-              maxSupportedTransactionVersion: 0,
-            }),
+            readTransactionLogs(conn, signature, finality),
           );
         } catch (err) {
           complete = false;
@@ -1773,14 +1751,14 @@ export class RoomTracker {
           });
           continue;
         }
-        if (!tx?.meta) {
+        if (!tx) {
           // The signature is listed, so the transaction exists and this node just lacks it.
           complete = false;
           continue;
         }
         tracked.seenL1Signatures.add(signature);
-        if (tx.meta.err !== null) continue;
-        const logs = tx.meta.logMessages ?? [];
+        if (tx.err !== null) continue;
+        const { logs } = tx;
 
         if (isL1CommitOrFinalizeLog(logs, this.programId, this.delegationProgramId)) {
           tracked.commitSignatures.add(signature);
