@@ -22,6 +22,18 @@
   border-radius: 3px;
 }
 
+/* The bell banner has the screen first. */
+.over {
+  animation: appear 200ms 1600ms both;
+}
+
+@keyframes appear {
+  from {
+    visibility: hidden;
+    opacity: 0;
+  }
+}
+
 .gateTitle {
   margin: 0 0 8px;
   font-family: var(--font-display);

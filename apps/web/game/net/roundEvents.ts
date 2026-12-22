@@ -2,6 +2,7 @@ import { beltItemPosition, stolenFromSeat, type CreatureRec, type RoomSnapshot }
 import {
   ARENA_CONTRACT,
   CASH_SCALE,
+  MUTATION_BY_ID,
   RARITY_ID,
   SPECIES_BY_ID,
   calcCreatureBankValue,
@@ -13,6 +14,13 @@ import type { GameFxEvent } from "../fx/events";
 
 export function speciesName(creature: Pick<CreatureRec, "species">): string {
   return SPECIES_BY_ID[creature.species as SpeciesId].name;
+}
+
+/** The name players see, with the mutation in front: "Diamond Snorklet". */
+export function creatureName(creature: Pick<CreatureRec, "species" | "mutation">): string {
+  const mutation = MUTATION_BY_ID[creature.mutation as MutationId];
+  const species = speciesName(creature);
+  return creature.mutation === 0 || !mutation ? species : `${mutation.name} ${species}`;
 }
 
 /** Whole cash, as printed on tags. */

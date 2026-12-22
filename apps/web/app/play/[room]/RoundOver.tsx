@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { formatCash } from "@/game/hud";
-import { bankValue, speciesName, type LiveSession, type OwnedCreature } from "@/game/net";
+import { bankValue, creatureName, type LiveSession, type OwnedCreature } from "@/game/net";
 import { RARITY_BY_ID, type RarityId } from "shared";
 import live from "./live.module.css";
 
@@ -134,7 +134,7 @@ export function RoundOver({ session }: RoundOverProps) {
             return (
               <li key={id}>
                 <span>
-                  {speciesName(creature)}
+                  {creatureName(creature)}
                   <small>
                     {RARITY_BY_ID[creature.rarity as RarityId].name}, worth {bankValue(creature)}
                     {creature.stealCount > 0 ? `, stolen ${creature.stealCount}×` : ""}

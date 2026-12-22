@@ -2,13 +2,20 @@ import { testBeltItem, testCarried, testCreature, testSnapshot } from "sdk/testi
 import { ARENA_CONTRACT } from "shared";
 import { describe, expect, it } from "vitest";
 import { INTERPOLATION_DELAY_MS, RemoteTrack } from "../remoteTrack";
-import { roundEvents } from "../roundEvents";
+import { creatureName, roundEvents } from "../roundEvents";
 
-const BN = testCreature(1).id.constructor as new (value: number) => ReturnType<
-  typeof testCreature
->["id"];
+const BN = testCreature(1).id.constructor as new (
+  value: number,
+) => ReturnType<typeof testCreature>["id"];
 const types = (...args: Parameters<typeof roundEvents>) =>
   roundEvents(...args).map((event) => event.type);
+
+describe("creatureName", () => {
+  it("puts the mutation in front, and leaves plain creatures alone", () => {
+    expect(creatureName({ species: 3, mutation: 2 })).toBe("Diamond Snorklet");
+    expect(creatureName({ species: 3, mutation: 0 })).toBe("Snorklet");
+  });
+});
 
 describe("roundEvents", () => {
   const stolen = testCarried(testCreature(3), "stolen", 0, 4);
