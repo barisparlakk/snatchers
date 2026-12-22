@@ -1,0 +1,204 @@
+.effects {
+  position: absolute;
+  inset: 0;
+  z-index: 24;
+}
+
+.gate,
+.over {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 40;
+  box-sizing: border-box;
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
+  padding: 28px;
+  transform: translate(-50%, -50%);
+  background: var(--panel);
+  border: 1px solid var(--yard-line);
+  border-top: 4px solid var(--sodium);
+  border-radius: 3px;
+}
+
+/* The bell banner has the screen first. */
+.over {
+  animation: appear 200ms 1600ms both;
+}
+
+@keyframes appear {
+  from {
+    visibility: hidden;
+    opacity: 0;
+  }
+}
+
+.gateTitle {
+  margin: 0 0 8px;
+  font-family: var(--font-display);
+  font-size: var(--text-headline);
+  font-weight: 800;
+  line-height: 1.05;
+}
+
+.gateDetail {
+  margin: 0;
+  color: var(--chalk-muted);
+}
+
+/* Hazard stripes moving like the unloading line, the only motion while the room opens. */
+.belt {
+  display: block;
+  height: 8px;
+  margin-top: 24px;
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--sodium) 0 12px,
+    var(--asphalt) 12px 24px
+  );
+  background-size: 33.94px 100%;
+  animation: ride 900ms linear infinite;
+}
+
+@keyframes ride {
+  to {
+    background-position-x: 33.94px;
+  }
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 24px;
+}
+
+.invite {
+  margin: 16px 0 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+  user-select: all;
+}
+
+.primary,
+.secondary {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  min-height: var(--touch-target);
+  padding: 0 18px;
+  border-radius: 3px;
+  font: 700 var(--text-small) / 1.2 var(--font-ui);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.primary {
+  border: 0;
+  background: var(--sodium);
+  color: var(--ink);
+}
+
+.primary:hover {
+  filter: brightness(1.06);
+}
+
+.primary:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.secondary {
+  border: 1px solid var(--chalk-muted);
+  background: transparent;
+  color: var(--chalk);
+}
+
+.secondary:hover {
+  background: var(--asphalt);
+}
+
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--sodium);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.ranking,
+.creatures {
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ranking li,
+.creatures li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--yard-line);
+  font-variant-numeric: tabular-nums;
+}
+
+.creatures small {
+  display: block;
+  color: var(--chalk-muted);
+  font-size: var(--text-small);
+}
+
+.me {
+  color: var(--sodium);
+  font-weight: 700;
+}
+
+.overHeading {
+  margin: 28px 0 4px;
+  font-size: var(--text-lead);
+}
+
+.reconnecting {
+  position: absolute;
+  left: 50%;
+  top: 96px;
+  z-index: 41;
+  margin: 0;
+  padding: 8px 16px;
+  transform: translateX(-50%);
+  background: var(--ink);
+  border: 1px solid var(--alarm);
+  border-radius: 3px;
+}
+
+.settings {
+  position: absolute;
+  left: 16px;
+  /* Above the lockup bays. */
+  bottom: 96px;
+  z-index: 30;
+  min-height: var(--touch-target);
+  padding: 0 14px;
+  background: var(--panel);
+  border: 1px solid var(--yard-line);
+  border-radius: 3px;
+  color: var(--chalk);
+  font: 700 var(--text-small) / 1.2 var(--font-ui);
+  cursor: pointer;
+}
+
+/* On phones the joystick has the bottom left corner, so this sits under the round timer. */
+@media (max-width: 640px) {
+  .settings {
+    left: 50%;
+    top: 70px;
+    bottom: auto;
+    min-height: 32px;
+    transform: translateX(-50%);
+  }
+}

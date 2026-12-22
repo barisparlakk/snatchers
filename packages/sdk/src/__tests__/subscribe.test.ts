@@ -254,6 +254,12 @@ describe("subscribeRoom", () => {
     first.socket.emit("open");
     expect(snapshots).toHaveLength(1);
 
+    // A change made before the first subscriptions were active arrives with a later read.
+    await putPlayer(110);
+    slot = 11;
+    await vi.waitFor(() => expect(snapshots).toHaveLength(2), 2_000);
+    expect(snapshots.pop()?.players.get(0)?.state.x).toBe(110);
+
     first.socket.emit("close");
     await putPlayer(150);
     slot = 20;

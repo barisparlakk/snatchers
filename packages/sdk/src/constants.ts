@@ -49,3 +49,9 @@ export const BUFFER_SEED: Uint8Array = encoder.encode("buffer");
 export const DELEGATION_RECORD_SEED: Uint8Array = encoder.encode("delegation");
 export const DELEGATION_METADATA_SEED: Uint8Array = encoder.encode("delegation-metadata");
 export const UNDELEGATE_BUFFER_SEED: Uint8Array = encoder.encode("undelegate-buffer");
+
+/**
+ * Steals per base that the rollup commits to L1 right away (`MAX_SPONSORED_COMMITS` in the
+ * program). Later ones reach L1 when the round settles.
+ */
+export const MAX_SPONSORED_COMMITS = 10;

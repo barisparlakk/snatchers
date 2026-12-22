@@ -2,15 +2,26 @@
   "name": "bots",
   "version": "0.0.0",
   "private": true,
-  "description": "Node bot runner (A* pathing, behaviour state machine)",
+  "description": "Bot players: brain, runner for Node and the browser, and the room watcher",
   "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
   "dependencies": {
+    "@solana/web3.js": "1.98.4",
+    "sdk": "workspace:*",
     "shared": "workspace:*"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "start": "node dist/index.js"
+    "start": "node dist/node/main.js",
+    "setup": "node dist/node/main.js setup"
   }
 }

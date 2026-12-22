@@ -13,8 +13,13 @@ import type {
   ArenaContract,
   ArenaPx,
   BaseRenderState,
+  CreatureRenderState,
   PlayerRenderState,
 } from "../render/types";
+import { HitStopController } from "../fx/hitStop";
+import type { WorldProjector } from "../fx/arrowMath";
+import type { FxBus } from "../fx/events";
+import { ArenaFx3D, createWorldProjector } from "../fx/three";
 import { Creature3DManager } from "./creatures";
 import {
   getPlazaCenterPx,
@@ -100,6 +105,12 @@ export class Arena3DController {
   private readonly beltHandle: BeltHandle;
   private readonly playerManager: Player3DManager;
   private readonly creatureManager: Creature3DManager;
+  private readonly hitStop: HitStopController;
+  private fx: ArenaFx3D | null = null;
+  private detachFx: (() => void) | null = null;
+  private viewportHeightPx: number;
+  /** World pixels to CSS pixels inside the arena stage. */
+  public readonly project: WorldProjector;
 
   private readonly inputState = new InputState();
   private readonly localMovement: LocalMovementController | null;
@@ -151,6 +162,7 @@ export class Arena3DController {
     const width = Math.max(1, container.clientWidth || window.innerWidth);
     const height = Math.max(1, container.clientHeight || window.innerHeight);
     this.viewportWidthPx = width;
+    this.viewportHeightPx = height;
 
     const dpr = Math.min(window.devicePixelRatio || 1, lowQuality ? 1 : 2);
     const anisotropy = lowQuality ? 1 : 4;
@@ -165,6 +177,12 @@ export class Arena3DController {
 
     // Camera rig
     this.cameraRig = new CameraRig(this.arena, width, height, reducedMotion);
+
+    this.hitStop = new HitStopController(reducedMotion);
+    this.project = createWorldProjector(this.cameraRig.camera, () => ({
+      width: this.viewportWidthPx,
+      height: this.viewportHeightPx,
+    }));
 
     // WebGL renderer with ACES filmic tone mapping + sRGB output
     this.renderer = new THREE.WebGLRenderer({
@@ -300,6 +318,8 @@ export class Arena3DController {
     this.handleReducedMotionChangeBound = (event: MediaQueryListEvent) => {
       this.cameraRig.setReducedMotion(event.matches);
       this.playerManager.setReducedMotion(event.matches);
+      this.hitStop.setReducedMotion(event.matches);
+      this.fx?.setReducedMotion(event.matches);
     };
 
     this.reducedMotionQuery =
@@ -379,6 +399,35 @@ export class Arena3DController {
     }
     this.liveBaseStates = map;
     this.basesHandle.setBases(bases);
+  }
+
+  /** Replaces every creature on the belt, on pedestals and in hands (live mode). */
+  public setCreatures(creatures: readonly CreatureRenderState[]): void {
+    if (this.disposed) return;
+    this.creatureManager.setLiveCreatures(creatures);
+  }
+
+  /** Plays the 3D effects of `bus`: beams, coins, snap-back trails, shake and hit stop. */
+  public attachFx(bus: FxBus, reducedMotion: boolean): () => void {
+    this.detachFx?.();
+    if (this.disposed) return () => undefined;
+    const fx = new ArenaFx3D(this.scene, this.cameraRig.camera, { reducedMotion });
+    this.hitStop.setReducedMotion(reducedMotion);
+    this.fx = fx;
+    const stopEffects = fx.attachBus(bus);
+    const stopFreeze = bus.subscribe((event) => {
+      if (event.type === "tagged") this.hitStop.trigger();
+    });
+    const detach = () => {
+      if (this.detachFx !== detach) return;
+      this.detachFx = null;
+      this.fx = null;
+      stopFreeze();
+      stopEffects();
+      fx.dispose();
+    };
+    this.detachFx = detach;
+    return detach;
   }
 
   /**
@@ -520,7 +569,8 @@ export class Arena3DController {
   private readonly tick = (nowMs: number): void => {
     if (this.disposed) return;
 
-    const deltaMs = Math.min(100, Math.max(0, nowMs - this.lastFrameMs));
+    const rawDeltaMs = Math.min(100, Math.max(0, nowMs - this.lastFrameMs));
+    const deltaMs = this.hitStop.step(rawDeltaMs).renderDeltaMs;
     this.lastFrameMs = nowMs;
     this.elapsedMs += deltaMs;
 
@@ -555,6 +605,13 @@ export class Arena3DController {
     }
 
     this.updateShippingTagVisibility();
+
+    if (this.fx) {
+      this.fx.update(deltaMs);
+      const shake = this.fx.getCameraShakeOffset(this.viewportHeightPx);
+      const { position } = this.cameraRig.camera;
+      position.set(position.x + shake.worldX, position.y + shake.worldY, position.z + shake.worldZ);
+    }
 
     this.renderer.render(this.scene, this.cameraRig.camera);
     this.labelRenderer.render(this.scene, this.cameraRig.camera);
@@ -592,6 +649,7 @@ export class Arena3DController {
     const width = Math.max(1, this.container.clientWidth || window.innerWidth);
     const height = Math.max(1, this.container.clientHeight || window.innerHeight);
     this.viewportWidthPx = width;
+    this.viewportHeightPx = height;
 
     this.cameraRig.resize(width, height);
     this.renderer.setSize(width, height, false);
@@ -619,6 +677,7 @@ export class Arena3DController {
     this.resizeObserver?.disconnect();
     this.inputState.clear();
 
+    this.detachFx?.();
     this.creatureManager.dispose();
     this.playerManager.dispose();
     this.basesHandle.dispose();

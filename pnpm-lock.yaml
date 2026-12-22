@@ -35,6 +35,12 @@ importers:
 
   apps/bots:
     dependencies:
+      '@solana/web3.js':
+        specifier: 1.98.4
+        version: 1.98.4(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0)
+      sdk:
+        specifier: workspace:*
+        version: link:../../packages/sdk
       shared:
         specifier: workspace:*
         version: link:../../packages/shared
@@ -59,6 +65,9 @@ importers:
       '@solana/web3.js':
         specifier: 1.98.4
         version: 1.98.4(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0)
+      bots:
+        specifier: workspace:*
+        version: link:../bots
       next:
         specifier: ^16.5.3
         version: 16.5.3(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -74,6 +83,9 @@ importers:
       sdk:
         specifier: workspace:*
         version: link:../../packages/sdk
+      services:
+        specifier: workspace:*
+        version: link:../services
       shared:
         specifier: workspace:*
         version: link:../../packages/shared
