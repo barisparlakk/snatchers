@@ -2,6 +2,8 @@
 
 > **If you carry it home, it's yours. Onchain.**
 
+**[Play it now](https://playsnatchers.vercel.app)** on Solana devnet. Press "Play as guest": no wallet, no sign-up, works on a phone.
+
 A real-time multiplayer raiding game on Solana. Up to six players share one arena for five minutes.
 Buy creatures off a conveyor and park them on your pedestals, where they earn cash every second.
 Then run into a rival's base, grab one of theirs and carry it home. When you cross your own door
