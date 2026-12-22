@@ -45,6 +45,8 @@ export const SnatchersErrorCode = {
   LockRecharging: 6039,
   SlotDurationMismatch: 6040,
   BeltFull: 6041,
+  RoundNotEnded: 6042,
+  InvalidCollection: 6043,
 } as const;
 
 export type SnatchersErrorName = keyof typeof SnatchersErrorCode;

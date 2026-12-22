@@ -156,4 +156,12 @@ pub mod snatchers {
     pub fn drop<'info>(ctx: Context<'info, DropCreature<'info>>) -> Result<()> {
         instructions::drop::handle(ctx)
     }
+
+    pub fn set_collection(ctx: Context<SetCollection>, uri: String) -> Result<()> {
+        instructions::cash_out::set_collection(ctx, uri)
+    }
+
+    pub fn cash_out(ctx: Context<CashOut>, pedestal_idx: u8) -> Result<()> {
+        instructions::cash_out::cash_out(ctx, pedestal_idx)
+    }
 }

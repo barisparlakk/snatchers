@@ -3084,6 +3084,7 @@ dependencies = [
  "ephemeral-rollups-sdk",
  "hydra-api",
  "litesvm",
+ "mpl-core",
  "session-keys",
  "solana-instruction-error",
  "solana-keypair",

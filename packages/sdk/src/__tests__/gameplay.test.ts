@@ -2,6 +2,7 @@ import { BN, Program, type Provider } from "@coral-xyz/anchor";
 import {
   Keypair,
   PublicKey,
+  SystemProgram,
   type AccountMeta,
   type Connection,
   type TransactionInstruction,
@@ -10,18 +11,25 @@ import { describe, expect, it } from "vitest";
 import {
   MAGIC_CONTEXT_ID,
   MAGIC_PROGRAM_ID,
+  MPL_CORE_PROGRAM_ID,
   SNATCHERS_IDL,
   SNATCHERS_PROGRAM_ID,
   buildBuyInsuranceIx,
   buildBuyIx,
+  buildCashOutIx,
   buildDepositIx,
   buildDropIx,
   buildGrabIx,
   buildLockDoorIx,
   buildPlaceIx,
   buildSellToBankIx,
+  buildSetCollectionIx,
   buildTagIx,
   findBasePda,
+  findCollectionAuthorityPda,
+  findCollectionPda,
+  findConfigPda,
+  findCreatureAssetPda,
   findPlayerPda,
   findRoomPda,
   getSnatchersCoder,
@@ -156,6 +164,50 @@ describe("Gameplay builders match Anchor Program.methods", () => {
   it("refuses an empty seat", () => {
     expect(() => buildGrabIx({ ...seat, rivalIdx: 2, pedestalIdx: 0 })).toThrow("Seat 2 is empty");
     expect(() => buildLockDoorIx({ ...seat, baseIdx: 5 })).toThrow("Seat 5 is empty");
+  });
+});
+
+describe("Cash-out builders match Anchor Program.methods", () => {
+  const [config] = findConfigPda();
+  const [collection] = findCollectionPda();
+  const [collectionAuthority] = findCollectionAuthorityPda();
+  const shared = {
+    config,
+    collection,
+    collectionAuthority,
+    mplCoreProgram: MPL_CORE_PROGRAM_ID,
+    systemProgram: SystemProgram.programId,
+  };
+
+  it("builds set_collection", async () => {
+    const uri = "https://snatchers.example/collection.json";
+    expectSameIx(
+      buildSetCollectionIx({ admin: payer, uri }),
+      await program.methods
+        .setCollection(uri)
+        .accountsStrict({ admin: payer, ...shared })
+        .instruction(),
+    );
+  });
+
+  it("builds cash_out for the owner, and with another payer and recipient", async () => {
+    const owner = players[1]!;
+    const recipient = Keypair.generate().publicKey;
+    const accounts = {
+      owner,
+      room,
+      base: baseOf(1),
+      asset: findCreatureAssetPda(77n)[0],
+      ...shared,
+    };
+    const params = { owner, room, baseIdx: 1, pedestalIdx: 2, creatureId: 77n };
+    const method = program.methods.cashOut(2);
+    const alone = await method
+      .accountsStrict({ ...accounts, payer: owner, recipient: owner })
+      .instruction();
+    expectSameIx(buildCashOutIx(params), alone);
+    const sponsored = await method.accountsStrict({ ...accounts, payer, recipient }).instruction();
+    expectSameIx(buildCashOutIx({ ...params, payer, recipient }), sponsored);
   });
 });
 

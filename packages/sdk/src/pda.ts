@@ -5,7 +5,10 @@ import {
   BOT_AUTHORITY_SEED,
   BPF_LOADER_UPGRADEABLE_ID,
   BUFFER_SEED,
+  COLLECTION_AUTHORITY_SEED,
+  COLLECTION_SEED,
   CONFIG_SEED,
+  CREATURE_ASSET_SEED,
   DELEGATION_METADATA_SEED,
   DELEGATION_PROGRAM_ID,
   DELEGATION_RECORD_SEED,
@@ -107,6 +110,31 @@ export function findBotAuthorityPda(
   programId: PublicKey = SNATCHERS_PROGRAM_ID,
 ): [PublicKey, number] {
   return PublicKey.findProgramAddressSync([BOT_AUTHORITY_SEED, authority.toBytes()], programId);
+}
+
+/** Derives the Metaplex Core collection that every cashed-out creature belongs to. */
+export function findCollectionPda(
+  programId: PublicKey = SNATCHERS_PROGRAM_ID,
+): [PublicKey, number] {
+  return PublicKey.findProgramAddressSync([COLLECTION_SEED], programId);
+}
+
+/** Derives the PDA that signs mints and updates for the collection. */
+export function findCollectionAuthorityPda(
+  programId: PublicKey = SNATCHERS_PROGRAM_ID,
+): [PublicKey, number] {
+  return PublicKey.findProgramAddressSync([COLLECTION_AUTHORITY_SEED], programId);
+}
+
+/** Derives the NFT address of a creature. The account exists once the creature is cashed out. */
+export function findCreatureAssetPda(
+  creatureId: U64Input,
+  programId: PublicKey = SNATCHERS_PROGRAM_ID,
+): [PublicKey, number] {
+  return PublicKey.findProgramAddressSync(
+    [CREATURE_ASSET_SEED, u64ToLeBytes(creatureId)],
+    programId,
+  );
 }
 
 /** Derives the program identity PDA that signs VRF requests (`["identity"]`). */

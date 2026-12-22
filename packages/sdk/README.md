@@ -9,7 +9,7 @@ Built for both the browser game client (`apps/web`) and the Node bot runner (`ap
 - **Self-contained IDL & types**: bundles `snatchers.json` and `Snatchers` types in `src/idl/`.
 - **PDA helpers**: `findConfigPda`, `findRoomPda`, `findPlayerPda`, `findBasePda`, plus delegation and undelegation PDAs.
 - **Typed account decoders & fetchers**: `decodeConfig`, `decodeRoom`, `decodePlayerState`, `decodeBase`, `fetchConfig`, `fetchRoom`, `fetchPlayerState`, `fetchBase`, `fetchRoomSnapshot`.
-- **Instruction builders** for every IDL instruction a client can send (`init_config`, `create_room`, `join_room`, `delegate_player`, `delegate_base`, `delegate_room`, `start_round`, `schedule_crank`, `crank_tick`, `move_player`, `buy`, `place`, `sell_to_bank`, `buy_insurance`, `lock_door`, `grab`, `deposit`, `tag`, `drop`, `end_round`, `add_bot_authority`, `remove_bot_authority`, `assign_bot`, `settle_round`, `abort_room`, `finalize_room`, `process_undelegation`).
+- **Instruction builders** for every IDL instruction a client can send (`init_config`, `create_room`, `join_room`, `delegate_player`, `delegate_base`, `delegate_room`, `start_round`, `schedule_crank`, `crank_tick`, `move_player`, `buy`, `place`, `sell_to_bank`, `buy_insurance`, `lock_door`, `grab`, `deposit`, `tag`, `drop`, `cash_out`, `set_collection`, `end_round`, `add_bot_authority`, `remove_bot_authority`, `assign_bot`, `settle_round`, `abort_room`, `finalize_room`, `process_undelegation`).
 - **`ConnectionManager`**: manages L1 RPC, ER RPC + ER WebSocket, and ordered RPC fallback lists (defaults: devnet L1 `https://api.devnet.solana.com`, ER `https://devnet-eu.magicblock.app` / `wss://devnet-eu.magicblock.app`).
 - **Real-time subscriptions**: `subscribeRoom(roomId, cb)` subscribes to `Room` plus every `PlayerState` and `Base` on the ER WebSocket and emits decoded snapshots.
 - **Senders & typed errors**: fire-and-forget `sendMove` (`skipPreflight: true`, auto-incrementing per-player `u64` `client_sequence`), confirmed `sendAndConfirm`, and `SnatchersProgramError` decoding all IDL error codes.
@@ -413,3 +413,29 @@ await client.sendAndConfirmEr(session.signer, buildGrabIx({ ...seat, rivalIdx: 4
 The builders add the other seats' accounts where the program settles income, so pass the full `players` list. A failed action throws `SnatchersProgramError`; its `errorName` says why, for example `LockRecharging` or `CreatureNotAvailable`.
 
 A stolen deposit commits both bases to Solana. `parseCreatureStolen(logs)` reads the `CreatureStolen` event from its transaction logs. Show an explorer link only when `committed` is true: the ER takes 10 commits per base each round, and later steals reach Solana at settlement.
+
+## Cash out
+
+After `settleRound`, the owner can turn each creature that is still on a pedestal into a Metaplex Core NFT. Send it to L1:
+
+```ts
+const base = await client.fetchBase(baseAddress, "l1");
+const creature = base.pedestals[0];
+await client.sendAndConfirmL1(
+  ownerSigner,
+  buildCashOutIx({
+    owner: ownerSigner.publicKey,
+    recipient: phantomWallet, // optional
+    room: roomId,
+    baseIdx: me.baseIdx,
+    pedestalIdx: 0,
+    creatureId: creature.id.toString(),
+  }),
+);
+const [nft] = findCreatureAssetPda(creature.id.toString());
+```
+
+- The owner's own wallet must sign. A session key can't.
+- An NFT costs about 0.005 SOL. A guest who swept their burner can pass another `payer`, which signs too.
+- `cash_out` fails with `RoundNotEnded` until the room is settled, and with `EmptyPedestal` once the creature is cashed out.
+- `buildSetCollectionIx` is for the admin: it creates the collection and sets where its metadata is hosted.
