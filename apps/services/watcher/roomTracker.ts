@@ -43,13 +43,19 @@ import {
   creatureBankValueMilli,
   type CashedOutCreatureRecord,
   type DbRoomStatus,
+  type PlayerResultWriteInput,
   type PlayerStealStats,
   type RoomWriteInput,
 } from "./results.js";
-import type { StoredRoomRecord, WatcherStore } from "./store.js";
+import type { StoredRoomRecord, UpsertRoomResult, WatcherStore } from "./store.js";
 
 const MAX_SIGNATURES_PER_BACKFILL = 100;
 const MAX_COMMIT_SIGNATURES = 50;
+export const DEFAULT_ABORT_MIN_OBSERVATIONS = 3;
+export const DEFAULT_ABORT_MIN_ELAPSED_MS = 30_000;
+export const DEFAULT_MAX_SETTLEMENT_ATTEMPTS = 10;
+export const DEFAULT_SETTLEMENT_RETRY_BASE_MS = 2_000;
+const MAX_SETTLEMENT_RETRY_BACKOFF_MS = 30_000;
 
 export interface RoomTrackerOptions {
   readonly connections: ConnectionManager;
@@ -62,6 +68,10 @@ export interface RoomTrackerOptions {
   readonly settlePollMs?: number;
   readonly resyncIntervalMs?: number;
   readonly maxRoomsPerCycle?: number;
+  readonly abortMinObservations?: number;
+  readonly abortMinElapsedMs?: number;
+  readonly maxSettlementAttempts?: number;
+  readonly settlementRetryBaseMs?: number;
   readonly now?: () => number;
   /** Disable background timers (useful in deterministic unit tests). */
   readonly enableTimers?: boolean;
@@ -102,6 +112,17 @@ interface TrackedRoom {
   sawLiveEr: boolean;
   needsErLogBackfill: boolean;
 
+  // Persistence & lifecycle guards
+  lastSavedRoomFingerprint: string | null;
+  lastSavedEndedFingerprint: string | null;
+  /** The room was seen as `lobby` on chain or in the database. An unseen state is not a lobby. */
+  sawLobby: boolean;
+  everAdvancedPastLobby: boolean;
+  absentCount: number;
+  firstAbsentAtMs: number | null;
+  settlementAttempts: number;
+  nextSettlementAttemptAtMs: number;
+
   // Event & state-derived stats
   readonly creatureRegistry: Map<bigint, CreatureRec>;
   readonly seenStealKeys: Set<string>;
@@ -112,12 +133,69 @@ interface TrackedRoom {
   tagsWarningLogged: boolean;
   readonly unknownStealCreaturesLogged: Set<bigint>;
   readonly seenErSignatures: Set<string>;
+  readonly seenL1Signatures: Set<string>;
+  /** Room transaction that ends the history scan: everything older is lobby setup. */
+  l1HistoryFloorSignature: string | null;
   readonly seenCashOutKeys: Set<string>;
   readonly cashOutEvents: Map<string, CreatureCashedOutEvent>;
+  /** Traits read from Core assets by asset address, kept across settlement attempts. */
+  readonly recoveredTraits: Map<string, NonNullable<CashedOutCreatureRecord["traits"]>>;
 }
 
 function bnToBigInt(value: { toString(base?: number): string }): bigint {
   return BigInt(value.toString(10));
+}
+
+function roomWriteFingerprint(room: RoomWriteInput): string {
+  return JSON.stringify({
+    id: room.id.toString(10),
+    roomPda: room.roomPda,
+    status: room.status,
+    maxPlayers: room.maxPlayers,
+    humans: room.humans,
+    bots: room.bots,
+    startedAt: room.startedAt,
+    endedAt: room.endedAt,
+    winner: room.winner,
+    startSlot: room.startSlot === null ? null : room.startSlot.toString(10),
+    endSlot: room.endSlot === null ? null : room.endSlot.toString(10),
+    commitSignatures: [...new Set(room.commitSignatures)],
+  });
+}
+
+function resultsWriteFingerprint(results: readonly PlayerResultWriteInput[]): string {
+  return JSON.stringify(
+    results.map((r) => ({
+      roomId: r.roomId.toString(10),
+      playerPubkey: r.playerPubkey,
+      displayName: r.displayName,
+      baseIdx: r.baseIdx,
+      isBot: r.isBot,
+      rank: r.rank,
+      netWorthMilli: r.netWorthMilli.toString(10),
+      finalCashMilli: r.finalCashMilli.toString(10),
+      steals: r.steals,
+      stolenFrom: r.stolenFrom,
+      tags: r.tags,
+      biggestStealValueMilli: r.biggestStealValueMilli.toString(10),
+      creaturesCashedOut: r.creaturesCashedOut,
+      cashedOutAssets: [...new Set(r.cashedOutAssets)],
+      mvpCreature: r.mvpCreature,
+    })),
+  );
+}
+
+/** True when every occupied seat has both its `PlayerState` and its `Base`. */
+function isSnapshotCompleteForRoom(snapshot: RoomSnapshot): boolean {
+  if (!snapshot.room) return false;
+  for (let seat = 0; seat < snapshot.room.players.length; seat++) {
+    const authority = snapshot.room.players[seat];
+    if (!authority || !isSeatOccupied(authority)) continue;
+    if (!snapshot.players.has(seat) || !snapshot.bases.has(seat)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function mapOnchainStateToDbStatus(state: ReturnType<typeof getRoomStateName>): DbRoomStatus {
@@ -150,12 +228,17 @@ export class RoomTracker {
   private readonly settlePollMs: number;
   private readonly resyncIntervalMs: number;
   private readonly maxRoomsPerCycle: number;
+  private readonly abortMinObservations: number;
+  private readonly abortMinElapsedMs: number;
+  private readonly maxSettlementAttempts: number;
+  private readonly settlementRetryBaseMs: number;
   private readonly now: () => number;
   private readonly enableTimers: boolean;
 
   private readonly trackedRooms = new Map<bigint, TrackedRoom>();
   private readonly settledRoomIds = new Set<bigint>();
   private readonly openDbRooms = new Map<bigint, StoredRoomRecord>();
+  private readonly loggedDecodeFailures = new Set<string>();
   private readonly roomQueues = new Map<bigint, Promise<void>>();
   private readonly inFlight = new Set<Promise<void>>();
 
@@ -180,6 +263,10 @@ export class RoomTracker {
     this.settlePollMs = options.settlePollMs ?? DEFAULT_SETTLE_POLL_MS;
     this.resyncIntervalMs = options.resyncIntervalMs ?? DEFAULT_RESYNC_INTERVAL_MS;
     this.maxRoomsPerCycle = options.maxRoomsPerCycle ?? DEFAULT_MAX_ROOMS_PER_CYCLE;
+    this.abortMinObservations = options.abortMinObservations ?? DEFAULT_ABORT_MIN_OBSERVATIONS;
+    this.abortMinElapsedMs = options.abortMinElapsedMs ?? DEFAULT_ABORT_MIN_ELAPSED_MS;
+    this.maxSettlementAttempts = options.maxSettlementAttempts ?? DEFAULT_MAX_SETTLEMENT_ATTEMPTS;
+    this.settlementRetryBaseMs = options.settlementRetryBaseMs ?? DEFAULT_SETTLEMENT_RETRY_BASE_MS;
     this.now = options.now ?? (() => Date.now());
     this.enableTimers = options.enableTimers ?? true;
   }
@@ -322,11 +409,7 @@ export class RoomTracker {
             decodedL1.push({ roomId, roomAddress: entry.pubkey, room });
           }
         } catch (err) {
-          this.logger.warn({
-            event: "watcher_l1_room_decode_failed",
-            pubkey: entry.pubkey.toBase58(),
-            error: formatError(err),
-          });
+          this.logDecodeFailureOnce("watcher_l1_room_decode_failed", entry.pubkey, err);
         }
       }
 
@@ -489,11 +572,7 @@ export class RoomTracker {
               ),
             );
           } catch (err) {
-            this.logger.warn({
-              event: "watcher_l1_sub_decode_failed",
-              pubkey: keyed.accountId.toBase58(),
-              error: formatError(err),
-            });
+            this.logDecodeFailureOnce("watcher_l1_sub_decode_failed", keyed.accountId, err);
           }
         },
         {
@@ -526,55 +605,98 @@ export class RoomTracker {
       if (this.stopping) break;
       const { roomId, roomAddress } = entries[i]!;
       if (this.settledRoomIds.has(roomId)) continue;
-      const l1Info = l1Infos[i];
-
-      await this.enqueueRoomWork(roomId, async () => {
-        if (this.stopping || this.settledRoomIds.has(roomId)) return;
-
-        if (!l1Info) {
-          // Account absent on L1. Check ER before concluding aborted lobby.
-          const erInfo = await this.connections
-            .withErFallback((conn) => conn.getAccountInfo(roomAddress, this.connections.commitment))
-            .catch(() => null);
-          if (erInfo) {
-            this.metrics?.recordChainRead();
-            const erRoom = decodeRoom(erInfo.data);
-            const tracked = this.ensureTrackedRoom(roomId, roomAddress, erRoom);
-            this.ensureErTracking(tracked);
-            return;
-          }
-          // Account is gone on both L1 and ER. If we previously knew about it (open in DB or tracked),
-          // it was an aborted lobby closed by `finalize_room`.
-          if (this.openDbRooms.has(roomId) || this.trackedRooms.has(roomId)) {
-            await this.handleAbortedLobby(roomId, roomAddress);
-          }
-          return;
-        }
-
-        if (l1Info.owner.equals(this.delegationProgramId)) {
-          // Currently delegated to the ER! Ensure we are following it on ER.
-          const erRoomInfo = await this.connections
-            .withErFallback((conn) => conn.getAccountInfo(roomAddress, this.connections.commitment))
-            .catch(() => null);
-          if (erRoomInfo) {
-            this.metrics?.recordChainRead();
-            const erRoom = decodeRoom(erRoomInfo.data);
-            const tracked = this.ensureTrackedRoom(roomId, roomAddress, erRoom);
-            this.ensureErTracking(tracked);
-          } else {
-            // Delegated on L1, ER hasn't mirrored or ER temporarily unreachable: still attach ER subscription.
-            const tracked = this.ensureTrackedRoom(roomId, roomAddress, null);
-            this.ensureErTracking(tracked);
-          }
-          return;
-        }
-
-        if (l1Info.owner.equals(this.programId)) {
-          const l1Room = decodeRoom(l1Info.data);
-          await this.handleL1RoomUpdate(roomId, roomAddress, l1Room);
-        }
-      });
+      const l1Info = l1Infos[i] ?? null;
+      await this.enqueueRoomWork(roomId, () => this.reconcileRoom(roomId, roomAddress, l1Info));
     }
+  }
+
+  /**
+   * Applies one L1 read of a room that discovery did not list. Runs inside the room's queue, so it
+   * must never enqueue work for the same room and wait for it.
+   */
+  private async reconcileRoom(
+    roomId: bigint,
+    roomAddress: SdkPublicKey,
+    l1Info: Awaited<ReturnType<ConnectionManager["l1"]["getAccountInfo"]>>,
+  ): Promise<void> {
+    if (this.stopping || this.settledRoomIds.has(roomId)) return;
+
+    if (l1Info?.owner.equals(this.programId)) {
+      const l1Room = this.tryDecodeRoom("watcher_l1_room_decode_failed", roomAddress, l1Info.data);
+      if (l1Room) await this.handleL1RoomUpdate(roomId, roomAddress, l1Room);
+      return;
+    }
+
+    const delegated = l1Info?.owner.equals(this.delegationProgramId) ?? false;
+    if (l1Info && !delegated) return;
+
+    let erInfo: Awaited<ReturnType<ConnectionManager["er"]["getAccountInfo"]>> = null;
+    try {
+      erInfo = await this.connections.withErFallback((conn) =>
+        conn.getAccountInfo(roomAddress, this.connections.commitment),
+      );
+      this.metrics?.recordChainRead();
+    } catch (err) {
+      this.logger.warn({
+        event: "watcher_er_room_read_failed",
+        roomId: roomId.toString(10),
+        error: formatError(err),
+      });
+      // Not on L1 and the ER did not answer: unknown, which is not the same as absent.
+      if (!delegated) return;
+    }
+
+    if (erInfo || delegated) {
+      // A delegated room is followed even before the ER mirrors it.
+      const erRoom = erInfo
+        ? this.tryDecodeRoom("watcher_er_room_decode_failed", roomAddress, erInfo.data)
+        : null;
+      const tracked = this.ensureTrackedRoom(roomId, roomAddress, erRoom);
+      this.resetAbsentState(tracked);
+      this.ensureErTracking(tracked);
+      return;
+    }
+
+    // Both layers answered that the account does not exist.
+    if (this.openDbRooms.has(roomId) || this.trackedRooms.has(roomId)) {
+      await this.recordAbsentRoom(this.ensureTrackedRoom(roomId, roomAddress, null));
+    }
+  }
+
+  /**
+   * `finalize_room` only closes a room that never left the lobby. A single missing read proves
+   * nothing, because RPC nodes behind a load balancer lag, so the lobby counts as aborted only
+   * after several consecutive misses spread over `abortMinElapsedMs`.
+   */
+  private async recordAbsentRoom(tracked: TrackedRoom): Promise<void> {
+    if (!this.canTreatAsAbortedLobby(tracked)) return;
+    const nowMs = this.now();
+    tracked.absentCount += 1;
+    tracked.firstAbsentAtMs ??= nowMs;
+    if (
+      tracked.absentCount >= this.abortMinObservations &&
+      nowMs - tracked.firstAbsentAtMs >= this.abortMinElapsedMs
+    ) {
+      await this.handleAbortedLobby(tracked);
+    }
+  }
+
+  private tryDecodeRoom(event: string, address: SdkPublicKey, data: Buffer): RoomAccount | null {
+    try {
+      return decodeRoom(data);
+    } catch (err) {
+      this.logDecodeFailureOnce(event, address, err);
+      return null;
+    }
+  }
+
+  /** Accounts with an old layout stay on chain forever, so each one is logged once. */
+  private logDecodeFailureOnce(event: string, address: SdkPublicKey, err: unknown): void {
+    const pubkey = address.toBase58();
+    const key = `${event}:${pubkey}`;
+    if (this.loggedDecodeFailures.has(key)) return;
+    this.loggedDecodeFailures.add(key);
+    this.logger.warn({ event, pubkey, error: formatError(err) });
   }
 
   private async handleL1RoomUpdate(
@@ -586,7 +708,6 @@ export class RoomTracker {
 
     const stateName = getRoomStateName(room.state);
     const tracked = this.ensureTrackedRoom(roomId, roomAddress, room);
-    tracked.maxPlayers = room.maxPlayers;
 
     if (stateName === "ended" || stateName === "settled") {
       await this.finalizeRoomOnL1(tracked);
@@ -615,8 +736,10 @@ export class RoomTracker {
     if (stateName === "lobby") {
       // Fetch PlayerState accounts on L1 (or ER if partially delegated) to get exact human/bot counts.
       const counts = await this.fetchLobbySeatCounts(roomAddress, room);
-      tracked.humans = counts.humans;
-      tracked.bots = counts.bots;
+      if (counts) {
+        tracked.humans = counts.humans;
+        tracked.bots = counts.bots;
+      }
       await this.persistRoomOnly(tracked, "lobby", null);
 
       if (room.delegationComplete) {
@@ -630,10 +753,11 @@ export class RoomTracker {
     }
   }
 
+  /** Returns `null` when the seats could not be read, so the last known counts are kept. */
   private async fetchLobbySeatCounts(
     roomAddress: SdkPublicKey,
     room: RoomAccount,
-  ): Promise<{ humans: number; bots: number }> {
+  ): Promise<{ humans: number; bots: number } | null> {
     const seats = getOccupiedSeats(roomAddress, room, this.programId);
     if (seats.length === 0) return { humans: 0, bots: 0 };
 
@@ -644,19 +768,19 @@ export class RoomTracker {
       )
       .catch(() => null);
 
+    if (!infos) return null;
+    this.metrics?.recordChainRead();
+
     let humans = 0;
     let bots = 0;
-    if (infos) {
-      this.metrics?.recordChainRead();
-      for (const info of infos) {
-        if (!info || !info.owner.equals(this.programId)) continue;
-        try {
-          const decoded = decodePlayerState(info.data);
-          if (decoded.isBot) bots++;
-          else humans++;
-        } catch {
-          // Ignore undecodable or partially initialized seat.
-        }
+    for (const info of infos) {
+      if (!info || !info.owner.equals(this.programId)) continue;
+      try {
+        const decoded = decodePlayerState(info.data);
+        if (decoded.isBot) bots++;
+        else humans++;
+      } catch {
+        // Ignore undecodable or partially initialized seat.
       }
     }
     return { humans, bots };
@@ -669,13 +793,27 @@ export class RoomTracker {
   ): TrackedRoom {
     const existing = this.trackedRooms.get(roomId);
     if (existing) {
-      if (room) {
-        existing.maxPlayers = room.maxPlayers;
-      }
+      if (room) this.noteRoomSighting(existing, room);
       return existing;
     }
 
     const fromDb = this.openDbRooms.get(roomId);
+    const initialSavedRoomFp = fromDb
+      ? roomWriteFingerprint({
+          id: fromDb.id,
+          roomPda: fromDb.roomPda ?? "",
+          status: fromDb.status,
+          maxPlayers: fromDb.maxPlayers,
+          humans: fromDb.humans,
+          bots: fromDb.bots,
+          startedAt: fromDb.startedAt,
+          endedAt: fromDb.endedAt,
+          winner: fromDb.winner,
+          startSlot: fromDb.startSlot,
+          endSlot: fromDb.endSlot,
+          commitSignatures: fromDb.commitSignatures,
+        })
+      : null;
     const tracked: TrackedRoom = {
       roomId,
       roomAddress,
@@ -699,6 +837,14 @@ export class RoomTracker {
       bellSnapshot: null,
       sawLiveEr: false,
       needsErLogBackfill: false,
+      lastSavedRoomFingerprint: initialSavedRoomFp,
+      lastSavedEndedFingerprint: null,
+      sawLobby: fromDb?.status === "lobby",
+      everAdvancedPastLobby: fromDb !== undefined && fromDb.status !== "lobby",
+      absentCount: 0,
+      firstAbsentAtMs: null,
+      settlementAttempts: 0,
+      nextSettlementAttemptAtMs: 0,
       creatureRegistry: new Map(),
       seenStealKeys: new Set(),
       stealRecords: [],
@@ -708,12 +854,40 @@ export class RoomTracker {
       tagsWarningLogged: false,
       unknownStealCreaturesLogged: new Set(),
       seenErSignatures: new Set(),
+      seenL1Signatures: new Set(),
+      l1HistoryFloorSignature: null,
       seenCashOutKeys: new Set(),
       cashOutEvents: new Map(),
+      recoveredTraits: new Map(),
     };
+    if (room) this.noteRoomSighting(tracked, room);
     this.trackedRooms.set(roomId, tracked);
     this.syncMetrics();
     return tracked;
+  }
+
+  private noteRoomSighting(tracked: TrackedRoom, room: RoomAccount): void {
+    this.resetAbsentState(tracked);
+    tracked.maxPlayers = room.maxPlayers;
+    if (getRoomStateName(room.state) === "lobby") {
+      tracked.sawLobby = true;
+    } else {
+      tracked.everAdvancedPastLobby = true;
+    }
+  }
+
+  private resetAbsentState(tracked: TrackedRoom): void {
+    tracked.absentCount = 0;
+    tracked.firstAbsentAtMs = null;
+  }
+
+  private canTreatAsAbortedLobby(tracked: TrackedRoom): boolean {
+    return (
+      tracked.sawLobby &&
+      !tracked.everAdvancedPastLobby &&
+      tracked.lastDbStatus === "lobby" &&
+      tracked.bellSnapshot === null
+    );
   }
 
   private ensureErTracking(tracked: TrackedRoom): void {
@@ -783,7 +957,9 @@ export class RoomTracker {
 
     // Backfill ER logs on attach (recovers steals emitted before a restart or reconnect).
     void this.trackWork(
-      this.enqueueRoomWork(tracked.roomId, () => this.backfillErLogs(tracked)),
+      this.enqueueRoomWork(tracked.roomId, async () => {
+        await this.backfillErLogs(tracked);
+      }),
     );
   }
 
@@ -862,18 +1038,20 @@ export class RoomTracker {
   /**
    * Backfills `CreatureStolen` events from ER transaction history for `tracked.roomAddress`
    * (used after reconnects, restarts, and before final settlement). Deduplicated by
-   * `(signature, eventIndex)`.
+   * `(signature, eventIndex)`. Returns `false` when an RPC error left a gap. Transactions the ER
+   * answers with `null` are read again next time but are no gap, because it drops old history.
    */
-  private async backfillErLogs(tracked: TrackedRoom): Promise<void> {
+  private async backfillErLogs(tracked: TrackedRoom): Promise<boolean> {
     const er = this.connections.er;
     if (
       typeof er.getSignaturesForAddress !== "function" ||
       typeof er.getTransaction !== "function"
     ) {
-      return;
+      return true;
     }
 
     const finality = this.connections.commitment === "finalized" ? "finalized" : "confirmed";
+    let complete = true;
     try {
       const sigs = await this.connections.withErFallback((conn) =>
         conn.getSignaturesForAddress(
@@ -887,12 +1065,29 @@ export class RoomTracker {
       const pendingSigs = sigs
         .filter((info) => info.err === null && !tracked.seenErSignatures.has(info.signature))
         .map((info) => info.signature);
-      const txList = await this.fetchTransactionsBatch("er", pendingSigs, finality);
-      for (let i = 0; i < pendingSigs.length; i++) {
+      for (const signature of pendingSigs) {
         if (this.stopping) break;
-        const signature = pendingSigs[i]!;
-        const tx = txList[i];
-        if (!tx?.meta || tx.meta.err !== null) {
+        let tx: Awaited<ReturnType<ConnectionManager["er"]["getTransaction"]>>;
+        try {
+          tx = await this.connections.withErFallback((conn) =>
+            conn.getTransaction(signature, {
+              commitment: finality,
+              maxSupportedTransactionVersion: 0,
+            }),
+          );
+        } catch (err) {
+          // Not marked as seen, so a later backfill reads it again.
+          complete = false;
+          this.logger.warn({
+            event: "watcher_er_tx_read_failed",
+            roomId: tracked.roomId.toString(10),
+            signature,
+            error: formatError(err),
+          });
+          continue;
+        }
+        if (!tx?.meta) continue;
+        if (tx.meta.err !== null) {
           tracked.seenErSignatures.add(signature);
           continue;
         }
@@ -900,12 +1095,14 @@ export class RoomTracker {
         this.ingestErStealLogs(tracked, signature, logMessages);
       }
     } catch (err) {
+      complete = false;
       this.logger.warn({
         event: "watcher_er_log_backfill_failed",
         roomId: tracked.roomId.toString(10),
         error: formatError(err),
       });
     }
+    return complete;
   }
 
   private async handleErSnapshot(tracked: TrackedRoom, snapshot: RoomSnapshot): Promise<void> {
@@ -916,10 +1113,16 @@ export class RoomTracker {
 
     if (!snapshot.room) {
       // Room is not (or no longer) present on the ER. Check L1 to see if finalized or aborted.
-      await this.reconcileDelegatedOrClosedRooms([tracked.roomId]);
+      // This already runs in the room's queue, so waiting for more queued work would deadlock.
+      const l1Info = await this.connections.withL1Fallback((conn) =>
+        conn.getAccountInfo(tracked.roomAddress, this.connections.commitment),
+      );
+      this.metrics?.recordChainRead();
+      await this.reconcileRoom(tracked.roomId, tracked.roomAddress, l1Info);
       return;
     }
 
+    this.noteRoomSighting(tracked, snapshot.room);
     const nextStateName = getRoomStateName(snapshot.room.state);
     const nextDbStatus = mapOnchainStateToDbStatus(nextStateName);
 
@@ -936,7 +1139,6 @@ export class RoomTracker {
     const prevSnapshot = tracked.lastErSnapshot;
     tracked.lastAppliedSlot = Math.max(tracked.lastAppliedSlot, snapshot.slot);
     tracked.sawLiveEr = true;
-    tracked.maxPlayers = snapshot.room.maxPlayers;
 
     this.registerCreaturesFromSnapshot(tracked, snapshot);
 
@@ -1114,6 +1316,24 @@ export class RoomTracker {
     return out;
   }
 
+  /**
+   * Remembers what the database holds, so an unchanged room is not written again. A lost race
+   * (`concurrent_update`) wrote nothing and must be retried. A refused `status_regression` is
+   * final, and it proves that the room has left the lobby.
+   */
+  private noteRoomWrite(
+    tracked: TrackedRoom,
+    res: UpsertRoomResult,
+    roomFingerprint: string,
+    endedFingerprint: string | null,
+  ): void {
+    if (res.status !== "lobby") tracked.everAdvancedPastLobby = true;
+    if (!res.applied && res.reason !== "status_regression") return;
+    tracked.lastSavedRoomFingerprint = roomFingerprint;
+    if (endedFingerprint !== null) tracked.lastSavedEndedFingerprint = endedFingerprint;
+    if (res.applied) tracked.lastDbStatus = res.status;
+  }
+
   private async persistRoomOnly(
     tracked: TrackedRoom,
     status: DbRoomStatus,
@@ -1134,13 +1354,18 @@ export class RoomTracker {
       commitSignatures: [...tracked.commitSignatures].slice(0, MAX_COMMIT_SIGNATURES),
     };
 
+    const fp = roomWriteFingerprint(input);
+    if (tracked.lastSavedRoomFingerprint === fp) {
+      return;
+    }
+
     try {
       const res = await this.store.upsertRoom(input);
       this.metrics?.recordDbWrite();
       if (res.status === "settled") {
         await this.markRoomSettledLocally(tracked);
-      } else if (res.applied) {
-        tracked.lastDbStatus = res.status;
+      } else {
+        this.noteRoomWrite(tracked, res, fp, null);
       }
     } catch (err) {
       this.metrics?.recordDbWriteError();
@@ -1153,7 +1378,11 @@ export class RoomTracker {
     }
   }
 
-  private async persistEndedSnapshot(tracked: TrackedRoom, snapshot: RoomSnapshot): Promise<void> {
+  private async persistEndedSnapshot(
+    tracked: TrackedRoom,
+    snapshot: RoomSnapshot,
+    cashedOutCreatures: readonly CashedOutCreatureRecord[] = [],
+  ): Promise<void> {
     if (!snapshot.room) return;
     const outcome = computeRoundResults({
       roomId: tracked.roomId,
@@ -1163,6 +1392,7 @@ export class RoomTracker {
       bases: snapshot.bases,
       stealStatsByPlayer: this.buildStealStats(tracked),
       tagsByPlayer: tracked.tagsByPlayer,
+      cashedOutCreatures,
     });
 
     tracked.humans = outcome.humans;
@@ -1186,13 +1416,19 @@ export class RoomTracker {
       commitSignatures: [...tracked.commitSignatures].slice(0, MAX_COMMIT_SIGNATURES),
     };
 
+    const roomFp = roomWriteFingerprint(roomInput);
+    const endedFp = `${roomFp}|${resultsWriteFingerprint(outcome.results)}`;
+    if (tracked.lastSavedEndedFingerprint === endedFp) {
+      return;
+    }
+
     try {
       const res = await this.store.saveRoomWithResults(roomInput, outcome.results);
       this.metrics?.recordDbWrite();
       if (res.status === "settled") {
         await this.markRoomSettledLocally(tracked);
-      } else if (res.applied) {
-        tracked.lastDbStatus = "ended";
+      } else {
+        this.noteRoomWrite(tracked, res, roomFp, endedFp);
       }
     } catch (err) {
       this.metrics?.recordDbWriteError();
@@ -1206,14 +1442,14 @@ export class RoomTracker {
 
   /**
    * Finalizes a room once L1 shows `RoomState::Ended` (or `Settled`):
-   * - Prefers the last ER `Settling` snapshot (pre-cash-out) and cross-checks it against L1.
-   * - Scans L1 transactions for commit/finalize signatures and `CreatureCashedOut` events.
-   * - When settling purely from L1 (e.g. room ended while the service was down), recovers
-   *   missing cashed-out creatures from their Metaplex Core Asset attributes or logs
-   *   `net_worth_incomplete`.
+   * - Scans L1 history for commit/finalize signatures and `CreatureCashedOut` events.
+   * - A failed read leaves the room `ended` and is retried with exponential backoff. After
+   *   `maxSettlementAttempts` the room settles anyway and logs `settled_with_incomplete_history`.
+   * - L1 wins over the ER bell snapshot, see `chooseFinalSnapshot`.
    */
   private async finalizeRoomOnL1(tracked: TrackedRoom): Promise<void> {
     if (this.stopping || this.settledRoomIds.has(tracked.roomId)) return;
+    if (this.now() < tracked.nextSettlementAttemptAtMs) return;
 
     const l1Snap = await this.connections.withL1Fallback((conn) =>
       fetchRoomSnapshot(conn, tracked.roomAddress, {
@@ -1224,7 +1460,12 @@ export class RoomTracker {
     this.metrics?.recordChainRead();
 
     if (!l1Snap.room) {
-      await this.handleAbortedLobby(tracked.roomId, tracked.roomAddress);
+      // A missing room here can be a lagging RPC node — never abort, retry on the next poll.
+      this.logger.warn({
+        event: "watcher_l1_finalize_room_missing",
+        roomId: tracked.roomId.toString(10),
+        roomPda: tracked.roomPda,
+      });
       return;
     }
 
@@ -1233,56 +1474,26 @@ export class RoomTracker {
       return;
     }
 
+    this.noteRoomSighting(tracked, l1Snap.room);
     this.registerCreaturesFromSnapshot(tracked, l1Snap);
 
-    // Best-effort ER log backfill (recovers steals if watcher missed the live round and ER retains logs).
-    if (!tracked.sawLiveEr) {
-      await this.backfillErLogs(tracked);
-      if (!tracked.tagsWarningLogged) {
-        tracked.tagsIncomplete = true;
-        tracked.tagsWarningLogged = true;
-        this.logger.warn({
-          event: "tags_not_available",
-          roomId: tracked.roomId.toString(10),
-          reason: "settled_from_l1_without_live_er_observation",
-        });
-      }
-    } else {
-      await this.backfillErLogs(tracked);
+    // Recovers steals if the watcher missed (part of) the live round and the ER still has the logs.
+    const erLogsRead = await this.backfillErLogs(tracked);
+    if (!tracked.sawLiveEr && !tracked.tagsWarningLogged) {
+      tracked.tagsIncomplete = true;
+      tracked.tagsWarningLogged = true;
+      this.logger.warn({
+        event: "tags_not_available",
+        roomId: tracked.roomId.toString(10),
+        reason: "settled_from_l1_without_live_er_observation",
+      });
     }
 
     // Scan L1 history for commit/finalize signatures and CreatureCashedOut events.
-    await this.scanL1RoomHistory(tracked, l1Snap);
+    const l1HistoryRead = await this.scanL1RoomHistory(tracked, l1Snap);
 
     const cashedOutEvents = [...tracked.cashOutEvents.values()];
-    const cashedOutIds = new Set<bigint>(cashedOutEvents.map((e) => e.creatureId));
-
-    // Choose authoritative pre-cash-out snapshot: prefer ER bell snapshot, cross-checked against L1.
-    const authoritative =
-      tracked.bellSnapshot && tracked.bellSnapshot.room ? tracked.bellSnapshot : l1Snap;
-
-    if (tracked.bellSnapshot && tracked.bellSnapshot.room) {
-      const discrepancies = compareErAndL1Snapshots(
-        {
-          room: tracked.bellSnapshot.room,
-          players: tracked.bellSnapshot.players,
-          bases: tracked.bellSnapshot.bases,
-        },
-        {
-          room: l1Snap.room,
-          players: l1Snap.players,
-          bases: l1Snap.bases,
-        },
-        cashedOutIds,
-      );
-      if (discrepancies.length > 0) {
-        this.logger.warn({
-          event: "er_l1_state_mismatch",
-          roomId: tracked.roomId.toString(10),
-          discrepancies,
-        });
-      }
-    }
+    const authoritative = this.chooseFinalSnapshot(tracked, l1Snap, cashedOutEvents);
 
     // Build CashedOutCreatureRecord list; recover traits for any creature absent from authoritative pedestals.
     const presentIds = new Set<bigint>();
@@ -1297,7 +1508,9 @@ export class RoomTracker {
     const traitsByAsset = new Map<string, CashedOutCreatureRecord["traits"]>();
 
     for (const ev of cashedOutEvents) {
-      const knownRec = tracked.creatureRegistry.get(ev.creatureId);
+      const knownRec =
+        tracked.creatureRegistry.get(ev.creatureId) ??
+        tracked.recoveredTraits.get(ev.asset.toBase58());
       if (knownRec) {
         traitsByAsset.set(ev.asset.toBase58(), {
           species: knownRec.species,
@@ -1309,18 +1522,24 @@ export class RoomTracker {
       }
     }
 
+    let traitsRead = true;
     if (missingTraitEvents.length > 0) {
-      const recovered = await this.recoverCashedOutCreaturesBatch(
+      const recovery = await this.recoverCashedOutCreaturesBatch(
         tracked.roomId,
         missingTraitEvents,
       );
-      for (const [assetKey, traits] of recovered) {
+      traitsRead = !recovery.rpcFailed;
+      for (const [assetKey, traits] of recovery.traitsByAsset) {
         traitsByAsset.set(assetKey, traits);
         if (traits) {
+          tracked.recoveredTraits.set(assetKey, traits);
           this.metrics?.recordCashOutRecovered();
         }
       }
     }
+
+    // A shutdown cuts the reads above short. Never seal a room from a partial scan.
+    if (this.stopping) return;
 
     for (const ev of cashedOutEvents) {
       const assetKey = ev.asset.toBase58();
@@ -1329,6 +1548,42 @@ export class RoomTracker {
         owner: ev.owner.toBase58(),
         asset: assetKey,
         traits: traitsByAsset.get(assetKey) ?? null,
+      });
+    }
+
+    const reads = {
+      l1SeatsRead: isSnapshotCompleteForRoom(l1Snap),
+      l1HistoryRead,
+      erLogsRead,
+      traitsRead,
+    };
+    if (Object.values(reads).includes(false)) {
+      tracked.settlementAttempts += 1;
+      if (tracked.settlementAttempts < this.maxSettlementAttempts) {
+        const delayMs = Math.min(
+          MAX_SETTLEMENT_RETRY_BACKOFF_MS,
+          this.settlementRetryBaseMs * Math.pow(2, tracked.settlementAttempts - 1),
+        );
+        tracked.nextSettlementAttemptAtMs = this.now() + delayMs;
+        this.logger.warn({
+          event: "watcher_settlement_retry_scheduled",
+          roomId: tracked.roomId.toString(10),
+          attempt: tracked.settlementAttempts,
+          maxAttempts: this.maxSettlementAttempts,
+          delayMs,
+          ...reads,
+        });
+        // Results saved at the bell are better than ones from a partial scan, so keep them.
+        if (tracked.lastDbStatus !== "ended" && isSnapshotCompleteForRoom(authoritative)) {
+          await this.persistEndedSnapshot(tracked, authoritative, cashedOutRecords);
+        }
+        return;
+      }
+      this.logger.warn({
+        event: "settled_with_incomplete_history",
+        roomId: tracked.roomId.toString(10),
+        attempts: tracked.settlementAttempts,
+        ...reads,
       });
     }
 
@@ -1400,13 +1655,65 @@ export class RoomTracker {
     }
   }
 
-  private async scanL1RoomHistory(tracked: TrackedRoom, l1Snap: RoomSnapshot): Promise<void> {
+  /**
+   * The ER bell snapshot was taken before anyone could cash out, but its accounts arrive one by
+   * one, so the first `Settling` snapshot can pair a new Room with old players or bases. It is used
+   * only when it is complete and agrees with L1. Otherwise L1 wins, and the caller adds the
+   * cashed-out creatures back.
+   */
+  private chooseFinalSnapshot(
+    tracked: TrackedRoom,
+    l1Snap: RoomSnapshot,
+    cashOuts: readonly CreatureCashedOutEvent[],
+  ): RoomSnapshot {
+    const bell = tracked.bellSnapshot;
+    if (!bell?.room || !l1Snap.room) return l1Snap;
+
+    if (!isSnapshotCompleteForRoom(bell)) {
+      this.logger.warn({
+        event: "er_bell_snapshot_incomplete",
+        roomId: tracked.roomId.toString(10),
+        resolution: "using_l1_snapshot",
+      });
+      return l1Snap;
+    }
+    // Seats missing on L1 are a lagging read. Without them its cash and creatures would be zero.
+    if (!isSnapshotCompleteForRoom(l1Snap)) return bell;
+
+    const discrepancies = compareErAndL1Snapshots(
+      { room: bell.room, players: bell.players, bases: bell.bases },
+      { room: l1Snap.room, players: l1Snap.players, bases: l1Snap.bases },
+      new Set(cashOuts.map((ev) => ev.creatureId)),
+    );
+    // A creature that is gone from L1 can also sit on the wrong base of a stale bell snapshot. It
+    // would then count for that base and again for the player who cashed it out.
+    const misplacedCashOuts = cashOuts
+      .filter((ev) => {
+        const seat = bell.room!.players.findIndex((player) => player.equals(ev.owner));
+        const pedestals = bell.bases.get(seat)?.state.pedestals ?? [];
+        return !pedestals.some((ped) => ped && bnToBigInt(ped.id) === ev.creatureId);
+      })
+      .map((ev) => ev.creatureId.toString(10));
+    if (discrepancies.length === 0 && misplacedCashOuts.length === 0) return bell;
+
+    this.logger.warn({
+      event: "er_l1_state_mismatch",
+      roomId: tracked.roomId.toString(10),
+      discrepancies,
+      misplacedCashOuts,
+      resolution: "using_l1_snapshot",
+    });
+    return l1Snap;
+  }
+
+  /** Returns `false` when a read failed or a transaction was not available yet. */
+  private async scanL1RoomHistory(tracked: TrackedRoom, l1Snap: RoomSnapshot): Promise<boolean> {
     const l1 = this.connections.l1;
     if (
       typeof l1.getSignaturesForAddress !== "function" ||
       typeof l1.getTransaction !== "function"
     ) {
-      return;
+      return true;
     }
 
     const addressesToScan: SdkPublicKey[] = [tracked.roomAddress];
@@ -1417,41 +1724,62 @@ export class RoomTracker {
       }
     }
 
-    const seenL1Sigs = new Set<string>();
     const finality = this.connections.commitment === "finalized" ? "finalized" : "confirmed";
+    let complete = true;
 
     for (const address of addressesToScan) {
       if (this.stopping) break;
-      const sigs = await this.connections
-        .withL1Fallback((conn) =>
+      let sigs: Awaited<ReturnType<ConnectionManager["l1"]["getSignaturesForAddress"]>>;
+      try {
+        sigs = await this.connections.withL1Fallback((conn) =>
           conn.getSignaturesForAddress(
             address,
             { limit: MAX_SIGNATURES_PER_BACKFILL },
             finality,
           ),
-        )
-        .catch(() => []);
-      this.metrics?.recordChainRead();
-
-      const pendingSigs = sigs
-        .filter((info) => info.err === null && !seenL1Sigs.has(info.signature))
-        .map((info) => {
-          seenL1Sigs.add(info.signature);
-          return info.signature;
+        );
+        this.metrics?.recordChainRead();
+      } catch (err) {
+        complete = false;
+        this.logger.warn({
+          event: "watcher_l1_signatures_read_failed",
+          roomId: tracked.roomId.toString(10),
+          address: address.toBase58(),
+          error: formatError(err),
         });
+        continue;
+      }
 
       const isRoomAddr = address.equals(tracked.roomAddress);
-      for (const signature of pendingSigs) {
+      for (const { signature, err: txError } of sigs) {
         if (this.stopping) break;
-        const tx = await this.connections
-          .withL1Fallback((conn) =>
+        if (isRoomAddr && signature === tracked.l1HistoryFloorSignature) break;
+        if (txError !== null || tracked.seenL1Signatures.has(signature)) continue;
+        let tx: Awaited<ReturnType<ConnectionManager["l1"]["getTransaction"]>>;
+        try {
+          tx = await this.connections.withL1Fallback((conn) =>
             conn.getTransaction(signature, {
               commitment: finality,
               maxSupportedTransactionVersion: 0,
             }),
-          )
-          .catch(() => null);
-        if (!tx?.meta || tx.meta.err !== null) continue;
+          );
+        } catch (err) {
+          complete = false;
+          this.logger.warn({
+            event: "watcher_l1_tx_read_failed",
+            roomId: tracked.roomId.toString(10),
+            signature,
+            error: formatError(err),
+          });
+          continue;
+        }
+        if (!tx?.meta) {
+          // The signature is listed, so the transaction exists and this node just lacks it.
+          complete = false;
+          continue;
+        }
+        tracked.seenL1Signatures.add(signature);
+        if (tx.meta.err !== null) continue;
         const logs = tx.meta.logMessages ?? [];
 
         if (isL1CommitOrFinalizeLog(logs, this.programId, this.delegationProgramId)) {
@@ -1478,44 +1806,22 @@ export class RoomTracker {
               line.includes("Instruction: CreateRoom"),
           )
         ) {
+          tracked.l1HistoryFloorSignature = signature;
           break;
         }
       }
     }
-  }
 
-  private async fetchTransactionsBatch(
-    layer: "l1" | "er",
-    signatures: readonly string[],
-    finality: "confirmed" | "finalized",
-  ): Promise<Array<{ meta?: { err: unknown; logMessages?: string[] | null } | null } | null>> {
-    if (signatures.length === 0) return [];
-    const results: Array<{ meta?: { err: unknown; logMessages?: string[] | null } | null } | null> =
-      [];
-    const runWithFallback = <T>(
-      fn: (c: ConnectionManager["l1"]) => Promise<T>,
-    ): Promise<T> =>
-      layer === "l1"
-        ? this.connections.withL1Fallback((c) => fn(c))
-        : this.connections.withErFallback((c) => fn(c));
-
-    for (const sig of signatures) {
-      if (this.stopping) break;
-      const tx = await runWithFallback((c) =>
-        c.getTransaction(sig, {
-          commitment: finality,
-          maxSupportedTransactionVersion: 0,
-        }),
-      ).catch(() => null);
-      results.push(tx);
-    }
-    return results;
+    return complete;
   }
 
   private async recoverCashedOutCreaturesBatch(
     roomId: bigint,
     events: readonly CreatureCashedOutEvent[],
-  ): Promise<Map<string, CashedOutCreatureRecord["traits"]>> {
+  ): Promise<{
+    traitsByAsset: Map<string, CashedOutCreatureRecord["traits"]>;
+    rpcFailed: boolean;
+  }> {
     const out = new Map<string, CashedOutCreatureRecord["traits"]>();
     const assets = events.map((ev) => ev.asset);
     try {
@@ -1555,6 +1861,7 @@ export class RoomTracker {
           });
         }
       }
+      return { traitsByAsset: out, rpcFailed: false };
     } catch (err) {
       for (const ev of events) {
         out.set(ev.asset.toBase58(), null);
@@ -1566,8 +1873,8 @@ export class RoomTracker {
           error: formatError(err),
         });
       }
+      return { traitsByAsset: out, rpcFailed: true };
     }
-    return out;
   }
 
   /**
@@ -1576,21 +1883,16 @@ export class RoomTracker {
    * `results` rows so they disappear from open-room queries without polluting leaderboards
    * and cannot be resurrected by stale `lobby` writes.
    */
-  private async handleAbortedLobby(roomId: bigint, roomAddress: SdkPublicKey): Promise<void> {
-    const tracked = this.ensureTrackedRoom(roomId, roomAddress, null);
-    if (!tracked.endedAt) {
-      tracked.endedAt = new Date(this.now()).toISOString();
-    }
-
+  private async handleAbortedLobby(tracked: TrackedRoom): Promise<void> {
     const input: RoomWriteInput = {
-      id: roomId,
+      id: tracked.roomId,
       roomPda: tracked.roomPda,
       status: "settled",
       maxPlayers: tracked.maxPlayers,
       humans: tracked.humans,
       bots: tracked.bots,
       startedAt: tracked.startedAt,
-      endedAt: tracked.endedAt,
+      endedAt: tracked.endedAt ?? new Date(this.now()).toISOString(),
       winner: null,
       startSlot: tracked.startSlot,
       endSlot: tracked.endSlot,
@@ -1598,6 +1900,12 @@ export class RoomTracker {
     };
 
     try {
+      // The index may have failed to load, or another watcher saw the round start.
+      const stored = await this.store.getRoom(tracked.roomId);
+      if (stored && stored.status !== "lobby" && stored.status !== "settled") {
+        tracked.everAdvancedPastLobby = true;
+        return;
+      }
       const res = await this.store.upsertRoom(input);
       this.metrics?.recordDbWrite();
       if (res.status === "settled") {
@@ -1605,7 +1913,7 @@ export class RoomTracker {
         this.metrics?.recordAbortedLobbyClosed();
         this.logger.info({
           event: "room_aborted",
-          roomId: roomId.toString(10),
+          roomId: tracked.roomId.toString(10),
           roomPda: tracked.roomPda,
         });
       }
@@ -1613,7 +1921,7 @@ export class RoomTracker {
       this.metrics?.recordDbWriteError();
       this.logger.error({
         event: "watcher_aborted_lobby_write_failed",
-        roomId: roomId.toString(10),
+        roomId: tracked.roomId.toString(10),
         error: formatError(err),
       });
     }

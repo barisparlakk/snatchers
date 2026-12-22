@@ -24,7 +24,7 @@ import {
 import { testCarried, testCreature, testSnapshot } from "sdk/testing";
 import { toSdkPublicKey, type SdkPublicKey } from "./config.js";
 import { createHealthServer, WatcherMetrics } from "./health.js";
-import { createJsonLogger } from "./logger.js";
+import { createJsonLogger, type Logger } from "./logger.js";
 import type { DbRoomStatus, PlayerResultWriteInput, RoomWriteInput } from "./results.js";
 import { RoomTracker } from "./roomTracker.js";
 import {
@@ -533,6 +533,65 @@ async function flushMicrotasks(ticks = 12): Promise<void> {
   await new Promise((r) => setTimeout(r, 15));
 }
 
+function makeCapturingLogger() {
+  const entries: Array<Record<string, unknown>> = [];
+  const push = (entry: unknown) => void entries.push(entry as Record<string, unknown>);
+  const logger = { info: push, warn: push, error: push } as unknown as Logger;
+  return { logger, named: (event: string) => entries.filter((entry) => entry.event === event) };
+}
+
+const RPC_429 = () => new Error("429 Too Many Requests");
+
+/** Harness with a clock the test moves by hand, and a log it can inspect. */
+function makeControlledHarness() {
+  const base = makeHarness();
+  const { logger, named } = makeCapturingLogger();
+  const clock = { ms: 1_700_000_000_000 };
+  const createTracker = () =>
+    new RoomTracker({
+      connections: base.connections,
+      store: base.store,
+      metrics: base.metrics,
+      logger,
+      now: () => clock.ms,
+      enableTimers: false,
+    });
+  return { ...base, logger, named, clock, createTracker };
+}
+
+function storedRoom(roomId: bigint, status: DbRoomStatus): StoredRoomRecord {
+  return {
+    id: roomId,
+    roomPda: findRoomPda(roomId)[0].toBase58(),
+    status,
+    maxPlayers: 2,
+    humans: 1,
+    bots: 1,
+    startedAt: null,
+    endedAt: null,
+    winner: null,
+    startSlot: null,
+    endSlot: null,
+    commitSignatures: [],
+  };
+}
+
+function cashOutLogs(
+  bundle: ReturnType<typeof makeRoomAccounts>,
+  creatureId: number,
+  seat: number,
+): string[] {
+  return wrapProgramLogs([
+    encodeEventLog("creatureCashedOut", {
+      room: bundle.roomAddress,
+      creatureId: new BN(creatureId),
+      owner: bundle.authorities[seat]!,
+      recipient: bundle.authorities[seat]!,
+      asset: findCreatureAssetPda(BigInt(creatureId))[0],
+    }),
+  ]);
+}
+
 describe("RoomTracker end-to-end (no network)", () => {
   it("tracks full room lifecycle lobby -> running -> settling (ended) -> L1 finalized (settled) with steals, proven tags, and L1 commit receipts", async () => {
     const { l1, er, connections, store, metrics, logger } = makeHarness();
@@ -831,28 +890,25 @@ describe("RoomTracker end-to-end (no network)", () => {
   });
 
   it("closes aborted lobbies in DB (status='settled', winner=null, no results) so they leave the lobby list", async () => {
-    const { l1, connections, store, metrics, logger } = makeHarness();
+    const { l1, store, clock, createTracker } = makeControlledHarness();
     const roomId = 30n;
     await setConfig(l1, 31n);
 
     const lobby = makeRoomAccounts(roomId, { lobby: {} }, { seats: 4 });
     await seedAccounts(l1, lobby, { notify: false });
 
-    const tracker = new RoomTracker({
-      connections,
-      store,
-      metrics,
-      logger,
-      enableTimers: false,
-    });
+    const tracker = createTracker();
     await tracker.start();
     await flushMicrotasks();
     expect(store.rooms.get("30")?.status).toBe("lobby");
 
     // Simulate `abort_room` + `finalize_room` closing the Room account on L1.
     l1.deleteAccount(lobby.roomAddress);
-    await tracker.runDiscoveryCycle();
-    await flushMicrotasks();
+    for (let observation = 0; observation < 3; observation++) {
+      expect(store.rooms.get("30")?.status).toBe("lobby");
+      await tracker.runDiscoveryCycle();
+      clock.ms += 15_000;
+    }
 
     const closed = store.rooms.get("30")!;
     expect(closed.status).toBe("settled");
@@ -1124,6 +1180,22 @@ describe("RoomTracker end-to-end (no network)", () => {
     await Promise.all([watcherA.stop(), watcherB.stop()]);
   });
 
+  it("does not block a room's queue when the ER has not mirrored it yet", async () => {
+    const { l1, er, connections, store, metrics, logger } = makeHarness();
+    await setConfig(l1, 81n);
+    const running = makeRoomAccounts(80n, { running: {} }, { seats: 2, delegationComplete: true });
+    await seedAccounts(l1, running, { owner: DELEGATION_PROGRAM_ID, notify: false });
+
+    const tracker = new RoomTracker({ connections, store, metrics, logger, enableTimers: false });
+    await tracker.start();
+    await flushMicrotasks();
+
+    await seedAccounts(er, running);
+    await flushMicrotasks();
+    expect(store.rooms.get("80")?.status).toBe("running");
+    await tracker.stop();
+  });
+
   it("serves /healthz with last chain read, last write, rooms tracked, lag, and 503 on degraded/stopping", async () => {
     let nowMs = 1_700_000_000_000;
     const metrics = new WatcherMetrics({ maxLagMs: 10_000, now: () => nowMs });
@@ -1166,5 +1238,577 @@ describe("RoomTracker end-to-end (no network)", () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+});
+
+describe("RoomTracker database writes", () => {
+  async function startRunningRoom(roomId: bigint) {
+    const harness = makeControlledHarness();
+    const { l1, er, createTracker } = harness;
+    await setConfig(l1, roomId + 1n);
+    const running = makeRoomAccounts(
+      roomId,
+      { running: {} },
+      { seats: 2, delegationComplete: true, startSlot: 200, endSlot: 6_200 },
+    );
+    await seedAccounts(l1, running, { owner: DELEGATION_PROGRAM_ID, notify: false });
+    await seedAccounts(er, running, { slot: 210, notify: false });
+    const tracker = createTracker();
+    const movePlayer = async (step: number) => {
+      const moved = { ...running.players[0]!, x: 100 + step, y: 200 + step };
+      er.setAccount(running.playerPdas[0]!, await encodePlayerState(moved), { slot: 300 + step });
+    };
+    return { ...harness, running, tracker, movePlayer };
+  }
+
+  it("writes a running room once while 200 snapshots only move a player", async () => {
+    const { store, metrics, tracker, movePlayer } = await startRunningRoom(100n);
+    const upsert = vi.spyOn(store, "upsertRoom");
+    const recordChainRead = vi.spyOn(metrics, "recordChainRead");
+    await tracker.start();
+    await flushMicrotasks();
+
+    recordChainRead.mockClear();
+    for (let step = 0; step < 200; step++) await movePlayer(step);
+    await flushMicrotasks();
+
+    // Every snapshot reached the tracker, and only the first one reached the store.
+    expect(recordChainRead).toHaveBeenCalledTimes(200);
+    expect(upsert).toHaveBeenCalledTimes(1);
+    expect(store.rooms.get("100")?.status).toBe("running");
+    await tracker.stop();
+  });
+
+  it("retries a failed or lost write on the next snapshot", async () => {
+    const { store, named, tracker, movePlayer } = await startRunningRoom(101n);
+    const upsert = vi
+      .spyOn(store, "upsertRoom")
+      .mockRejectedValueOnce(new Error("DB down"))
+      .mockResolvedValueOnce({ applied: false, status: "lobby", reason: "concurrent_update" });
+    await tracker.start();
+    await flushMicrotasks();
+    expect(named("watcher_room_write_failed")).toHaveLength(1);
+    expect(store.rooms.size).toBe(0);
+
+    await movePlayer(1);
+    await flushMicrotasks();
+    expect(store.rooms.size).toBe(0);
+
+    await movePlayer(2);
+    await movePlayer(3);
+    await flushMicrotasks();
+    expect(store.rooms.get("101")?.status).toBe("running");
+    expect(upsert).toHaveBeenCalledTimes(3);
+    await tracker.stop();
+  });
+
+  it("saves the ended room again only when the results change, and retries a failed save", async () => {
+    const { er, store, named, running, tracker } = await startRunningRoom(102n);
+    await tracker.start();
+    await flushMicrotasks();
+
+    const save = vi
+      .spyOn(store, "saveRoomWithResults")
+      .mockRejectedValueOnce(new Error("DB down"));
+    const settling = { ...running, room: { ...running.room, state: { settling: {} } } };
+    er.setAccount(running.roomAddress, await encodeRoom(settling.room), { slot: 6_200 });
+    await flushMicrotasks();
+    expect(named("watcher_ended_results_write_failed")).toHaveLength(1);
+    expect(store.rooms.get("102")?.status).toBe("running");
+
+    for (let slot = 6_201; slot < 6_206; slot++) {
+      er.setAccount(running.basePdas[0]!, await encodeBase(running.bases[0]!), { slot });
+    }
+    await flushMicrotasks();
+    expect(store.rooms.get("102")?.status).toBe("ended");
+    expect(save).toHaveBeenCalledTimes(2);
+
+    const richer = { ...running.players[1]!, cash: new BN(500_000) };
+    er.setAccount(running.playerPdas[1]!, await encodePlayerState(richer), { slot: 6_210 });
+    await flushMicrotasks();
+    expect(save).toHaveBeenCalledTimes(3);
+    expect(store.resultsForRoom(102n)[0]?.finalCashMilli).toBe(500_000n);
+    await tracker.stop();
+  });
+
+  it("keeps the last known seat counts when the lobby seats cannot be read", async () => {
+    const { l1, store, createTracker } = makeControlledHarness();
+    await setConfig(l1, 104n);
+    const lobby = makeRoomAccounts(103n, { lobby: {} }, { seats: 4 });
+    await seedAccounts(l1, lobby, { notify: false });
+    const tracker = createTracker();
+    await tracker.start();
+
+    vi.spyOn(l1, "getMultipleAccountsInfo").mockRejectedValueOnce(RPC_429());
+    await tracker.runDiscoveryCycle();
+    expect(store.rooms.get("103")).toMatchObject({ humans: 1, bots: 3 });
+    expect(store.operations).toEqual(["rooms:103:lobby"]);
+    await tracker.stop();
+  });
+});
+
+describe("RoomTracker missing rooms", () => {
+  async function startLobby(roomId: bigint) {
+    const harness = makeControlledHarness();
+    const { l1, clock, createTracker } = harness;
+    await setConfig(l1, roomId + 1n);
+    const lobby = makeRoomAccounts(roomId, { lobby: {} }, { seats: 2 });
+    await seedAccounts(l1, lobby, { notify: false });
+    const tracker = createTracker();
+    await tracker.start();
+    const pollAfter = async (ms: number) => {
+      clock.ms += ms;
+      await tracker.pollPendingSettlements();
+    };
+    return { ...harness, lobby, tracker, pollAfter };
+  }
+
+  it("needs both three misses and 30 seconds before it closes a lobby", async () => {
+    const { l1, store, lobby, tracker, pollAfter } = await startLobby(110n);
+    l1.deleteAccount(lobby.roomAddress);
+
+    for (let poll = 0; poll < 9; poll++) await pollAfter(3_000);
+    expect(store.rooms.get("110")?.status).toBe("lobby");
+    await pollAfter(6_000);
+    expect(store.rooms.get("110")?.status).toBe("settled");
+    await tracker.stop();
+  });
+
+  it("does not close a lobby after two misses, however far apart", async () => {
+    const { l1, store, lobby, tracker, pollAfter } = await startLobby(111n);
+    l1.deleteAccount(lobby.roomAddress);
+    await pollAfter(0);
+    await pollAfter(60_000);
+    expect(store.rooms.get("111")?.status).toBe("lobby");
+    await tracker.stop();
+  });
+
+  it.each(["l1", "er"] as const)("starts counting again after a sighting on %s", async (layer) => {
+    const harness = await startLobby(112n);
+    const { l1, store, lobby, tracker, pollAfter } = harness;
+    const roomData = await encodeRoom(lobby.room);
+    l1.deleteAccount(lobby.roomAddress);
+    await pollAfter(0);
+    await pollAfter(20_000);
+
+    harness[layer].setAccount(lobby.roomAddress, roomData, { notify: false });
+    await pollAfter(20_000);
+    harness[layer].deleteAccount(lobby.roomAddress);
+
+    await pollAfter(1_000);
+    await pollAfter(20_000);
+    expect(store.rooms.get("112")?.status).toBe("lobby");
+    await pollAfter(20_000);
+    expect(store.rooms.get("112")?.status).toBe("settled");
+    await tracker.stop();
+  });
+
+  it("treats an ER read error as unknown, not as absent", async () => {
+    const { l1, er, store, lobby, tracker, pollAfter } = await startLobby(113n);
+    l1.deleteAccount(lobby.roomAddress);
+    const read = vi.spyOn(er, "getAccountInfo").mockRejectedValue(RPC_429());
+    for (let poll = 0; poll < 5; poll++) await pollAfter(20_000);
+    expect(store.rooms.get("113")?.status).toBe("lobby");
+
+    read.mockRestore();
+    await pollAfter(20_000);
+    await pollAfter(20_000);
+    expect(store.rooms.get("113")?.status).toBe("lobby");
+    await pollAfter(20_000);
+    expect(store.rooms.get("113")?.status).toBe("settled");
+    await tracker.stop();
+  });
+
+  it.each(["running", "ended"] as const)(
+    "never closes a room that the database has as %s",
+    async (status) => {
+      const { l1, store, clock, createTracker } = makeControlledHarness();
+      await setConfig(l1, 115n);
+      store.rooms.set("114", storedRoom(114n, status));
+      const tracker = createTracker();
+      await tracker.start();
+      for (let poll = 0; poll < 6; poll++) {
+        clock.ms += 20_000;
+        await tracker.runDiscoveryCycle();
+      }
+      expect(store.rooms.get("114")?.status).toBe(status);
+      expect(store.operations).toEqual([]);
+      await tracker.stop();
+    },
+  );
+
+  it.each(["running", "settling"] as const)(
+    "never closes a room that was seen %s, even if that was never saved",
+    async (state) => {
+      const { l1, er, store, lobby, tracker, pollAfter } = await startLobby(116n);
+      vi.spyOn(store, "upsertRoom").mockRejectedValue(new Error("DB down"));
+      const live = makeRoomAccounts(116n, { [state]: {} } as unknown as RoomAccount["state"], {
+        seats: 2,
+        delegationComplete: true,
+      });
+      await seedAccounts(l1, lobby, { owner: DELEGATION_PROGRAM_ID, notify: false });
+      await seedAccounts(er, live, { notify: false });
+      await pollAfter(0);
+      await flushMicrotasks();
+      vi.restoreAllMocks();
+
+      l1.deleteAccount(lobby.roomAddress);
+      er.deleteAccount(lobby.roomAddress);
+      for (let poll = 0; poll < 6; poll++) await pollAfter(20_000);
+      expect(store.rooms.get("116")?.status).toBe("lobby");
+      await tracker.stop();
+    },
+  );
+
+  it("does not close a lobby that another watcher already saw running", async () => {
+    const { l1, store, lobby, tracker, pollAfter } = await startLobby(117n);
+    store.rooms.set("117", storedRoom(117n, "running"));
+    l1.deleteAccount(lobby.roomAddress);
+    for (let poll = 0; poll < 6; poll++) await pollAfter(20_000);
+    expect(store.rooms.get("117")?.status).toBe("running");
+    await tracker.stop();
+  });
+
+  it("does not close a delegated room whose state it never saw", async () => {
+    const { l1, store, clock, createTracker } = makeControlledHarness();
+    await setConfig(l1, 119n);
+    const room = makeRoomAccounts(118n, { lobby: {} }, { seats: 2 });
+    await seedAccounts(l1, room, { owner: DELEGATION_PROGRAM_ID, notify: false });
+    const tracker = createTracker();
+    await tracker.start();
+    await flushMicrotasks();
+
+    l1.deleteAccount(room.roomAddress);
+    for (let poll = 0; poll < 6; poll++) {
+      clock.ms += 20_000;
+      await tracker.pollPendingSettlements();
+    }
+    expect(store.operations).toEqual([]);
+    await tracker.stop();
+  });
+
+  it("retries on the next poll when the ended room is missing from the settlement read", async () => {
+    const { l1, store, named, createTracker } = makeControlledHarness();
+    await setConfig(l1, 120n);
+    const ended = makeRoomAccounts(119n, { ended: {} }, { seats: 2 });
+    await seedAccounts(l1, ended, { notify: false });
+    vi.spyOn(l1, "getAccountInfoAndContext").mockResolvedValueOnce({
+      context: { slot: 1 },
+      value: null,
+    });
+
+    const tracker = createTracker();
+    await tracker.start();
+    expect(named("watcher_l1_finalize_room_missing")).toHaveLength(1);
+    expect(store.operations).toEqual([]);
+
+    await tracker.pollPendingSettlements();
+    expect(store.rooms.get("119")?.status).toBe("settled");
+    expect(store.resultsForRoom(119n)).toHaveLength(2);
+    await tracker.stop();
+  });
+});
+
+describe("RoomTracker settlement reads", () => {
+  /** An ended room whose seat 0 cashed out creature #901 (3_780_000 milli-cash). */
+  async function seedCashedOutRoom(roomId: bigint) {
+    const harness = makeControlledHarness();
+    const { l1, clock, createTracker } = harness;
+    await setConfig(l1, roomId + 1n);
+    const ended = makeRoomAccounts(
+      roomId,
+      { ended: {} },
+      { seats: 2, players: { 0: { cash: new BN(100_000) }, 1: { cash: new BN(150_000) } } },
+    );
+    await seedAccounts(l1, ended, { notify: false });
+    const [asset] = findCreatureAssetPda(901n);
+    l1.setAccount(
+      asset,
+      buildCoreAssetBytes({ Species: "Sprinkle Shark", Rarity: "Epic", Mutation: "Diamond" }),
+      { notify: false },
+    );
+    l1.addTransaction("setup", [ended.roomAddress], [
+      "Program log: Instruction: DelegateRoom",
+    ]);
+    l1.addTransaction(
+      "finalize",
+      [ended.roomAddress],
+      wrapProgramLogs(["Program log: Instruction: FinalizeRoom"]),
+    );
+    l1.addTransaction("cashout", [ended.roomAddress], cashOutLogs(ended, 901, 0));
+
+    const tracker = createTracker();
+    const pollAfter = async (ms: number) => {
+      clock.ms += ms;
+      await tracker.pollPendingSettlements();
+    };
+    const expectCorrectResult = () => {
+      const room = harness.store.rooms.get(roomId.toString(10));
+      expect(room?.status).toBe("settled");
+      expect(room?.commitSignatures).toEqual(["finalize"]);
+      expect(harness.store.resultsForRoom(roomId)[0]).toMatchObject({
+        baseIdx: 0,
+        netWorthMilli: 3_880_000n,
+        cashedOutAssets: [asset.toBase58()],
+      });
+      expect(harness.named("settled_with_incomplete_history")).toEqual([]);
+    };
+    return { ...harness, ended, asset, tracker, pollAfter, expectCorrectResult };
+  }
+
+  it.each(["getSignaturesForAddress", "getTransaction"] as const)(
+    "waits and settles correctly after one 429 from %s",
+    async (method) => {
+      const { l1, store, tracker, pollAfter, expectCorrectResult } = await seedCashedOutRoom(130n);
+      const read = vi.spyOn(l1, method).mockRejectedValueOnce(RPC_429());
+      await tracker.start();
+      expect(store.rooms.get("130")?.status).toBe("ended");
+
+      // The backoff holds the next poll back.
+      const reads = read.mock.calls.length;
+      await pollAfter(1_000);
+      expect(read).toHaveBeenCalledTimes(reads);
+
+      await pollAfter(1_000);
+      expectCorrectResult();
+      await tracker.stop();
+    },
+  );
+
+  it("waits when a listed transaction is not available on the node yet", async () => {
+    const { l1, store, tracker, pollAfter, expectCorrectResult } = await seedCashedOutRoom(131n);
+    vi.spyOn(l1, "getTransaction").mockResolvedValueOnce(null);
+    await tracker.start();
+    expect(store.rooms.get("131")?.status).toBe("ended");
+    await pollAfter(2_000);
+    expectCorrectResult();
+    await tracker.stop();
+  });
+
+  it("waits when the traits of a cashed-out creature cannot be read", async () => {
+    const { l1, asset, store, tracker, pollAfter, expectCorrectResult } =
+      await seedCashedOutRoom(132n);
+    const original = l1.getMultipleAccountsInfo.bind(l1);
+    let failures = 0;
+    vi.spyOn(l1, "getMultipleAccountsInfo").mockImplementation(async (addresses) => {
+      if (addresses[0]?.equals(asset) && failures++ === 0) throw RPC_429();
+      return original(addresses);
+    });
+    await tracker.start();
+    expect(store.rooms.get("132")?.status).toBe("ended");
+    await pollAfter(2_000);
+    expectCorrectResult();
+    await tracker.stop();
+  });
+
+  it("waits when a seat account is missing from the L1 snapshot", async () => {
+    const { l1, store, tracker, pollAfter, expectCorrectResult } = await seedCashedOutRoom(133n);
+    vi.spyOn(l1, "getMultipleAccountsInfoAndContext").mockResolvedValueOnce({
+      context: { slot: 1 },
+      value: [null, null, null, null],
+    });
+    await tracker.start();
+    expect(store.operations).toEqual([]);
+    await pollAfter(2_000);
+    expectCorrectResult();
+    await tracker.stop();
+  });
+
+  it("settles anyway after ten failed attempts and says so", async () => {
+    const { l1, store, named, tracker, pollAfter } = await seedCashedOutRoom(134n);
+    const read = vi.spyOn(l1, "getSignaturesForAddress").mockRejectedValue(RPC_429());
+    await tracker.start();
+    for (let attempt = 2; attempt <= 9; attempt++) await pollAfter(30_000);
+    expect(read).toHaveBeenCalledTimes(9);
+    expect(store.rooms.get("134")?.status).toBe("ended");
+    expect(named("settled_with_incomplete_history")).toEqual([]);
+
+    await pollAfter(30_000);
+    expect(store.rooms.get("134")?.status).toBe("settled");
+    expect(named("settled_with_incomplete_history")).toEqual([
+      expect.objectContaining({ roomId: "134", attempts: 10, l1HistoryRead: false }),
+    ]);
+    await tracker.stop();
+  });
+
+  it("does not read older setup transactions when it retries", async () => {
+    const { l1, tracker, pollAfter, expectCorrectResult } = await seedCashedOutRoom(135n);
+    const original = l1.getTransaction.bind(l1);
+    const failOnce = new Set(["cashout"]);
+    const read = vi.spyOn(l1, "getTransaction").mockImplementation(async (signature) => {
+      if (failOnce.delete(signature)) throw RPC_429();
+      return original(signature);
+    });
+    const list = l1.getSignaturesForAddress.bind(l1);
+    vi.spyOn(l1, "getSignaturesForAddress").mockImplementation(async (address) => [
+      ...(await list(address)),
+      { signature: "older-join", slot: 1, err: null, memo: null, blockTime: null },
+    ]);
+    await tracker.start();
+    await pollAfter(2_000);
+    expectCorrectResult();
+    expect(read.mock.calls.map(([signature]) => signature)).toEqual([
+      "cashout",
+      "finalize",
+      "setup",
+      "cashout",
+    ]);
+    await tracker.stop();
+  });
+
+  it("does not seal a room when a shutdown interrupts the scan", async () => {
+    const { l1, store, tracker } = await seedCashedOutRoom(136n);
+    const original = l1.getTransaction.bind(l1);
+    let stopped: Promise<void> | undefined;
+    vi.spyOn(l1, "getTransaction").mockImplementation(async (signature) => {
+      stopped ??= tracker.stop();
+      return original(signature);
+    });
+    await tracker.start();
+    await stopped;
+    expect(stopped).toBeDefined();
+    expect(store.operations).toEqual([]);
+  });
+
+  it("reads an ER steal again when its transaction could not be read", async () => {
+    const { l1, er, store, ended, tracker, pollAfter, expectCorrectResult } =
+      await seedCashedOutRoom(137n);
+    for (const signature of ["steal-error", "steal-null"]) {
+      er.addTransaction(
+        signature,
+        [ended.roomAddress],
+        wrapProgramLogs([
+          encodeEventLog("creatureStolen", {
+            room: ended.roomAddress,
+            creatureId: new BN(901),
+            fromBase: 1,
+            toBase: 0,
+            thief: ended.authorities[0]!,
+            victim: ended.authorities[1]!,
+            stealCount: 1,
+            committed: false,
+          }),
+        ]),
+      );
+    }
+    vi.spyOn(er, "getTransaction").mockResolvedValueOnce(null).mockRejectedValueOnce(RPC_429());
+    await tracker.start();
+    expect(store.rooms.get("137")?.status).toBe("ended");
+    expect(store.resultsForRoom(137n)[0]?.steals).toBe(0);
+
+    await pollAfter(2_000);
+    expectCorrectResult();
+    expect(store.resultsForRoom(137n)[0]?.steals).toBe(2);
+    expect(l1.activeListenerCount).toBeGreaterThan(0);
+    await tracker.stop();
+  });
+});
+
+describe("RoomTracker final snapshot", () => {
+  const prize = testCreature(700, { species: 6, rarity: 2, mutation: 0 }); // 420_000
+
+  /** Rings the bell on the ER with one state, then finalizes on L1 with another. */
+  async function settle(
+    roomId: bigint,
+    bell: Parameters<typeof makeRoomAccounts>[2],
+    final: Parameters<typeof makeRoomAccounts>[2],
+    options: { cashOutSeat?: number; missingOnEr?: "playerPdas" | "basePdas" } = {},
+  ) {
+    const harness = makeControlledHarness();
+    const { l1, er, store, createTracker } = harness;
+    await setConfig(l1, roomId + 1n);
+    const settling = makeRoomAccounts(roomId, { settling: {} }, { seats: 2, ...bell });
+    await seedAccounts(l1, settling, { owner: DELEGATION_PROGRAM_ID, notify: false });
+    await seedAccounts(er, settling, { notify: false });
+    if (options.missingOnEr) er.deleteAccount(settling[options.missingOnEr][0]!);
+
+    const tracker = createTracker();
+    await tracker.start();
+    await flushMicrotasks();
+    expect(store.rooms.get(roomId.toString(10))?.status).toBe("ended");
+
+    const ended = makeRoomAccounts(roomId, { ended: {} }, { seats: 2, ...final });
+    if (options.cashOutSeat !== undefined) {
+      l1.addTransaction("cashout", [ended.roomAddress], cashOutLogs(ended, 700, options.cashOutSeat));
+    }
+    await seedAccounts(l1, ended, { notify: false });
+    await tracker.pollPendingSettlements();
+    await tracker.stop();
+    expect(store.rooms.get(roomId.toString(10))?.status).toBe("settled");
+    return { ...harness, results: store.resultsForRoom(roomId) };
+  }
+
+  it("takes the L1 cash when the bell snapshot is stale", async () => {
+    const { results, named } = await settle(
+      140n,
+      { players: { 0: { cash: new BN(90_000) } }, bases: { 1: { pedestals: [prize, null, null, null, null, null] } } },
+      { players: { 0: { cash: new BN(250_000) } } },
+      { cashOutSeat: 1 },
+    );
+    expect(named("er_l1_state_mismatch")).toHaveLength(1);
+    expect(results.find((row) => row.baseIdx === 0)).toMatchObject({
+      finalCashMilli: 250_000n,
+      netWorthMilli: 250_000n,
+    });
+    // The creature that left L1 comes back from the cash-out record with the traits seen on the ER.
+    expect(results.find((row) => row.baseIdx === 1)).toMatchObject({
+      netWorthMilli: 540_000n,
+      creaturesCashedOut: 1,
+    });
+  });
+
+  it.each(["playerPdas", "basePdas"] as const)(
+    "takes L1 when the bell snapshot has no entry from %s for a seat",
+    async (missingOnEr) => {
+      const { results, named } = await settle(
+        141n,
+        {},
+        {
+          players: { 0: { cash: new BN(330_000) } },
+          bases: { 0: { pedestals: [prize, null, null, null, null, null] } },
+        },
+        { missingOnEr },
+      );
+      expect(named("er_bell_snapshot_incomplete")).toHaveLength(1);
+      expect(results[0]).toMatchObject({
+        baseIdx: 0,
+        isBot: false,
+        finalCashMilli: 330_000n,
+        netWorthMilli: 750_000n,
+      });
+    },
+  );
+
+  it("counts a creature once when the bell snapshot still has it on its old base", async () => {
+    const { results } = await settle(
+      142n,
+      { bases: { 0: { pedestals: [prize, null, null, null, null, null] } } },
+      {},
+      { cashOutSeat: 1 },
+    );
+    expect(results.map((row) => [row.baseIdx, row.netWorthMilli])).toEqual([
+      [1, 540_000n],
+      [0, 120_000n],
+    ]);
+  });
+});
+
+describe("RoomTracker undecodable rooms", () => {
+  it("logs each one once, not on every cycle", async () => {
+    const { l1, named, createTracker } = makeControlledHarness();
+    await setConfig(l1, 151n);
+    const room = makeRoomAccounts(150n, { lobby: {} }, { seats: 2 });
+    const truncated = (await encodeRoom(room.room)).subarray(0, 24);
+    l1.setAccount(room.roomAddress, truncated, { notify: false });
+    l1.setAccount(key(77), truncated, { notify: false });
+
+    const tracker = createTracker();
+    await tracker.start();
+    await tracker.runDiscoveryCycle();
+    await tracker.runDiscoveryCycle();
+    const pubkeys = named("watcher_l1_room_decode_failed").map((entry) => entry.pubkey);
+    expect(pubkeys.sort()).toEqual([room.roomAddress.toBase58(), key(77).toBase58()].sort());
+    expect(named("watcher_room_task_error")).toEqual([]);
+    await tracker.stop();
   });
 });

@@ -53,6 +53,8 @@ cd apps/services && pnpm exec vitest run --config watcher/vitest.config.ts
 
 ## Lifecycle and column sources
 
+A room is written only when one of its columns changed since the last successful write. A failed write is retried on the next snapshot or poll.
+
 ### `public.rooms`
 
 | Column | Source |
@@ -93,15 +95,22 @@ Money columns (`net_worth`, `final_cash`, `biggest_steal_value`) and `mvp_creatu
 When an expired lobby is aborted and closed on L1 (`abort_room` + `finalize_room` closes the `Room` account), the watcher transitions its `public.rooms` row to `status = 'settled'`, `winner = null`, `ended_at = <now>`, with **zero rows in `public.results`**:
 - Open-room queries on the landing page (`status=in.(lobby,running)`) exclude it immediately.
 - Leaderboard views (`leaderboard_all_time`, `leaderboard_daily`) join `public.results`, so zero result rows cause zero leaderboard pollution.
+- One missing read is not enough, because RPC nodes behind a load balancer lag. The room must be missing on both L1 and the ER in at least 3 consecutive checks over at least 30 seconds. An RPC error counts as unknown, and any sighting starts the count again.
+- Only a room last known as `lobby` can be closed this way. A room that was ever seen running or ended, on chain or in the database, is left as it is.
 - Because `settled` is monotonically terminal, a stale `lobby` write from another watcher instance cannot resurrect the closed room.
 
 ### Post-settlement `cash_out` handling
 
-Because `cash_out` empties a pedestal on L1 immediately after `finalize_room`, results prefer the last pre-cash-out ER `Settling` state (with carried creatures returned) and cross-check it against L1. If the service was down and only sees L1 after a player has already cashed out, it parses `CreatureCashedOut` from L1 logs, reads the minted Metaplex Core asset's `Attributes` plugin (`Species`, `Rarity`, `Mutation`) to recover exact bank value and MVP candidacy, and logs `net_worth_incomplete` if an asset cannot be read rather than guessing.
+Because `cash_out` empties a pedestal on L1 immediately after `finalize_room`, results use the last pre-cash-out ER `Settling` state (with carried creatures returned), but only if it has every seat and agrees with L1. Otherwise L1 wins: its cash and pedestals are used, and the cashed-out creatures are added back with the traits seen on the ER. If the service was down and only sees L1 after a player has already cashed out, it parses `CreatureCashedOut` from L1 logs, reads the minted Metaplex Core asset's `Attributes` plugin (`Species`, `Rarity`, `Mutation`) to recover exact bank value and MVP candidacy, and logs `net_worth_incomplete` if an asset cannot be read rather than guessing.
+
+### Failed reads during settlement
+
+`settled` rows are final, so a room is not settled while an RPC error hides part of its history (L1 seats, L1 signatures and transactions, Core asset traits, ER steal logs). It stays `ended` and is tried again after 2 seconds, doubling up to 30 seconds. The tenth failed attempt settles it with what is known and logs `settled_with_incomplete_history`.
 
 ## What is not available yet
 
 - **Onchain `Tag` event**: `raid.rs::tag` does not emit an Anchor event. Tags are only recorded when the watcher observes the live ER state transition; rooms settled purely from L1 after downtime record `tags = 0` and log `tags_not_available`.
+- **Steals of a long round after downtime**: the ER backfill reads the newest 100 transactions of a room. A full round has thousands, so steals that happened while the watcher was down are mostly missing.
 - **Player display names**: `display_name` is always written as `null` until a profile/name mapping exists.
 - **Post-settlement cash-out updates after `settled`**: Once a room reaches `settled`, the watcher stops tracking it and never overwrites settled rows. Tracking later `cash_out` transactions after settlement would require an additive post-settlement listener.
 - **Dedicated `aborted` room status**: The current schema constraint allows only `lobby | running | ended | settled`; aborted lobbies use `settled` with `winner = null` and no `results` rows.
