@@ -1,7 +1,7 @@
 import { Keypair } from "@solana/web3.js";
 import { createKeypairSigner, type RoomSnapshot, type SnatchersClient } from "sdk";
 import { testBeltItem, testCarried, testCreature, testSnapshot } from "sdk/testing";
-import { ARENA_CONTRACT } from "shared";
+import { ARENA_CONTRACT, DOOR_LOCK_DURATION_MS } from "shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFxBus, type GameFxEvent } from "../../fx/events";
 import { LiveRound } from "../liveRound";
@@ -189,6 +189,117 @@ describe("LiveRound", () => {
       expect(sent).not.toHaveBeenCalled();
       expect(toasts()[0]).toBe("Too far away");
     });
+  });
+
+  describe("a door lock pressed during another action", () => {
+    const { startPx } = ARENA_CONTRACT.belt;
+    const at = { x: startPx.x + 300, y: startPx.y };
+    const conveyor = [testBeltItem(testCreature(8), { position: 300 }), null, null, null, null];
+    const nextToBelt = (rest: Parameters<typeof testSnapshot>[0] = {}) =>
+      testSnapshot({ players: { 0: at }, room: { conveyor }, ...rest });
+
+    /** The first action is on its way until `land` is called. */
+    const duringAction = async () => {
+      const opened = await openRound(nextToBelt());
+      let land = () => undefined as void;
+      opened.sent.mockImplementationOnce(
+        () => new Promise((resolve) => (land = () => resolve("signature"))),
+      );
+      void opened.round.interact();
+      await flush();
+      expect(opened.sent).toHaveBeenCalledTimes(1);
+      return { ...opened, land: () => land() };
+    };
+
+    it("is sent once when that action ends", async () => {
+      const { round, sent, land, toasts } = await duringAction();
+      void round.lockDoor();
+      void round.lockDoor();
+      void round.interact();
+      void round.tag();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(sent).toHaveBeenCalledTimes(1);
+      land();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(sent).toHaveBeenCalledTimes(2);
+      expect(toasts()[0]).toBe(`Door locked for ${DOOR_LOCK_DURATION_MS / 1000} s`);
+    });
+
+    it("doesn't wait for a purchase that is still out of reach", async () => {
+      const { round, mover, sent, toasts } = await openRound(nextToBelt());
+      mover.position = { x: at.x - 120, y: at.y };
+      void round.interact();
+      await vi.advanceTimersByTimeAsync(100);
+      void round.lockDoor();
+      await vi.advanceTimersByTimeAsync(20);
+      expect(sent).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(sent).toHaveBeenCalledTimes(1);
+      expect(toasts()).toEqual([`Door locked for ${DOOR_LOCK_DURATION_MS / 1000} s`]);
+    });
+
+    it("isn't repeated by a second press while the door is being locked", async () => {
+      const { round, sent } = await openRound(nextToBelt());
+      void round.lockDoor();
+      void round.lockDoor();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(sent).toHaveBeenCalledTimes(1);
+    });
+
+    it("is dropped with a reason when it is too old, or the player can't lock", async () => {
+      const cases = [
+        { waitMs: 1_600, next: nextToBelt(), says: "Your door isn't locked. Try again" },
+        {
+          waitMs: 100,
+          next: nextToBelt({ players: { 0: { ...at, stunnedUntilSlot: testCreature(9_000).id } } }),
+          says: "You're stunned",
+        },
+        {
+          waitMs: 100,
+          next: nextToBelt({ bases: { 0: { lockReadySlot: testCreature(9_000).id } } }),
+          says: "The lock is still recharging",
+        },
+      ];
+      for (const { waitMs, next, says } of cases) {
+        const { round, sent, publish, land, toasts } = await duringAction();
+        void round.lockDoor();
+        publish({ ...next, timestampMs: Date.now() });
+        await vi.advanceTimersByTimeAsync(waitMs);
+        land();
+        await vi.advanceTimersByTimeAsync(100);
+        expect(sent).toHaveBeenCalledTimes(1);
+        expect(toasts()).toContain(says);
+      }
+    });
+
+    it("is dropped quietly when the round is over", async () => {
+      const { round, sent, publish, land, toasts } = await duringAction();
+      void round.lockDoor();
+      publish(nextToBelt({ room: { state: { ended: {} } } }));
+      land();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(sent).toHaveBeenCalledTimes(1);
+      expect(toasts().join()).not.toContain("lock");
+    });
+  });
+
+  it("stops waiting for a purchase at the bell, without a word", async () => {
+    const { startPx } = ARENA_CONTRACT.belt;
+    const conveyor = [testBeltItem(testCreature(8), { position: 300 }), null, null, null, null];
+    const players = { 0: { x: startPx.x + 300, y: startPx.y } };
+    const { round, mover, sent, events, publish, toasts } = await openRound(
+      testSnapshot({ players, room: { conveyor } }),
+    );
+    mover.position = { x: startPx.x, y: startPx.y };
+    let isDone = false;
+    void round.interact().then(() => (isDone = true));
+    await vi.advanceTimersByTimeAsync(100);
+    publish(testSnapshot({ players, room: { conveyor, state: { ended: {} } } }));
+    await vi.advanceTimersByTimeAsync(20);
+    expect(isDone).toBe(true);
+    expect(sent).not.toHaveBeenCalled();
+    expect(toasts()).toEqual([]);
+    expect(events).not.toContainEqual({ type: "actionRejected" });
   });
 
   it("ends the round itself when the crank never rings the bell", async () => {
