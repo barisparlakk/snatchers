@@ -17,8 +17,8 @@ use mpl_core::{
         TransferV1Builder, UpdatePluginV1Builder,
     },
     types::{
-        Attribute, Attributes, BurnDelegate, FreezeDelegate, PermanentTransferDelegate, Plugin,
-        PluginAuthority, PluginAuthorityPair, TransferDelegate,
+        Attribute, Attributes, BurnDelegate, FreezeDelegate, Key as CoreKey, PermanentBurnDelegate,
+        PermanentTransferDelegate, Plugin, PluginAuthority, PluginAuthorityPair, TransferDelegate,
     },
 };
 use snatchers::state::{Config, CONFIG_SEED};
@@ -619,6 +619,102 @@ fn cancel_recovers_stale_listing_when_asset_account_closed() {
         env.svm.get_balance(&seller.pubkey()).unwrap() + SIG_FEE - seller_before_cancel,
         listing_rent
     );
+}
+
+#[test]
+fn cancel_recovers_deposit_when_core_burned_the_asset() {
+    let delegate = Keypair::new();
+    let mut env = MarketEnv::with_collection_plugins(Some(vec![PluginAuthorityPair {
+        plugin: Plugin::PermanentBurnDelegate(PermanentBurnDelegate {}),
+        authority: Some(PluginAuthority::Address {
+            address: delegate.pubkey(),
+        }),
+    }]));
+    env.svm.airdrop(&delegate.pubkey(), 2 * SOL).unwrap();
+    let seller = env.funded_wallet(2 * SOL);
+    let asset = env.mint_asset(seller.pubkey(), Some(env.collection));
+
+    env.list(&seller, env.config, env.collection, asset, SOL)
+        .unwrap();
+    let listing_key = listing_pda(asset);
+    let listing_rent = env.svm.get_balance(&listing_key).unwrap();
+
+    let burn_ix = BurnV1Builder::new()
+        .asset(asset)
+        .collection(Some(env.collection))
+        .payer(delegate.pubkey())
+        .authority(Some(delegate.pubkey()))
+        .system_program(Some(system_program::ID))
+        .instruction();
+    send(&mut env.svm, &delegate, burn_ix).unwrap();
+
+    // Core keeps a burned asset's account, so ownership alone doesn't tell that it is gone.
+    let burned = env.svm.get_account(&asset).unwrap();
+    assert_eq!(burned.owner, mpl_core::ID);
+    assert_eq!(burned.data, [CoreKey::Uninitialized as u8]);
+
+    let seller_before_cancel = env.svm.get_balance(&seller.pubkey()).unwrap();
+    env.cancel(&seller, env.collection, asset).unwrap();
+    assert!(env
+        .svm
+        .get_account(&listing_key)
+        .is_none_or(|acc| acc.lamports == 0 && acc.data.is_empty()));
+    assert_eq!(
+        env.svm.get_balance(&seller.pubkey()).unwrap() + SIG_FEE - seller_before_cancel,
+        listing_rent
+    );
+}
+
+#[test]
+fn cancel_keeps_the_listing_when_the_asset_cannot_be_decoded() {
+    let mut env = MarketEnv::new();
+    let seller = env.funded_wallet(2 * SOL);
+    let asset = env.mint_asset(seller.pubkey(), Some(env.collection));
+
+    env.list(&seller, env.config, env.collection, asset, SOL)
+        .unwrap();
+    let listing_key = listing_pda(asset);
+    let listing_before = env.svm.get_account(&listing_key).unwrap();
+    let escrowed = env.svm.get_account(&asset).unwrap();
+
+    let with_key = |key: u8| {
+        let mut data = escrowed.data.clone();
+        data[0] = key;
+        data
+    };
+    let unreadable = [
+        ("a key this build doesn't know", with_key(u8::MAX)),
+        (
+            "another kind of asset",
+            with_key(CoreKey::HashedAssetV1 as u8),
+        ),
+        ("cleared key, data still there", with_key(0)),
+        ("cut off after the key", vec![CoreKey::AssetV1 as u8]),
+        ("no data", Vec::new()),
+    ];
+    for (case, data) in unreadable {
+        let account = Account {
+            data,
+            ..escrowed.clone()
+        };
+        env.svm.set_account(asset, account.clone()).unwrap();
+        env.svm.expire_blockhash();
+
+        let res = env.cancel(&seller, env.collection, asset);
+        assert_market_error(res, MarketError::InvalidAsset);
+        assert_eq!(
+            env.svm.get_account(&listing_key).unwrap(),
+            listing_before,
+            "{case}"
+        );
+        assert_eq!(env.svm.get_account(&asset).unwrap(), account, "{case}");
+    }
+
+    // The seller gets the asset back once the program can read it again.
+    env.svm.set_account(asset, escrowed).unwrap();
+    env.svm.expire_blockhash();
+    env.cancel(&seller, env.collection, asset).unwrap();
+    assert_eq!(env.read_asset(asset).owner, seller.pubkey());
 }
 
 #[test]
