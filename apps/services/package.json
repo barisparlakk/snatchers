@@ -8,13 +8,14 @@
     "./metadata/*": "./metadata/*.ts"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && tsc -p faucet/tsconfig.json && tsc -p watcher/tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p faucet/tsconfig.typecheck.json --noEmit && tsc -p metadata/tsconfig.typecheck.json --noEmit && tsc -p watcher/tsconfig.typecheck.json --noEmit",
+    "build": "tsc -p tsconfig.json && tsc -p faucet/tsconfig.json && tsc -p watcher/tsconfig.json && tsc -p hosted/tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p faucet/tsconfig.typecheck.json --noEmit && tsc -p metadata/tsconfig.typecheck.json --noEmit && tsc -p watcher/tsconfig.typecheck.json --noEmit && tsc -p hosted/tsconfig.typecheck.json --noEmit",
     "start": "node dist/index.js",
     "start:faucet": "node dist/faucet/server.js",
     "start:watcher": "node dist/watcher/server.js",
+    "start:hosted": "node dist/hosted/server.js",
     "metadata:build": "node metadata/cli.ts",
-    "test": "vitest run --config faucet/vitest.config.ts && vitest run --config metadata/vitest.config.ts && vitest run --config watcher/vitest.config.ts"
+    "test": "vitest run --config faucet/vitest.config.ts && vitest run --config metadata/vitest.config.ts && vitest run --config watcher/vitest.config.ts && vitest run --config hosted/vitest.config.ts"
   },
   "dependencies": {
     "@solana/web3.js": "^3.2.1",

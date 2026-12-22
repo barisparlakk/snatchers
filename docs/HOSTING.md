@@ -1,11 +1,14 @@
 # Hosting Snatchers on devnet
 
-Two things need a host: the web app and the faucet. The game itself runs on Solana and the MagicBlock
-rollup, and a guest's own page plays the bots, so a round needs no game server.
+Two things need a host: the web app, and one process with the faucet and the room watcher. The game
+itself runs on Solana and the MagicBlock rollup, and a guest's own page plays the bots, so a round
+needs no game server.
 
-## 1. Faucet
+## 1. Faucet and room watcher
 
-A guest starts with an empty wallet, so nobody can play without the faucet.
+A guest starts with an empty wallet, so nobody can play without the faucet. The watcher saves finished
+rounds to Supabase, which the leaderboard reads. Both run in one process on one port, because free
+hosting usually covers a single always-on service.
 
 1. Create a Supabase project and run `apps/services/supabase/migrations/` in order.
 2. Create a treasury keypair just for the faucet and send it devnet SOL. One guest costs 0.05 SOL.
@@ -15,12 +18,13 @@ A guest starts with an empty wallet, so nobody can play without the faucet.
    ```bash
    pnpm install --frozen-lockfile
    pnpm --filter "services^..." build && pnpm --filter services build
-   pnpm --filter services start:faucet
+   pnpm --filter services start:hosted
    ```
 
 | Variable | Value |
 |---|---|
-| `SOLANA_RPC_URL` | A devnet RPC |
+| `PORT` | Set by most hosts, Render included. Without it `FAUCET_PORT` applies, default 4001 |
+| `SOLANA_RPC_URL` | Your own devnet RPC. **Not `https://api.devnet.solana.com`**: it answers 429 to normal use, and then neither the faucet nor the watcher works reliably |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | From the Supabase project |
 | `TREASURY_KEYPAIR` | The treasury key as a JSON array. Secret |
 | `FAUCET_IP_HASH_SALT` | Any long random string. Secret |
@@ -28,8 +32,21 @@ A guest starts with an empty wallet, so nobody can play without the faucet.
 | `FAUCET_CLIENT_IP_SOURCE` | `fly-client-ip` on Fly.io, `xff:1` behind one proxy. With the default every guest shares one limit |
 | `FAUCET_IP_LIMIT` | Default 5 per hour. Raise it if a whole room plays from one network |
 
-`GET /health` answers `"ok": true` when it can pay. All options are in the
-[faucet README](../apps/services/faucet/README.md).
+The watcher needs no variables of its own. If the RPC has a separate WebSocket address, set
+`SOLANA_WS_URL` too.
+
+| Path | Answers |
+|---|---|
+| `GET /health` | The faucet: `"ok": true` when it can pay. Use this one as the host's health check and for a keep-awake cron job |
+| `GET /watcher/healthz` | The watcher: 200 when it follows the chain and saves, 503 when it does not |
+
+Do not use `/watcher/healthz` as the host's health check: the host would restart a working faucet. If
+the watcher cannot start, the faucet keeps running, the log shows `hosted_watcher_start_failed` with the
+reason, and the start is tried again after 5 seconds, then with growing delays up to 5 minutes.
+
+`start:faucet` and `start:watcher` still run each one alone. Run only one watcher per database. All
+options are in the [faucet README](../apps/services/faucet/README.md) and the
+[watcher README](../apps/services/watcher/README.md).
 
 ## 2. Web app
 
