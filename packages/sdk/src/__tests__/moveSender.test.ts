@@ -133,6 +133,39 @@ describe("MoveSender", () => {
     expect(sends).toBe(total);
   });
 
+  it("sends a new step at the next interval while it waits for a confirmation", async () => {
+    const { sender, sent, start } = makeSender();
+    sender.confirm(start.x, start.y);
+    sender.push(start.x + 10, start.y);
+    // The queue is empty now, so the sender waits to see if this step stalls.
+    await vi.advanceTimersByTimeAsync(50);
+    sender.push(start.x + 20, start.y);
+    await vi.advanceTimersByTimeAsync(100);
+    sender.push(start.x + 30, start.y);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(sent.map((move) => [move.x - start.x, move.at - 1_000])).toEqual([
+      [10, 0],
+      [20, 100],
+      [30, 200],
+    ]);
+  });
+
+  it("still repeats a lost step when the player keeps walking", async () => {
+    const onRewind = vi.fn();
+    const { sender, sent, start } = makeSender({ onRewind });
+    sender.confirm(start.x, start.y);
+    // Nothing is confirmed, while a new position comes in on every frame.
+    for (let frame = 1; frame <= 40; frame++) {
+      sender.push(start.x + frame, start.y);
+      await vi.advanceTimersByTimeAsync(1000 / 60);
+    }
+    expect(onRewind).toHaveBeenCalledTimes(1);
+    expect(onRewind).toHaveBeenCalledWith(start);
+    for (let i = 1; i < sent.length; i++) {
+      expect(sent[i]!.at - sent[i - 1]!.at).toBeGreaterThanOrEqual(100);
+    }
+  });
+
   it("continues from the confirmed position after a reset and stops for good", async () => {
     const { sender, sent, start } = makeSender();
     sender.push(start.x + 20, start.y);
