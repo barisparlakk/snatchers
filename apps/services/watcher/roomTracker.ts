@@ -59,6 +59,14 @@ export const DEFAULT_MAX_SETTLEMENT_ATTEMPTS = 10;
 export const DEFAULT_SETTLEMENT_RETRY_BASE_MS = 2_000;
 const MAX_SETTLEMENT_RETRY_BACKOFF_MS = 30_000;
 const JOIN_LOOKUP_RETRY_MS = 30_000;
+/** After this many failed lookups a room may be parked with seats that are still unknown. */
+const MAX_JOIN_LOOKUPS_BEFORE_PARKING = 5;
+/** A room without any change for this long is parked. */
+export const DEFAULT_PARK_IDLE_MS = 30 * 60_000;
+/** A round that is still not settled this long after its end slot is parked. */
+export const DEFAULT_PARK_OVERDUE_MS = 10 * 60_000;
+/** How often a parked room, or a room id without an account, is looked at. */
+export const DEFAULT_PARKED_CHECK_MS = 10 * 60_000;
 
 export interface RoomTrackerOptions {
   readonly connections: ConnectionManager;
@@ -75,6 +83,9 @@ export interface RoomTrackerOptions {
   readonly abortMinElapsedMs?: number;
   readonly maxSettlementAttempts?: number;
   readonly settlementRetryBaseMs?: number;
+  readonly parkIdleMs?: number;
+  readonly parkOverdueMs?: number;
+  readonly parkedCheckMs?: number;
   readonly now?: () => number;
   /** Disable background timers (useful in deterministic unit tests). */
   readonly enableTimers?: boolean;
@@ -129,7 +140,18 @@ interface TrackedRoom {
   /** Fee payer of each seat's `join_room` transaction by seat authority. It never changes. */
   readonly joinPayers: Map<string, string>;
   joinLookupRunning: boolean;
+  failedJoinLookups: number;
   nextJoinLookupAtMs: number;
+
+  /** A parked room has no ER subscription and is checked rarely until it changes. */
+  parked: boolean;
+  /** L1 has the final state, so only reads and database writes are left. Never parked. */
+  endedOnL1: boolean;
+  lastChangeAtMs: number;
+  /** Last lifecycle state seen on each layer. The two can differ while a room moves between them. */
+  readonly lifecycleKeys: { l1: string | null; er: string | null };
+  /** The last database write did not go through. */
+  saveFailed: boolean;
 
   // Event & state-derived stats
   readonly creatureRegistry: Map<bigint, CreatureRec>;
@@ -193,6 +215,18 @@ function resultsWriteFingerprint(results: readonly PlayerResultWriteInput[]): st
   );
 }
 
+/** Changes when a room moves through its lifecycle, but not when somebody just plays in it. */
+function getLifecycleKey(room: RoomAccount): string {
+  return [
+    getRoomStateName(room.state),
+    room.delegationComplete,
+    room.delegatedPlayers,
+    room.delegatedBases,
+    room.startSlot.toString(10),
+    ...room.players.map((player) => player.toBase58()),
+  ].join(":");
+}
+
 /** Seats that the program itself marks as bots. */
 function getOnchainBotSeats(snapshot: RoomSnapshot): Set<number> {
   const seats = new Set<number>();
@@ -247,6 +281,9 @@ export class RoomTracker {
   private readonly abortMinElapsedMs: number;
   private readonly maxSettlementAttempts: number;
   private readonly settlementRetryBaseMs: number;
+  private readonly parkIdleMs: number;
+  private readonly parkOverdueMs: number;
+  private readonly parkedCheckMs: number;
   private readonly now: () => number;
   private readonly enableTimers: boolean;
 
@@ -254,6 +291,9 @@ export class RoomTracker {
   private readonly settledRoomIds = new Set<bigint>();
   private readonly openDbRooms = new Map<bigint, StoredRoomRecord>();
   private readonly loggedDecodeFailures = new Set<string>();
+  /** When each open room was last looked at, and in which order. */
+  private readonly visits = new Map<bigint, { order: number; atMs: number }>();
+  private visitCount = 0;
   private readonly roomQueues = new Map<bigint, Promise<void>>();
   private readonly inFlight = new Set<Promise<void>>();
 
@@ -262,10 +302,10 @@ export class RoomTracker {
   private settleTimer: ReturnType<typeof setInterval> | null = null;
   private resyncTimer: ReturnType<typeof setInterval> | null = null;
   private knownNextRoomId = 0n;
-  private scanCursor: bigint | null = null;
   private started = false;
   private stopping = false;
   private discoveryInProgress = false;
+  private settlePollInProgress = false;
 
   constructor(options: RoomTrackerOptions) {
     this.connections = options.connections;
@@ -282,6 +322,9 @@ export class RoomTracker {
     this.abortMinElapsedMs = options.abortMinElapsedMs ?? DEFAULT_ABORT_MIN_ELAPSED_MS;
     this.maxSettlementAttempts = options.maxSettlementAttempts ?? DEFAULT_MAX_SETTLEMENT_ATTEMPTS;
     this.settlementRetryBaseMs = options.settlementRetryBaseMs ?? DEFAULT_SETTLEMENT_RETRY_BASE_MS;
+    this.parkIdleMs = options.parkIdleMs ?? DEFAULT_PARK_IDLE_MS;
+    this.parkOverdueMs = options.parkOverdueMs ?? DEFAULT_PARK_OVERDUE_MS;
+    this.parkedCheckMs = options.parkedCheckMs ?? DEFAULT_PARKED_CHECK_MS;
     this.now = options.now ?? (() => Date.now());
     this.enableTimers = options.enableTimers ?? true;
   }
@@ -408,111 +451,52 @@ export class RoomTracker {
       this.metrics?.recordChainRead();
       this.metrics?.setL1ConnectionState("connected");
 
-      const seenOnL1 = new Set<bigint>();
-      const decodedL1: Array<{
-        roomId: bigint;
-        roomAddress: SdkPublicKey;
-        room: RoomAccount;
-      }> = [];
-
+      const l1ById = new Map<bigint, { roomAddress: SdkPublicKey; room: RoomAccount }>();
+      const changedIds = new Set<bigint>();
       for (const entry of l1Rooms) {
         try {
           const room = decodeRoom(entry.account.data);
           const roomId = bnToBigInt(room.id);
-          seenOnL1.add(roomId);
-          if (!this.settledRoomIds.has(roomId)) {
-            decodedL1.push({ roomId, roomAddress: entry.pubkey, room });
-          }
+          if (this.settledRoomIds.has(roomId)) continue;
+          l1ById.set(roomId, { roomAddress: entry.pubkey, room });
+          const tracked = this.trackedRooms.get(roomId);
+          if (tracked && tracked.lifecycleKeys.l1 !== getLifecycleKey(room)) changedIds.add(roomId);
         } catch (err) {
           this.logDecodeFailureOnce("watcher_l1_room_decode_failed", entry.pubkey, err);
         }
       }
 
-      let budget = this.maxRoomsPerCycle;
+      const config = await this.connections
+        .withL1Fallback((conn) =>
+          fetchConfig(conn, {
+            commitment: this.connections.commitment,
+            programId: this.programId,
+          }),
+        )
+        .catch(() => null);
+      if (config) this.knownNextRoomId = bnToBigInt(config.nextRoomId);
 
-      // Process non-settled rooms discovered directly on L1 (bounded per cycle).
-      for (const item of decodedL1) {
-        if (budget <= 0 || this.stopping) break;
-        budget--;
-        await this.enqueueRoomWork(item.roomId, () =>
-          this.handleL1RoomUpdate(item.roomId, item.roomAddress, item.room),
+      // Every id counts, so a room created and delegated while the watcher was down is found too.
+      const openIds = new Set<bigint>([
+        ...l1ById.keys(),
+        ...this.openDbRooms.keys(),
+        ...this.trackedRooms.keys(),
+      ]);
+      for (let id = 0n; id < this.knownNextRoomId; id++) openIds.add(id);
+
+      const selected = this.selectRooms(openIds, changedIds);
+      // Rooms that are not on L1 come first: they can be live on the ER, and attaching to them is
+      // quick, while settling an L1 room takes many reads.
+      const notOnL1 = selected.filter((id) => !l1ById.has(id));
+      if (notOnL1.length > 0) await this.reconcileDelegatedOrClosedRooms(notOnL1);
+
+      for (const roomId of selected) {
+        const listed = l1ById.get(roomId);
+        if (this.stopping) break;
+        if (!listed) continue;
+        await this.enqueueRoomWork(roomId, () =>
+          this.handleL1RoomUpdate(roomId, listed.roomAddress, listed.room),
         );
-      }
-
-      // Reconcile known open DB / tracked rooms that are currently delegated or closed on L1.
-      const missingOpenIds = new Set<bigint>();
-      for (const id of this.openDbRooms.keys()) {
-        if (!this.settledRoomIds.has(id) && !seenOnL1.has(id)) {
-          missingOpenIds.add(id);
-        }
-      }
-      for (const id of this.trackedRooms.keys()) {
-        if (!this.settledRoomIds.has(id) && !seenOnL1.has(id)) {
-          missingOpenIds.add(id);
-        }
-      }
-
-      // Also scan unseen room IDs from `Config.nextRoomId` (bounded by remaining budget)
-      // so rooms created AND delegated while the watcher was offline are still discovered.
-      if (budget > 0 && !this.stopping) {
-        const config = await this.connections
-          .withL1Fallback((conn) =>
-            fetchConfig(conn, {
-              commitment: this.connections.commitment,
-              programId: this.programId,
-            }),
-          )
-          .catch(() => null);
-
-        if (config) {
-          const nextRoomId = bnToBigInt(config.nextRoomId);
-          // Always prioritize newly created room IDs (newest-first) before continuing older backfill.
-          if (nextRoomId > this.knownNextRoomId) {
-            for (
-              let id = nextRoomId - 1n;
-              id >= this.knownNextRoomId && missingOpenIds.size < budget;
-              id--
-            ) {
-              if (!this.settledRoomIds.has(id) && !seenOnL1.has(id)) {
-                missingOpenIds.add(id);
-              }
-              if (id === 0n) break;
-            }
-            if (this.scanCursor === null || this.scanCursor >= nextRoomId) {
-              this.scanCursor = nextRoomId > 0n ? nextRoomId - 1n : 0n;
-            }
-            this.knownNextRoomId = nextRoomId;
-          }
-
-          if (nextRoomId > 0n && missingOpenIds.size < budget) {
-            if (this.scanCursor === null || this.scanCursor < 0n) {
-              this.scanCursor = nextRoomId - 1n;
-            }
-            let checked = 0;
-            const scanLimit = Math.min(budget - missingOpenIds.size, this.maxRoomsPerCycle);
-            while (checked < scanLimit && this.scanCursor >= 0n) {
-              const candidate: bigint = this.scanCursor;
-              this.scanCursor = candidate > 0n ? candidate - 1n : -1n;
-              if (
-                this.settledRoomIds.has(candidate) ||
-                seenOnL1.has(candidate) ||
-                missingOpenIds.has(candidate)
-              ) {
-                continue;
-              }
-              missingOpenIds.add(candidate);
-              checked++;
-            }
-            if (this.scanCursor < 0n) {
-              this.scanCursor = nextRoomId - 1n;
-            }
-          }
-        }
-      }
-
-      const toInspect = [...missingOpenIds].slice(0, Math.max(0, budget));
-      if (toInspect.length > 0 && !this.stopping) {
-        await this.reconcileDelegatedOrClosedRooms(toInspect);
       }
     } catch (err) {
       this.metrics?.setL1ConnectionState("disconnected");
@@ -526,24 +510,69 @@ export class RoomTracker {
     }
   }
 
-  /** Exposed for tests: checks L1 settlement status for rooms in `ended` / `settling` or delegated. */
-  async pollPendingSettlements(): Promise<void> {
-    if (this.stopping) return;
-    const candidates: bigint[] = [];
-    for (const [id, tracked] of this.trackedRooms) {
+  /**
+   * Picks the rooms for one cycle. Three fifths go to rooms never looked at or changed, one fifth to
+   * live rooms, both newest first, and one fifth to the rooms that have waited longest. Unused
+   * places are filled in the same order, so no group can starve another. Parked rooms and ids
+   * without an account take part only once per `parkedCheckMs`, unless they changed.
+   */
+  private selectRooms(
+    ids: Iterable<bigint>,
+    changedIds: ReadonlySet<bigint> = new Set(),
+  ): bigint[] {
+    const nowMs = this.now();
+    const fresh: bigint[] = [];
+    const live: bigint[] = [];
+    const waiting: bigint[] = [];
+    for (const id of ids) {
       if (this.settledRoomIds.has(id)) continue;
-      if (
-        tracked.lastDbStatus === "ended" ||
-        tracked.bellSnapshot !== null ||
-        tracked.lastDbStatus === "lobby" ||
-        tracked.lastDbStatus === "running"
-      ) {
-        candidates.push(id);
+      const visit = this.visits.get(id);
+      const tracked = this.trackedRooms.get(id);
+      if (!visit || changedIds.has(id)) {
+        fresh.push(id);
+        continue;
       }
-      if (candidates.length >= this.maxRoomsPerCycle) break;
+      const isLive = tracked !== undefined && !tracked.parked;
+      if (isLive) live.push(id);
+      if (isLive || nowMs - visit.atMs >= this.parkedCheckMs) waiting.push(id);
     }
-    if (candidates.length > 0) {
-      await this.reconcileDelegatedOrClosedRooms(candidates);
+
+    const newestFirst = (a: bigint, b: bigint) => (a > b ? -1 : a < b ? 1 : 0);
+    fresh.sort(newestFirst);
+    live.sort(newestFirst);
+    waiting.sort((a, b) => this.visits.get(a)!.order - this.visits.get(b)!.order);
+
+    const limit = this.maxRoomsPerCycle;
+    const selected = new Set<bigint>();
+    const take = (queue: readonly bigint[], count: number) => {
+      let places = Math.min(count, limit - selected.size);
+      for (const id of queue) {
+        if (places <= 0) return;
+        if (selected.has(id)) continue;
+        selected.add(id);
+        places--;
+      }
+    };
+    take(fresh, Math.ceil((limit * 3) / 5));
+    take(live, Math.ceil(limit / 5));
+    take(waiting, Math.ceil(limit / 5));
+    for (const queue of [fresh, live, waiting]) take(queue, limit);
+
+    for (const id of selected) this.visits.set(id, { order: this.visitCount++, atMs: nowMs });
+    return [...selected];
+  }
+
+  /** Exposed for tests: checks tracked rooms on L1 for settlement, delegation or closure. */
+  async pollPendingSettlements(): Promise<void> {
+    if (this.stopping || this.settlePollInProgress) return;
+    this.settlePollInProgress = true;
+    try {
+      const candidates = this.selectRooms(this.trackedRooms.keys());
+      if (candidates.length > 0) await this.reconcileDelegatedOrClosedRooms(candidates);
+    } catch (err) {
+      this.logger.warn({ event: "watcher_settle_poll_failed", error: formatError(err) });
+    } finally {
+      this.settlePollInProgress = false;
     }
   }
 
@@ -666,15 +695,20 @@ export class RoomTracker {
       const erRoom = erInfo
         ? this.tryDecodeRoom("watcher_er_room_decode_failed", roomAddress, erInfo.data)
         : null;
-      const tracked = this.ensureTrackedRoom(roomId, roomAddress, erRoom);
+      const tracked = this.ensureTrackedRoom(roomId, roomAddress);
       this.resetAbsentState(tracked);
-      this.ensureErTracking(tracked);
+      if (erRoom) this.noteRoomSighting(tracked, erRoom, "er");
+      await this.parkIfStale(tracked);
+      if (!tracked.parked) this.ensureErTracking(tracked);
+      else this.retryJoinLookup(tracked);
       return;
     }
 
     // Both layers answered that the account does not exist.
     if (this.openDbRooms.has(roomId) || this.trackedRooms.has(roomId)) {
-      await this.recordAbsentRoom(this.ensureTrackedRoom(roomId, roomAddress, null));
+      const tracked = this.ensureTrackedRoom(roomId, roomAddress);
+      await this.recordAbsentRoom(tracked);
+      await this.parkIfStale(tracked);
     }
   }
 
@@ -687,6 +721,8 @@ export class RoomTracker {
     if (!this.canTreatAsAbortedLobby(tracked)) return;
     const nowMs = this.now();
     tracked.absentCount += 1;
+    // A parked lobby that disappears needs quick checks again to be closed.
+    if (tracked.absentCount === 1) this.noteChange(tracked);
     tracked.firstAbsentAtMs ??= nowMs;
     if (
       tracked.absentCount >= this.abortMinObservations &&
@@ -722,7 +758,8 @@ export class RoomTracker {
     if (this.stopping || this.settledRoomIds.has(roomId)) return;
 
     const stateName = getRoomStateName(room.state);
-    const tracked = this.ensureTrackedRoom(roomId, roomAddress, room);
+    const tracked = this.ensureTrackedRoom(roomId, roomAddress);
+    this.noteRoomSighting(tracked, room, "l1");
 
     if (stateName === "ended" || stateName === "settled") {
       await this.finalizeRoomOnL1(tracked);
@@ -745,6 +782,7 @@ export class RoomTracker {
         }
         this.startJoinLookup(tracked, l1Snap.room, getOnchainBotSeats(l1Snap));
         await this.persistEndedSnapshot(tracked, tracked.bellSnapshot);
+        await this.parkIfStale(tracked);
       }
       return;
     }
@@ -759,13 +797,14 @@ export class RoomTracker {
       }
       await this.persistRoomOnly(tracked, "lobby", null);
 
-      if (room.delegationComplete) {
+      await this.parkIfStale(tracked);
+      if (room.delegationComplete && !tracked.parked) {
         this.ensureErTracking(tracked);
       }
       return;
     }
 
-    if (stateName === "running") {
+    if (stateName === "running" && !tracked.parked) {
       this.ensureErTracking(tracked);
     }
   }
@@ -888,7 +927,10 @@ export class RoomTracker {
     void this.trackWork(
       this.lookUpJoinPayers(tracked, room, onchainBotSeats).then((complete) => {
         tracked.joinLookupRunning = false;
-        if (!complete) tracked.nextJoinLookupAtMs = this.now() + JOIN_LOOKUP_RETRY_MS;
+        if (!complete) {
+          tracked.failedJoinLookups += 1;
+          tracked.nextJoinLookupAtMs = this.now() + JOIN_LOOKUP_RETRY_MS;
+        }
         return this.enqueueRoomWork(tracked.roomId, () => this.saveAfterJoinLookup(tracked));
       }),
     );
@@ -905,6 +947,7 @@ export class RoomTracker {
         await this.persistRoomOnly(tracked, state, null);
       }
     }
+    await this.parkIfStale(tracked);
   }
 
   private updateSeatCounts(tracked: TrackedRoom, snapshot: RoomSnapshot): void {
@@ -917,16 +960,9 @@ export class RoomTracker {
     }
   }
 
-  private ensureTrackedRoom(
-    roomId: bigint,
-    roomAddress: SdkPublicKey,
-    room: RoomAccount | null,
-  ): TrackedRoom {
+  private ensureTrackedRoom(roomId: bigint, roomAddress: SdkPublicKey): TrackedRoom {
     const existing = this.trackedRooms.get(roomId);
-    if (existing) {
-      if (room) this.noteRoomSighting(existing, room);
-      return existing;
-    }
+    if (existing) return existing;
 
     const fromDb = this.openDbRooms.get(roomId);
     const initialSavedRoomFp = fromDb
@@ -952,7 +988,7 @@ export class RoomTracker {
       startedAt: fromDb?.startedAt ?? null,
       endedAt: fromDb?.endedAt ?? null,
       lastDbStatus: fromDb?.status ?? "lobby",
-      maxPlayers: room?.maxPlayers ?? fromDb?.maxPlayers ?? 6,
+      maxPlayers: fromDb?.maxPlayers ?? 6,
       humans: fromDb?.humans ?? 0,
       bots: fromDb?.bots ?? 0,
       startSlot: fromDb?.startSlot ?? null,
@@ -978,7 +1014,13 @@ export class RoomTracker {
       nextSettlementAttemptAtMs: 0,
       joinPayers: new Map(),
       joinLookupRunning: false,
+      failedJoinLookups: 0,
       nextJoinLookupAtMs: 0,
+      parked: false,
+      endedOnL1: false,
+      lastChangeAtMs: this.now(),
+      lifecycleKeys: { l1: null, er: null },
+      saveFailed: false,
       creatureRegistry: new Map(),
       seenStealKeys: new Set(),
       stealRecords: [],
@@ -994,20 +1036,77 @@ export class RoomTracker {
       cashOutEvents: new Map(),
       recoveredTraits: new Map(),
     };
-    if (room) this.noteRoomSighting(tracked, room);
     this.trackedRooms.set(roomId, tracked);
     this.syncMetrics();
     return tracked;
   }
 
-  private noteRoomSighting(tracked: TrackedRoom, room: RoomAccount): void {
+  private noteRoomSighting(tracked: TrackedRoom, room: RoomAccount, layer: "l1" | "er"): void {
     this.resetAbsentState(tracked);
+    const key = getLifecycleKey(room);
+    if (tracked.lifecycleKeys[layer] !== key) {
+      tracked.lifecycleKeys[layer] = key;
+      this.noteChange(tracked);
+    }
     tracked.maxPlayers = room.maxPlayers;
     if (getRoomStateName(room.state) === "lobby") {
       tracked.sawLobby = true;
     } else {
       tracked.everAdvancedPastLobby = true;
     }
+  }
+
+  private noteChange(tracked: TrackedRoom): void {
+    tracked.lastChangeAtMs = this.now();
+    if (!tracked.parked) return;
+    tracked.parked = false;
+    this.logger.info({ event: "watcher_room_unparked", roomId: tracked.roomId.toString(10) });
+  }
+
+  /**
+   * Stops following a room that was left behind: nothing changed for `parkIdleMs`, or its round is
+   * `parkOverdueMs` past the end slot. Its saved status stays as it is, however old the room gets.
+   */
+  private async parkIfStale(tracked: TrackedRoom): Promise<void> {
+    if (this.stopping || tracked.parked || this.settledRoomIds.has(tracked.roomId)) return;
+    const idleMs = this.now() - tracked.lastChangeAtMs;
+    const reason =
+      idleMs >= this.parkIdleMs ? "no_change" : this.isRoundOverdue(tracked) ? "overdue" : null;
+    if (reason === null) return;
+
+    // Finish what still has to be saved first.
+    if (tracked.endedOnL1 || tracked.saveFailed || tracked.joinLookupRunning) return;
+    const snapshot = tracked.lastErSnapshot;
+    if (
+      snapshot?.room &&
+      tracked.failedJoinLookups < MAX_JOIN_LOOKUPS_BEFORE_PARKING &&
+      this.getSeatsWithoutPayer(tracked, snapshot.room, getOnchainBotSeats(snapshot)).length > 0
+    ) {
+      return;
+    }
+
+    tracked.parked = true;
+    await this.detachErTracking(tracked);
+    this.logger.info({
+      event: "watcher_room_parked",
+      roomId: tracked.roomId.toString(10),
+      status: tracked.lastDbStatus,
+      reason,
+    });
+  }
+
+  private isRoundOverdue(tracked: TrackedRoom): boolean {
+    const snapshot = tracked.lastErSnapshot;
+    if (!snapshot?.room) return false;
+    const state = getRoomStateName(snapshot.room.state);
+    if (state !== "running" && state !== "settling") return false;
+    const overdueSlots = Number(BigInt(snapshot.slot) - bnToBigInt(snapshot.room.endSlot));
+    return overdueSlots * snapshot.room.msPerSlot > this.parkOverdueMs;
+  }
+
+  private retryJoinLookup(tracked: TrackedRoom): void {
+    const snapshot = tracked.lastErSnapshot;
+    if (snapshot?.room) this.startJoinLookup(tracked, snapshot.room, getOnchainBotSeats(snapshot));
   }
 
   private resetAbsentState(tracked: TrackedRoom): void {
@@ -1244,7 +1343,11 @@ export class RoomTracker {
       return;
     }
 
-    this.noteRoomSighting(tracked, snapshot.room);
+    this.noteRoomSighting(tracked, snapshot.room, "er");
+    // Somebody is playing. Re-reads of the same accounts are no sign of life.
+    if (snapshot.updatedKind !== "initial" && snapshot.updatedKind !== "resync") {
+      tracked.lastChangeAtMs = this.now();
+    }
     const nextStateName = getRoomStateName(snapshot.room.state);
     const nextDbStatus = mapOnchainStateToDbStatus(nextStateName);
 
@@ -1279,6 +1382,7 @@ export class RoomTracker {
 
     if (nextStateName === "lobby") {
       await this.persistRoomOnly(tracked, "lobby", null);
+      await this.parkIfStale(tracked);
       return;
     }
 
@@ -1287,6 +1391,7 @@ export class RoomTracker {
         tracked.startedAt = new Date(this.now()).toISOString();
       }
       await this.persistRoomOnly(tracked, "running", null);
+      await this.parkIfStale(tracked);
       return;
     }
 
@@ -1303,6 +1408,7 @@ export class RoomTracker {
       }
       await this.backfillErLogs(tracked);
       await this.persistEndedSnapshot(tracked, tracked.bellSnapshot);
+      await this.parkIfStale(tracked);
       return;
     }
 
@@ -1447,7 +1553,8 @@ export class RoomTracker {
     endedFingerprint: string | null,
   ): void {
     if (res.status !== "lobby") tracked.everAdvancedPastLobby = true;
-    if (!res.applied && res.reason !== "status_regression") return;
+    tracked.saveFailed = !res.applied && res.reason !== "status_regression";
+    if (tracked.saveFailed) return;
     tracked.lastSavedRoomFingerprint = roomFingerprint;
     if (endedFingerprint !== null) tracked.lastSavedEndedFingerprint = endedFingerprint;
     if (res.applied) tracked.lastDbStatus = res.status;
@@ -1487,6 +1594,7 @@ export class RoomTracker {
         this.noteRoomWrite(tracked, res, fp, null);
       }
     } catch (err) {
+      tracked.saveFailed = true;
       this.metrics?.recordDbWriteError();
       this.logger.error({
         event: "watcher_room_write_failed",
@@ -1551,6 +1659,7 @@ export class RoomTracker {
         this.noteRoomWrite(tracked, res, roomFp, endedFp);
       }
     } catch (err) {
+      tracked.saveFailed = true;
       this.metrics?.recordDbWriteError();
       this.logger.error({
         event: "watcher_ended_results_write_failed",
@@ -1595,7 +1704,8 @@ export class RoomTracker {
       return;
     }
 
-    this.noteRoomSighting(tracked, l1Snap.room);
+    tracked.endedOnL1 = true;
+    this.noteRoomSighting(tracked, l1Snap.room, "l1");
     this.registerCreaturesFromSnapshot(tracked, l1Snap);
 
     // Recovers steals if the watcher missed (part of) the live round and the ER still has the logs.
@@ -2055,6 +2165,7 @@ export class RoomTracker {
     this.settledRoomIds.add(tracked.roomId);
     this.openDbRooms.delete(tracked.roomId);
     this.trackedRooms.delete(tracked.roomId);
+    this.visits.delete(tracked.roomId);
     await this.detachErTracking(tracked);
     this.syncMetrics();
   }

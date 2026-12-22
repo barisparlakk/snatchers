@@ -124,6 +124,11 @@ class FakeSolanaConnection {
   readonly _rpcWebSocket = new EventEmitter();
   slot = 100;
 
+  constructor() {
+    // Every followed room listens to the shared socket.
+    this._rpcWebSocket.setMaxListeners(0);
+  }
+
   private readonly accounts = new Map<string, StoredAccount>();
   private readonly txs: StoredTx[] = [];
   private nextListenerId = 1;
@@ -2093,4 +2098,173 @@ describe("RoomTracker bots seated by a guest's page", () => {
       await tracker.stop();
     },
   );
+});
+
+describe("RoomTracker room limit", () => {
+  const MINUTE = 60_000;
+
+  /** A delegated room on the ER whose round ended at `endSlot`. The ER is at slot 100_000. */
+  async function seedDelegated(
+    { l1, er }: Pick<ReturnType<typeof makeHarness>, "l1" | "er">,
+    roomId: bigint,
+    endSlot: number,
+    state: RoomAccount["state"] = { running: {} },
+  ) {
+    const bundle = makeRoomAccounts(roomId, state, {
+      seats: 2,
+      delegationComplete: true,
+      startSlot: 100,
+      endSlot,
+    });
+    await seedAccounts(l1, bundle, { owner: DELEGATION_PROGRAM_ID, notify: false });
+    await seedAccounts(er, bundle, { notify: false });
+    er.slot = 100_000;
+    return bundle;
+  }
+
+  it("follows a new room at once beside 40 abandoned ones and still visits them all", async () => {
+    const harness = makeControlledHarness();
+    const { l1, er, store, clock, named, createTracker } = harness;
+    for (let id = 0n; id < 40n; id++) {
+      await seedDelegated(harness, id, 6_100);
+      store.rooms.set(id.toString(10), storedRoom(id, "running"));
+    }
+    await seedDelegated(harness, 40n, 130_000);
+    await setConfig(l1, 41n);
+
+    const read = vi.spyOn(er, "getAccountInfo");
+    const visited = () =>
+      new Set(read.mock.calls.map(([address]) => address.toBase58())).size;
+    const tracker = createTracker();
+    await tracker.start();
+    await flushMicrotasks();
+    expect(store.rooms.get("40")?.status).toBe("running");
+    expect(visited()).toBe(25);
+
+    await tracker.runDiscoveryCycle();
+    await flushMicrotasks();
+    expect(visited()).toBe(41);
+
+    // The abandoned rooms are parked: still running in the database, without a subscription.
+    expect(named("watcher_room_parked")).toHaveLength(40);
+    expect(named("watcher_room_parked")[0]).toMatchObject({ reason: "overdue" });
+    expect([...store.rooms.values()].every((room) => room.status === "running")).toBe(true);
+    expect(er.activeListenerCount).toBe(6); // room, two players, two bases and logs of room 40
+
+    // They stay out of the way until ten minutes later, when each one gets its turn again.
+    read.mockClear();
+    await tracker.runDiscoveryCycle();
+    expect(visited()).toBe(1);
+    clock.ms += 10 * MINUTE;
+    await tracker.runDiscoveryCycle();
+    expect(visited()).toBe(25);
+    await tracker.runDiscoveryCycle();
+    expect(visited()).toBe(41);
+    await tracker.stop();
+  });
+
+  it("gives every room a turn while more rooms are live than fit in a cycle", async () => {
+    const harness = makeControlledHarness();
+    const { l1, er, store, createTracker } = harness;
+    for (let id = 0n; id < 40n; id++) await seedDelegated(harness, id, 130_000);
+    await setConfig(l1, 40n);
+    const tracker = createTracker();
+    await tracker.start();
+    await tracker.runDiscoveryCycle();
+    await flushMicrotasks();
+    expect(store.rooms.size).toBe(40);
+
+    // A new room comes first, and the settle poll reaches all the others over a few rounds.
+    await seedDelegated(harness, 40n, 130_000);
+    await setConfig(l1, 41n);
+    await tracker.runDiscoveryCycle();
+    await flushMicrotasks();
+    expect(store.rooms.get("40")?.status).toBe("running");
+
+    const read = vi.spyOn(er, "getAccountInfo");
+    for (let poll = 0; poll < 5; poll++) await tracker.pollPendingSettlements();
+    expect(new Set(read.mock.calls.map(([address]) => address.toBase58())).size).toBe(41);
+    await tracker.stop();
+  });
+
+  it("settles a parked room as soon as it comes back to L1", async () => {
+    const harness = makeControlledHarness();
+    const { l1, store, named, createTracker } = harness;
+    await setConfig(l1, 1n);
+    await seedDelegated(harness, 0n, 6_100, { settling: {} });
+    const tracker = createTracker();
+    await tracker.start();
+    await flushMicrotasks();
+    expect(store.rooms.get("0")?.status).toBe("ended");
+    expect(named("watcher_room_parked")).toHaveLength(1);
+
+    const ended = makeRoomAccounts(0n, { ended: {} }, { seats: 2, startSlot: 100, endSlot: 6_100 });
+    await seedAccounts(l1, ended, { notify: false });
+    await tracker.runDiscoveryCycle();
+    expect(store.rooms.get("0")?.status).toBe("settled");
+    await tracker.stop();
+  });
+
+  it("parks a lobby after 30 quiet minutes and closes it once it is gone", async () => {
+    const { l1, store, clock, named, createTracker } = makeControlledHarness();
+    await setConfig(l1, 1n);
+    const lobby = makeRoomAccounts(0n, { lobby: {} }, { seats: 2 });
+    await seedAccounts(l1, lobby, { notify: false });
+    const tracker = createTracker();
+    await tracker.start();
+    await flushMicrotasks();
+    clock.ms += 29 * MINUTE;
+    await tracker.pollPendingSettlements();
+    expect(named("watcher_room_parked")).toEqual([]);
+    clock.ms += MINUTE;
+    await tracker.pollPendingSettlements();
+    expect(named("watcher_room_parked")).toHaveLength(1);
+    expect(store.rooms.get("0")?.status).toBe("lobby");
+
+    l1.deleteAccount(lobby.roomAddress);
+    clock.ms += 10 * MINUTE;
+    for (let poll = 0; poll < 3; poll++) {
+      await tracker.pollPendingSettlements();
+      clock.ms += 15_000;
+    }
+    expect(store.rooms.get("0")?.status).toBe("settled");
+    await tracker.stop();
+  });
+
+  it("follows a parked lobby again when somebody joins", async () => {
+    const { l1, store, clock, named, createTracker } = makeControlledHarness();
+    await setConfig(l1, 1n);
+    await seedAccounts(l1, makeRoomAccounts(0n, { lobby: {} }, { seats: 2 }), { notify: false });
+    const tracker = createTracker();
+    await tracker.start();
+    await flushMicrotasks();
+    clock.ms += 30 * MINUTE;
+    await tracker.pollPendingSettlements();
+    expect(named("watcher_room_parked")).toHaveLength(1);
+
+    await seedAccounts(l1, makeRoomAccounts(0n, { lobby: {} }, { seats: 3 }), { notify: true });
+    await flushMicrotasks();
+    expect(named("watcher_room_unparked")).toHaveLength(1);
+    expect(store.rooms.get("0")).toMatchObject({ status: "lobby", humans: 1, bots: 2 });
+    await tracker.stop();
+  });
+
+  it("does not park a round that is being played", async () => {
+    const harness = makeControlledHarness();
+    const { l1, er, clock, named, createTracker } = harness;
+    await setConfig(l1, 1n);
+    const round = await seedDelegated(harness, 0n, 130_000);
+    const tracker = createTracker();
+    await tracker.start();
+    await flushMicrotasks();
+    for (let step = 0; step < 4; step++) {
+      clock.ms += 20 * MINUTE;
+      const moved = { ...round.players[0]!, x: 100 + step };
+      er.setAccount(round.playerPdas[0]!, await encodePlayerState(moved));
+      await flushMicrotasks();
+      await tracker.pollPendingSettlements();
+    }
+    expect(named("watcher_room_parked")).toEqual([]);
+    await tracker.stop();
+  });
 });

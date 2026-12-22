@@ -38,7 +38,7 @@ cd apps/services && pnpm exec vitest run --config watcher/vitest.config.ts
 | `WATCHER_DISCOVERY_POLL_MS` | No | `10000` | Slow L1 discovery & reconciliation interval (ms). |
 | `WATCHER_SETTLE_POLL_MS` | No | `3000` | L1 poll interval for rooms awaiting finalization (ms). |
 | `WATCHER_RESYNC_INTERVAL_MS` | No | `30000` | ER `resync()` + log backfill cadence for quiet live rooms (ms). |
-| `WATCHER_MAX_ROOMS_PER_CYCLE` | No | `25` | Maximum rooms reconciled per poll cycle (bounded work). |
+| `WATCHER_MAX_ROOMS_PER_CYCLE` | No | `25` | Maximum rooms looked at per poll cycle, see [Room order](#room-order-and-parked-rooms). |
 | `WATCHER_STORE_TIMEOUT_MS` | No | `5000` | Per-request Supabase HTTP timeout (ms). |
 | `WATCHER_STORE_MAX_RETRIES` | No | `4` | Transient Supabase write retry count (exponential backoff). |
 | `WATCHER_STORE_RETRY_BASE_MS` | No | `250` | Base retry backoff delay (ms). |
@@ -54,6 +54,12 @@ cd apps/services && pnpm exec vitest run --config watcher/vitest.config.ts
 ## Lifecycle and column sources
 
 A room is written only when one of its columns changed since the last successful write. A failed write is retried on the next snapshot or poll.
+
+### Room order and parked rooms
+
+Three fifths of a cycle go to rooms that are new or changed, one fifth to live rooms, both newest first, and one fifth to the rooms that have waited longest. Unused places go to the others, so a new room is followed at once and every room gets its turn.
+
+A room that was left behind is parked: nothing changed for 30 minutes, or its round is more than 10 minutes past its end slot and still not settled. The watcher drops its ER subscription and looks at it every 10 minutes. It follows the room again as soon as something changes. Parking never changes the saved status, so an abandoned room keeps `lobby`, `running` or `ended`.
 
 ### `public.rooms`
 
