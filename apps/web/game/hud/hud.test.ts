@@ -40,7 +40,9 @@ describe("HUD cash and income formatting", () => {
     expect(formatCash(14_820_999)).toBe("14,820");
     expect(formatCash(1_234_567_000)).toBe("1,234,567");
     expect(formatCash(-5_400)).toBe("-5");
+    expect(formatCash(-400)).toBe("0");
     expect(formatCash(Number.NaN)).toBe("0");
+    expect(formatCash(1_420_999n)).toBe("1,420");
   });
 
   it("formats income per second without a dollar sign, adding one decimal only when needed", () => {

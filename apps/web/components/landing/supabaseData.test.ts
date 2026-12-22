@@ -4,7 +4,6 @@ import {
   SUPABASE_REVALIDATE_SECONDS,
   fetchLandingDepotData,
   formatPlayerLabel,
-  formatMilliCash,
   parseLeaderboardDaily,
   parsePublicRooms,
   type FetchLike,
@@ -169,10 +168,6 @@ describe("parseLeaderboardDaily", () => {
         playerPubkey: "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
       }),
     ).toBe("7xKX...gAsU");
-
-    expect(formatMilliCash(1_420_000)).toBe("1,420");
-    expect(formatMilliCash(999)).toBe("0");
-    expect(formatMilliCash(0)).toBe("0");
   });
 });
 

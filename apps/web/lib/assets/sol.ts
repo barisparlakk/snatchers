@@ -42,7 +42,7 @@ export function parseSolToLamports(input: string): SolParseResult {
   return { ok: true, lamports };
 }
 
-/** Groups the digits of a non-negative integer with commas. */
+/** Groups the digits of an integer with commas. */
 export function groupDigits(value: bigint): string {
   return value.toString(10).replace(/\B(?=(\d{3})+$)/g, ",");
 }

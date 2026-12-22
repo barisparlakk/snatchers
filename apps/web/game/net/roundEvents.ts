@@ -5,7 +5,7 @@ import {
   MUTATION_BY_ID,
   RARITY_ID,
   SPECIES_BY_ID,
-  calcCreatureBankValue,
+  calcCreatureBankValueMilli,
   type MutationId,
   type RarityId,
   type SpeciesId,
@@ -23,15 +23,18 @@ export function creatureName(creature: Pick<CreatureRec, "species" | "mutation">
   return creature.mutation === 0 || !mutation ? species : `${mutation.name} ${species}`;
 }
 
-/** Whole cash, as printed on tags. */
-export function bankValue(creature: CreatureRec): number {
-  return Math.round(
-    calcCreatureBankValue(
-      creature.species as SpeciesId,
-      creature.rarity as RarityId,
-      creature.mutation as MutationId,
-    ),
+/** What the bank pays, exactly as the program and the results count it. */
+export function bankValueMilli(creature: CreatureRec): number {
+  return calcCreatureBankValueMilli(
+    creature.species as SpeciesId,
+    creature.rarity as RarityId,
+    creature.mutation as MutationId,
   );
+}
+
+/** Whole cash, as printed on tags. Only for showing one creature: sums need the exact value. */
+export function bankValue(creature: CreatureRec): number {
+  return Math.trunc(bankValueMilli(creature) / CASH_SCALE);
 }
 
 function incomePerSec(snapshot: RoomSnapshot, seat: number): number {

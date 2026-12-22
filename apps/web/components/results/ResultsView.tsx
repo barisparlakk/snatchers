@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { CSSProperties, ReactNode } from "react";
+import { formatCash } from "../../game/hud/format";
 import { BASE_PALETTE } from "../../game/render/palette";
 import { explorerTxUrl, shortAddress, type ExplorerTarget } from "../../lib/wallet/cluster";
 import { CreaturePicture } from "../creatures/CreaturePicture";
@@ -9,7 +10,6 @@ import { Notice } from "../wallet/Notice";
 import wallet from "../wallet/wallet.module.css";
 import { CreatureChoices } from "./CreatureChoices";
 import {
-  formatMilliCash,
   getHighlights,
   type PlayerResult,
   type RoomSummary,
@@ -205,7 +205,7 @@ function Manifest({
                   {count(player.steals, "steal")}, robbed {count(player.stolenFrom, "time")}
                 </span>
               </span>
-              <span className={styles.worth}>{formatMilliCash(player.netWorthMilli)}</span>
+              <span className={styles.worth}>{formatCash(player.netWorthMilli)}</span>
             </li>
           );
         })}
@@ -233,7 +233,7 @@ function Highlights({ players }: { readonly players: readonly PlayerResult[] }) 
       <Highlight title="Biggest steal">
         {biggestSteal.by.length > 0 ? (
           <>
-            <p className={styles.figure}>{formatMilliCash(biggestSteal.valueMilli)}</p>
+            <p className={styles.figure}>{formatCash(biggestSteal.valueMilli)}</p>
             <p>{joinNames(biggestSteal.by)}</p>
           </>
         ) : (
@@ -261,8 +261,8 @@ function Highlights({ players }: { readonly players: readonly PlayerResult[] }) 
               {mvp.creature.species.name}
             </p>
             <p>
-              {mvp.creature.rarity.name}, worth {formatMilliCash(mvp.creature.bankValueMilli)} at
-              the bank. Kept by {playerName(mvp.player)}.
+              {mvp.creature.rarity.name}, worth {formatCash(mvp.creature.bankValueMilli)} at the
+              bank. Kept by {playerName(mvp.player)}.
             </p>
           </>
         ) : (

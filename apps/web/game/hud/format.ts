@@ -1,29 +1,17 @@
+import { groupDigits } from "../../lib/assets/sol";
 import { TAG_SPEC } from "../render/palette";
 
 const URGENT_ROUND_THRESHOLD_MS = 30_000;
 
-function formatIntegerWithCommas(absInt: number): string {
-  const digits = Math.trunc(Math.abs(absInt)).toString();
-  let result = "";
-  for (let i = 0; i < digits.length; i += 1) {
-    const remaining = digits.length - i;
-    if (i > 0 && remaining % 3 === 0) {
-      result += ",";
-    }
-    result += digits[i];
-  }
-  return result;
-}
-
 /**
  * Formats milli-cash as whole currency units with thousands separators (no "$" prefix).
- * Truncates toward zero so players never see unbanked fractional cash as spendable.
+ * Truncates toward zero so players never see unbanked fractional cash as spendable. Every page
+ * shows cash through this, so the same amount is the same number everywhere.
  */
-export function formatCash(cashMilli: number): string {
-  if (!Number.isFinite(cashMilli)) return "0";
-  const sign = cashMilli < 0 ? "-" : "";
-  const whole = Math.trunc(Math.abs(cashMilli) / 1000);
-  return `${sign}${formatIntegerWithCommas(whole)}`;
+export function formatCash(cashMilli: number | bigint): string {
+  if (typeof cashMilli === "number" && !Number.isFinite(cashMilli)) return "0";
+  const milli = typeof cashMilli === "number" ? BigInt(Math.trunc(cashMilli)) : cashMilli;
+  return groupDigits(milli / 1_000n);
 }
 
 /**
@@ -36,7 +24,7 @@ export function formatIncome(incomeMilliPerSec: number): string {
   const tenths = Math.round((Math.abs(incomeMilliPerSec) / 1000) * 10);
   const whole = Math.floor(tenths / 10);
   const frac = tenths % 10;
-  const formattedWhole = formatIntegerWithCommas(whole);
+  const formattedWhole = groupDigits(BigInt(whole));
   return frac === 0
     ? `${sign}${formattedWhole}/s`
     : `${sign}${formattedWhole}.${frac}/s`;

@@ -1,8 +1,8 @@
 import { isSeatOccupied, type RoomSnapshot, type SlotClock } from "sdk";
-import { CASH_SCALE, DOOR_LOCK_DURATION_MS, DOOR_LOCK_RECHARGE_MS } from "shared";
+import { DOOR_LOCK_DURATION_MS, DOOR_LOCK_RECHARGE_MS } from "shared";
 import type { HudLockStatus, HudScoreboardRow, HudToast, HudViewModel } from "../hud/types";
 import { getBaseColorTheme } from "../render/palette";
-import { bankValue, speciesName } from "./roundEvents";
+import { bankValueMilli, speciesName } from "./roundEvents";
 
 /** Everybody is known by their base color. The HUD adds "(You)" to the local player. */
 export function seatName(seat: number): string {
@@ -14,9 +14,9 @@ export function netWorthMilli(snapshot: RoomSnapshot, seat: number): number {
   const player = snapshot.players.get(seat)?.state;
   if (!player) return 0;
   const pedestals = snapshot.bases.get(seat)?.state.pedestals ?? [];
-  const owned = pedestals.reduce((sum, item) => sum + (item ? bankValue(item) : 0), 0);
-  const carried = player.carrying ? bankValue(player.carrying.creature) : 0;
-  return Number(player.cash.toString()) + (owned + carried) * CASH_SCALE;
+  const owned = pedestals.reduce((sum, item) => sum + (item ? bankValueMilli(item) : 0), 0);
+  const carried = player.carrying ? bankValueMilli(player.carrying.creature) : 0;
+  return Number(player.cash.toString()) + owned + carried;
 }
 
 export function scoreboard(snapshot: RoomSnapshot, localSeat: number | null): HudScoreboardRow[] {

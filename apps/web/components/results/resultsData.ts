@@ -6,7 +6,6 @@ import {
   type RarityDef,
   type SpeciesDef,
 } from "shared";
-import { groupDigits } from "../../lib/assets/sol";
 import type { FetchLike, SupabaseEnv } from "../landing/supabaseData";
 
 /**
@@ -20,7 +19,6 @@ export const RESULTS_REVALIDATE_SECONDS = 15;
 export const RESULTS_TIMEOUT_MS = 4_000;
 
 const MAX_BIGINT = (1n << 63n) - 1n;
-const MILLI_PER_CASH = 1_000n;
 
 export type RoomStatus = "lobby" | "running" | "ended" | "settled";
 
@@ -198,11 +196,6 @@ export function getHighlights(players: readonly PlayerResult[]): RoundHighlights
     },
     mvp,
   };
-}
-
-/** Formats milli-cash as whole cash, rounded down like the in-game HUD. */
-export function formatMilliCash(milli: bigint): string {
-  return groupDigits(milli / MILLI_PER_CASH);
 }
 
 export async function fetchRoundResults(

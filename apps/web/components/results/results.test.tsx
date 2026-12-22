@@ -4,7 +4,6 @@ import type { FetchLike } from "../landing/supabaseData";
 import { canChoose, getCreatureActions } from "./creatureActions";
 import {
   fetchRoundResults,
-  formatMilliCash,
   getHighlights,
   parseMvpCreature,
   parsePlayers,
@@ -160,13 +159,6 @@ describe("fetchRoundResults", () => {
     expect((await load([ROOM], [row(), {}])).state).toBe("error");
     expect((await load([ROOM], [row()], 500)).state).toBe("error");
     expect((await load({ message: "x" }, [])).state).toBe("error");
-  });
-});
-
-describe("formatMilliCash", () => {
-  it("shows whole cash", () => {
-    expect(formatMilliCash(1_420_999n)).toBe("1,420");
-    expect(formatMilliCash(999n)).toBe("0");
   });
 });
 
