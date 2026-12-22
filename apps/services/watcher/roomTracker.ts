@@ -35,6 +35,7 @@ import {
   type CreatureCashedOutEvent,
 } from "./events.js";
 import type { WatcherMetrics } from "./health.js";
+import { findJoinFeePayer } from "./joins.js";
 import { formatError, jsonLogger, type Logger } from "./logger.js";
 import {
   compareErAndL1Snapshots,
@@ -57,6 +58,7 @@ export const DEFAULT_ABORT_MIN_ELAPSED_MS = 30_000;
 export const DEFAULT_MAX_SETTLEMENT_ATTEMPTS = 10;
 export const DEFAULT_SETTLEMENT_RETRY_BASE_MS = 2_000;
 const MAX_SETTLEMENT_RETRY_BACKOFF_MS = 30_000;
+const JOIN_LOOKUP_RETRY_MS = 30_000;
 
 export interface RoomTrackerOptions {
   readonly connections: ConnectionManager;
@@ -124,6 +126,11 @@ interface TrackedRoom {
   settlementAttempts: number;
   nextSettlementAttemptAtMs: number;
 
+  /** Fee payer of each seat's `join_room` transaction by seat authority. It never changes. */
+  readonly joinPayers: Map<string, string>;
+  joinLookupRunning: boolean;
+  nextJoinLookupAtMs: number;
+
   // Event & state-derived stats
   readonly creatureRegistry: Map<bigint, CreatureRec>;
   readonly seenStealKeys: Set<string>;
@@ -184,6 +191,13 @@ function resultsWriteFingerprint(results: readonly PlayerResultWriteInput[]): st
       mvpCreature: r.mvpCreature,
     })),
   );
+}
+
+/** Seats that the program itself marks as bots. */
+function getOnchainBotSeats(snapshot: RoomSnapshot): Set<number> {
+  const seats = new Set<number>();
+  for (const [seat, player] of snapshot.players) if (player.state.isBot) seats.add(seat);
+  return seats;
 }
 
 /** True when every occupied seat has both its `PlayerState` and its `Base`. */
@@ -729,6 +743,7 @@ export class RoomTracker {
         if (!tracked.bellSnapshot) {
           tracked.bellSnapshot = l1Snap;
         }
+        this.startJoinLookup(tracked, l1Snap.room, getOnchainBotSeats(l1Snap));
         await this.persistEndedSnapshot(tracked, tracked.bellSnapshot);
       }
       return;
@@ -736,10 +751,11 @@ export class RoomTracker {
 
     if (stateName === "lobby") {
       // Fetch PlayerState accounts on L1 (or ER if partially delegated) to get exact human/bot counts.
-      const counts = await this.fetchLobbySeatCounts(roomAddress, room);
+      const counts = await this.fetchLobbySeatCounts(tracked, room);
       if (counts) {
         tracked.humans = counts.humans;
         tracked.bots = counts.bots;
+        this.startJoinLookup(tracked, room, counts.onchainBotSeats);
       }
       await this.persistRoomOnly(tracked, "lobby", null);
 
@@ -756,11 +772,12 @@ export class RoomTracker {
 
   /** Returns `null` when the seats could not be read, so the last known counts are kept. */
   private async fetchLobbySeatCounts(
-    roomAddress: SdkPublicKey,
+    tracked: TrackedRoom,
     room: RoomAccount,
-  ): Promise<{ humans: number; bots: number } | null> {
-    const seats = getOccupiedSeats(roomAddress, room, this.programId);
-    if (seats.length === 0) return { humans: 0, bots: 0 };
+  ): Promise<{ humans: number; bots: number; onchainBotSeats: Set<number> } | null> {
+    const onchainBotSeats = new Set<number>();
+    const seats = getOccupiedSeats(tracked.roomAddress, room, this.programId);
+    if (seats.length === 0) return { humans: 0, bots: 0, onchainBotSeats };
 
     const playerAddresses = seats.map((s) => s.playerAddress);
     const infos = await this.connections
@@ -774,17 +791,130 @@ export class RoomTracker {
 
     let humans = 0;
     let bots = 0;
-    for (const info of infos) {
+    const pageBots = this.getPageBots(tracked, room);
+    for (const [i, info] of infos.entries()) {
       if (!info || !info.owner.equals(this.programId)) continue;
+      const seat = seats[i]!;
       try {
-        const decoded = decodePlayerState(info.data);
-        if (decoded.isBot) bots++;
+        const { isBot } = decodePlayerState(info.data);
+        if (isBot) onchainBotSeats.add(seat.seatIndex);
+        if (isBot || pageBots.has(seat.authority.toBase58())) bots++;
         else humans++;
       } catch {
         // Ignore undecodable or partially initialized seat.
       }
     }
-    return { humans, bots };
+    return { humans, bots, onchainBotSeats };
+  }
+
+  /**
+   * Bots seated by a guest's own page join with the ordinary `join_room`, so `is_bot` is false on
+   * chain. Their join was paid by another player of the same room. Players pay for their own join.
+   */
+  private getPageBots(tracked: TrackedRoom, room: RoomAccount): Set<string> {
+    const seated = new Set(
+      room.players.filter((player) => isSeatOccupied(player)).map((player) => player.toBase58()),
+    );
+    const bots = new Set<string>();
+    for (const authority of seated) {
+      const payer = tracked.joinPayers.get(authority);
+      if (payer !== undefined && payer !== authority && seated.has(payer)) bots.add(authority);
+    }
+    return bots;
+  }
+
+  private getSeatsWithoutPayer(
+    tracked: TrackedRoom,
+    room: RoomAccount,
+    onchainBotSeats: ReadonlySet<number>,
+  ): ReturnType<typeof getOccupiedSeats> {
+    return getOccupiedSeats(tracked.roomAddress, room, this.programId).filter(
+      (seat) =>
+        !onchainBotSeats.has(seat.seatIndex) && !tracked.joinPayers.has(seat.authority.toBase58()),
+    );
+  }
+
+  /** Reads who paid for each join that is not known yet. Returns `false` if any stays unknown. */
+  private async lookUpJoinPayers(
+    tracked: TrackedRoom,
+    room: RoomAccount,
+    onchainBotSeats: ReadonlySet<number>,
+  ): Promise<boolean> {
+    const finality = this.connections.commitment === "finalized" ? "finalized" : "confirmed";
+    let complete = true;
+    for (const seat of this.getSeatsWithoutPayer(tracked, room, onchainBotSeats)) {
+      if (this.stopping) return false;
+      const playerPubkey = seat.authority.toBase58();
+      const describe = { roomId: tracked.roomId.toString(10), playerPubkey };
+      try {
+        const payer = await findJoinFeePayer(this.connections, {
+          programId: this.programId,
+          roomAddress: tracked.roomAddress,
+          seat,
+          commitment: finality,
+        });
+        this.metrics?.recordChainRead();
+        if (payer !== null) {
+          tracked.joinPayers.set(playerPubkey, payer);
+          continue;
+        }
+        this.logger.warn({ event: "watcher_join_not_found", ...describe });
+      } catch (err) {
+        this.logger.warn({
+          event: "watcher_join_read_failed",
+          ...describe,
+          error: formatError(err),
+        });
+      }
+      complete = false;
+    }
+    return complete;
+  }
+
+  /**
+   * Looks up the join payers in the background, so a lobby or a running round never waits for it.
+   * What was saved before the answer came is saved again with the right seat counts and bots.
+   */
+  private startJoinLookup(
+    tracked: TrackedRoom,
+    room: RoomAccount,
+    onchainBotSeats: ReadonlySet<number>,
+  ): void {
+    if (this.stopping || tracked.joinLookupRunning) return;
+    if (this.now() < tracked.nextJoinLookupAtMs) return;
+    if (this.getSeatsWithoutPayer(tracked, room, onchainBotSeats).length === 0) return;
+
+    tracked.joinLookupRunning = true;
+    void this.trackWork(
+      this.lookUpJoinPayers(tracked, room, onchainBotSeats).then((complete) => {
+        tracked.joinLookupRunning = false;
+        if (!complete) tracked.nextJoinLookupAtMs = this.now() + JOIN_LOOKUP_RETRY_MS;
+        return this.enqueueRoomWork(tracked.roomId, () => this.saveAfterJoinLookup(tracked));
+      }),
+    );
+  }
+
+  private async saveAfterJoinLookup(tracked: TrackedRoom): Promise<void> {
+    if (this.stopping || this.settledRoomIds.has(tracked.roomId)) return;
+    if (tracked.bellSnapshot) {
+      await this.persistEndedSnapshot(tracked, tracked.bellSnapshot);
+    } else if (tracked.lastErSnapshot?.room) {
+      const state = getRoomStateName(tracked.lastErSnapshot.room.state);
+      this.updateSeatCounts(tracked, tracked.lastErSnapshot);
+      if (state === "lobby" || state === "running") {
+        await this.persistRoomOnly(tracked, state, null);
+      }
+    }
+  }
+
+  private updateSeatCounts(tracked: TrackedRoom, snapshot: RoomSnapshot): void {
+    if (!snapshot.room) return;
+    const pageBots = this.getPageBots(tracked, snapshot.room);
+    const counts = countHumansAndBots(snapshot.room, snapshot.players, pageBots);
+    if (counts.humans + counts.bots > 0) {
+      tracked.humans = counts.humans;
+      tracked.bots = counts.bots;
+    }
   }
 
   private ensureTrackedRoom(
@@ -846,6 +976,9 @@ export class RoomTracker {
       firstAbsentAtMs: null,
       settlementAttempts: 0,
       nextSettlementAttemptAtMs: 0,
+      joinPayers: new Map(),
+      joinLookupRunning: false,
+      nextJoinLookupAtMs: 0,
       creatureRegistry: new Map(),
       seenStealKeys: new Set(),
       stealRecords: [],
@@ -1136,11 +1269,8 @@ export class RoomTracker {
     }
     tracked.lastErSnapshot = snapshot;
 
-    const counts = countHumansAndBots(snapshot.room, snapshot.players);
-    if (counts.humans + counts.bots > 0) {
-      tracked.humans = counts.humans;
-      tracked.bots = counts.bots;
-    }
+    this.updateSeatCounts(tracked, snapshot);
+    this.startJoinLookup(tracked, snapshot.room, getOnchainBotSeats(snapshot));
 
     const startSlot = bnToBigInt(snapshot.room.startSlot);
     const endSlot = bnToBigInt(snapshot.room.endSlot);
@@ -1382,6 +1512,7 @@ export class RoomTracker {
       stealStatsByPlayer: this.buildStealStats(tracked),
       tagsByPlayer: tracked.tagsByPlayer,
       cashedOutCreatures,
+      pageBots: this.getPageBots(tracked, snapshot.room),
     });
 
     tracked.humans = outcome.humans;
@@ -1431,7 +1562,8 @@ export class RoomTracker {
 
   /**
    * Finalizes a room once L1 shows `RoomState::Ended` (or `Settled`):
-   * - Scans L1 history for commit/finalize signatures and `CreatureCashedOut` events.
+   * - Scans L1 history for commit/finalize signatures and `CreatureCashedOut` events, and reads
+   *   who paid for each join to tell bots from players.
    * - A failed read leaves the room `ended` and is retried with exponential backoff. After
    *   `maxSettlementAttempts` the room settles anyway and logs `settled_with_incomplete_history`.
    * - L1 wins over the ER bell snapshot, see `chooseFinalSnapshot`.
@@ -1480,6 +1612,8 @@ export class RoomTracker {
 
     // Scan L1 history for commit/finalize signatures and CreatureCashedOut events.
     const l1HistoryRead = await this.scanL1RoomHistory(tracked, l1Snap);
+    const onchainBotSeats = getOnchainBotSeats(l1Snap);
+    const joinsRead = await this.lookUpJoinPayers(tracked, l1Snap.room, onchainBotSeats);
 
     const cashedOutEvents = [...tracked.cashOutEvents.values()];
     const authoritative = this.chooseFinalSnapshot(tracked, l1Snap, cashedOutEvents);
@@ -1545,6 +1679,7 @@ export class RoomTracker {
       l1HistoryRead,
       erLogsRead,
       traitsRead,
+      joinsRead,
     };
     if (Object.values(reads).includes(false)) {
       tracked.settlementAttempts += 1;
@@ -1574,6 +1709,16 @@ export class RoomTracker {
         attempts: tracked.settlementAttempts,
         ...reads,
       });
+      if (!joinsRead) {
+        this.logger.warn({
+          event: "seat_bot_status_unknown",
+          roomId: tracked.roomId.toString(10),
+          players: this.getSeatsWithoutPayer(tracked, l1Snap.room, onchainBotSeats).map((seat) =>
+            seat.authority.toBase58(),
+          ),
+          resolution: "using_onchain_is_bot",
+        });
+      }
     }
 
     const outcome = computeRoundResults({
@@ -1585,6 +1730,7 @@ export class RoomTracker {
       stealStatsByPlayer: this.buildStealStats(tracked),
       tagsByPlayer: tracked.tagsByPlayer,
       cashedOutCreatures: cashedOutRecords,
+      pageBots: this.getPageBots(tracked, l1Snap.room),
     });
 
     for (const missing of outcome.incompletePlayers) {

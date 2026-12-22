@@ -24,6 +24,7 @@ import {
 import { testCarried, testCreature, testSnapshot } from "sdk/testing";
 import { toSdkPublicKey, type SdkPublicKey } from "./config.js";
 import { createHealthServer, WatcherMetrics } from "./health.js";
+import { joinRoomInstructionData } from "./joins.js";
 import { createJsonLogger, type Logger } from "./logger.js";
 import type { DbRoomStatus, PlayerResultWriteInput, RoomWriteInput } from "./results.js";
 import { RoomTracker } from "./roomTracker.js";
@@ -107,6 +108,12 @@ interface StoredTx {
   logs: string[];
   addresses: Set<string>;
   version: "legacy" | 0 | 1;
+  message: FakeMessage;
+}
+
+interface FakeMessage {
+  accountKeys: string[];
+  instructions: Array<{ programIdIndex: number; accounts: number[]; data: string }>;
 }
 
 /**
@@ -179,7 +186,12 @@ class FakeSolanaConnection {
     signature: string,
     addresses: readonly SdkPublicKey[],
     logs: string[],
-    options: { err?: unknown; emitLogs?: boolean; version?: StoredTx["version"] } = {},
+    options: {
+      err?: unknown;
+      emitLogs?: boolean;
+      version?: StoredTx["version"];
+      message?: FakeMessage;
+    } = {},
   ): void {
     const slot = ++this.slot;
     const addrSet = new Set(addresses.map((a) => a.toBase58()));
@@ -190,6 +202,7 @@ class FakeSolanaConnection {
       logs,
       addresses: addrSet,
       version: options.version ?? "legacy",
+      message: options.message ?? { accountKeys: [key(200).toBase58()], instructions: [] },
     });
     if (options.emitLogs !== false) {
       for (const listener of [...this.logListeners.values()]) {
@@ -309,12 +322,13 @@ class FakeSolanaConnection {
     this.logListeners.delete(id);
   }
 
-  async getSignaturesForAddress(address: SdkPublicKey, options?: { limit?: number }) {
+  async getSignaturesForAddress(address: SdkPublicKey, options?: { limit?: number; before?: string }) {
     const addrStr = address.toBase58();
     const limit = options?.limit ?? 100;
-    return this.txs
-      .filter((tx) => tx.addresses.has(addrStr))
-      .slice(0, limit)
+    const matching = this.txs.filter((tx) => tx.addresses.has(addrStr));
+    const start = matching.findIndex((tx) => tx.signature === options?.before) + 1;
+    return matching
+      .slice(start, start + limit)
       .map((tx) => ({
         signature: tx.signature,
         slot: tx.slot,
@@ -330,6 +344,7 @@ class FakeSolanaConnection {
     return {
       slot: tx.slot,
       version: tx.version,
+      transaction: { message: tx.message },
       meta: {
         err: tx.err,
         logMessages: tx.logs,
@@ -346,6 +361,10 @@ class FakeSolanaConnection {
       return { error: { code: -32015, message } };
     }
     return { result: tx };
+  }
+
+  hasTransaction(signature: string): boolean {
+    return this.txs.some((tx) => tx.signature === signature);
   }
 
   get activeListenerCount(): number {
@@ -516,6 +535,40 @@ function makeRoomAccounts(
   };
 }
 
+/** The seat's `join_room` transaction. `payer` defaults to the player, like for a real person. */
+function addJoin(
+  conn: FakeSolanaConnection,
+  bundle: ReturnType<typeof makeRoomAccounts>,
+  seat: number,
+  options: { payer?: SdkPublicKey; room?: SdkPublicKey; version?: StoredTx["version"] } = {},
+): string {
+  const authority = bundle.authorities[seat]!;
+  const player = bundle.playerPdas[seat]!;
+  const signature = `join-${bundle.roomAddress.toBase58()}-${seat}`;
+  const accountKeys = [
+    options.payer ?? authority,
+    authority,
+    options.room ?? bundle.roomAddress,
+    player,
+    bundle.basePdas[seat]!,
+    SNATCHERS_PROGRAM_ID,
+  ].map((address) => address.toBase58());
+  if (!conn.hasTransaction(signature)) {
+    // Listed under the player only. Room history tests add the room transactions they need.
+    conn.addTransaction(signature, [player], [], {
+      emitLogs: false,
+      version: options.version,
+      message: {
+        accountKeys,
+        instructions: [
+          { programIdIndex: 5, accounts: [1, 2, 3, 4], data: joinRoomInstructionData(seat) },
+        ],
+      },
+    });
+  }
+  return signature;
+}
+
 async function seedAccounts(
   conn: FakeSolanaConnection,
   bundle: ReturnType<typeof makeRoomAccounts>,
@@ -524,6 +577,7 @@ async function seedAccounts(
   for (let i = 0; i < bundle.authorities.length; i++) {
     conn.setAccount(bundle.playerPdas[i]!, await encodePlayerState(bundle.players[i]!), options);
     conn.setAccount(bundle.basePdas[i]!, await encodeBase(bundle.bases[i]!), options);
+    addJoin(conn, bundle, i);
   }
   conn.setAccount(bundle.roomAddress, await encodeRoom(bundle.room), options);
 }
@@ -1293,7 +1347,7 @@ describe("RoomTracker database writes", () => {
     await tracker.stop();
   });
 
-  it("retries a failed or lost write on the next snapshot", async () => {
+  it("retries a failed or lost write", async () => {
     const { store, named, tracker, movePlayer } = await startRunningRoom(101n);
     const upsert = vi
       .spyOn(store, "upsertRoom")
@@ -1304,10 +1358,10 @@ describe("RoomTracker database writes", () => {
     expect(named("watcher_room_write_failed")).toHaveLength(1);
     expect(store.rooms.size).toBe(0);
 
-    await movePlayer(1);
-    await flushMicrotasks();
-    expect(store.rooms.size).toBe(0);
+    // The finished join lookup saved again and lost the race. The next snapshot gets through.
+    expect(upsert).toHaveBeenCalledTimes(2);
 
+    await movePlayer(1);
     await movePlayer(2);
     await movePlayer(3);
     await flushMicrotasks();
@@ -1629,11 +1683,12 @@ describe("RoomTracker settlement reads", () => {
   });
 
   it("settles anyway after ten failed attempts and says so", async () => {
-    const { l1, store, named, tracker, pollAfter } = await seedCashedOutRoom(134n);
+    const { l1, store, named, ended, tracker, pollAfter } = await seedCashedOutRoom(134n);
     const read = vi.spyOn(l1, "getSignaturesForAddress").mockRejectedValue(RPC_429());
     await tracker.start();
     for (let attempt = 2; attempt <= 9; attempt++) await pollAfter(30_000);
-    expect(read).toHaveBeenCalledTimes(9);
+    const roomReads = read.mock.calls.filter(([address]) => address.equals(ended.roomAddress));
+    expect(roomReads).toHaveLength(9);
     expect(store.rooms.get("134")?.status).toBe("ended");
     expect(named("settled_with_incomplete_history")).toEqual([]);
 
@@ -1674,7 +1729,7 @@ describe("RoomTracker settlement reads", () => {
   });
 
   it("does not read older setup transactions when it retries", async () => {
-    const { l1, tracker, pollAfter, expectCorrectResult } = await seedCashedOutRoom(135n);
+    const { l1, ended, tracker, pollAfter, expectCorrectResult } = await seedCashedOutRoom(135n);
     const original = l1.getTransaction.bind(l1);
     const failOnce = new Set(["cashout"]);
     const read = vi.spyOn(l1, "getTransaction").mockImplementation(async (signature) => {
@@ -1684,12 +1739,15 @@ describe("RoomTracker settlement reads", () => {
     const list = l1.getSignaturesForAddress.bind(l1);
     vi.spyOn(l1, "getSignaturesForAddress").mockImplementation(async (address) => [
       ...(await list(address)),
-      { signature: "older-join", slot: 1, err: null, memo: null, blockTime: null },
+      ...(address.equals(ended.roomAddress)
+        ? [{ signature: "older-join", slot: 1, err: null, memo: null, blockTime: null }]
+        : []),
     ]);
     await tracker.start();
     await pollAfter(2_000);
     expectCorrectResult();
-    expect(read.mock.calls.map(([signature]) => signature)).toEqual([
+    const roomReads = read.mock.calls.map(([signature]) => signature);
+    expect(roomReads.filter((signature) => !signature.startsWith("join-"))).toEqual([
       "cashout",
       "finalize",
       "setup",
@@ -1853,4 +1911,186 @@ describe("RoomTracker undecodable rooms", () => {
     expect(named("watcher_room_task_error")).toEqual([]);
     await tracker.stop();
   });
+});
+
+describe("RoomTracker bots seated by a guest's page", () => {
+  const noFlags = { 0: { isBot: false }, 1: { isBot: false }, 2: { isBot: false }, 3: { isBot: false } };
+
+  async function seedRoom(
+    roomId: bigint,
+    state: RoomAccount["state"],
+    options: Parameters<typeof makeRoomAccounts>[2] = {},
+  ) {
+    const harness = makeControlledHarness();
+    await setConfig(harness.l1, roomId + 1n);
+    const bundle = makeRoomAccounts(roomId, state, { seats: 4, players: noFlags, ...options });
+    const tracker = harness.createTracker();
+    const botFlags = () =>
+      Object.fromEntries(
+        harness.store.resultsForRoom(roomId).map((row) => [row.baseIdx, row.isBot]),
+      );
+    return { ...harness, bundle, tracker, botFlags };
+  }
+
+  function seatPageBots(l1: FakeSolanaConnection, bundle: ReturnType<typeof makeRoomAccounts>) {
+    for (const seat of [1, 2, 3]) addJoin(l1, bundle, seat, { payer: bundle.authorities[0]! });
+  }
+
+  it("counts one guest and three bots in an ended room", async () => {
+    const { l1, store, bundle, tracker, botFlags } = await seedRoom(160n, { ended: {} });
+    seatPageBots(l1, bundle);
+    await seedAccounts(l1, bundle, { notify: false });
+    await tracker.start();
+    expect(store.rooms.get("160")).toMatchObject({ status: "settled", humans: 1, bots: 3 });
+    expect(botFlags()).toEqual({ 0: false, 1: true, 2: true, 3: true });
+    await tracker.stop();
+  });
+
+  it("counts guests who pay for their own join as humans", async () => {
+    const { l1, store, bundle, tracker, botFlags } = await seedRoom(161n, { ended: {} });
+    for (const seat of [2, 3]) addJoin(l1, bundle, seat, { payer: bundle.authorities[0]! });
+    await seedAccounts(l1, bundle, { notify: false });
+    await tracker.start();
+    expect(store.rooms.get("161")).toMatchObject({ status: "settled", humans: 2, bots: 2 });
+    expect(botFlags()).toEqual({ 0: false, 1: false, 2: true, 3: true });
+    await tracker.stop();
+  });
+
+  it("does not take a payer without a seat in the room as a sign of a bot", async () => {
+    const { l1, store, bundle, tracker } = await seedRoom(162n, { ended: {} });
+    addJoin(l1, bundle, 1, { payer: key(90) });
+    await seedAccounts(l1, bundle, { notify: false });
+    await tracker.start();
+    expect(store.rooms.get("162")).toMatchObject({ status: "settled", humans: 4, bots: 0 });
+    await tracker.stop();
+  });
+
+  it("keeps on-chain bots as bots without reading their join", async () => {
+    const { l1, store, bundle, tracker } = await seedRoom(163n, { ended: {} }, {
+      players: { ...noFlags, 3: { isBot: true } },
+    });
+    await seedAccounts(l1, bundle, { notify: false });
+    const list = vi.spyOn(l1, "getSignaturesForAddress");
+    await tracker.start();
+    expect(store.rooms.get("163")).toMatchObject({ status: "settled", humans: 3, bots: 1 });
+    expect(list.mock.calls.some(([address]) => address.equals(bundle.playerPdas[3]!))).toBe(false);
+    await tracker.stop();
+  });
+
+  it("finds a version 1 join behind more than one page of later transactions", async () => {
+    const { l1, store, bundle, tracker } = await seedRoom(164n, { ended: {} });
+    addJoin(l1, bundle, 1, { payer: bundle.authorities[0]!, version: 1 });
+    for (let i = 0; i < 1_050; i++) l1.addTransaction(`later-${i}`, [bundle.playerPdas[1]!], []);
+    await seedAccounts(l1, bundle, { notify: false });
+    await tracker.start();
+    expect(store.rooms.get("164")).toMatchObject({ status: "settled", humans: 3, bots: 1 });
+    await tracker.stop();
+  });
+
+  it("skips older transactions that are not this seat's join", async () => {
+    const { l1, store, bundle, tracker } = await seedRoom(165n, { ended: {} });
+    const player = bundle.playerPdas[1]!;
+    // Someone who holds seat 0 names the account, fails to join, and joins another room.
+    l1.addTransaction("transfer", [player], [], {
+      message: { accountKeys: [bundle.authorities[0]!.toBase58()], instructions: [] },
+    });
+    l1.addTransaction("failed", [player], [], { err: { InstructionError: [0, "Custom"] } });
+    const other = { ...bundle, roomAddress: key(91) };
+    addJoin(l1, other, 1, { payer: bundle.authorities[0]!, room: key(91) });
+    await seedAccounts(l1, bundle, { notify: false });
+    await tracker.start();
+    expect(store.rooms.get("165")).toMatchObject({ status: "settled", humans: 4, bots: 0 });
+    await tracker.stop();
+  });
+
+  it("delays settlement after a 429 on the join read", async () => {
+    const { l1, store, clock, bundle, tracker, botFlags } = await seedRoom(166n, { ended: {} });
+    seatPageBots(l1, bundle);
+    await seedAccounts(l1, bundle, { notify: false });
+    const original = l1.getSignaturesForAddress.bind(l1);
+    let failures = 0;
+    const list = vi
+      .spyOn(l1, "getSignaturesForAddress")
+      .mockImplementation(async (address, options) => {
+        if (address.equals(bundle.playerPdas[2]!) && failures++ === 0) throw RPC_429();
+        return original(address, options);
+      });
+    await tracker.start();
+    expect(store.rooms.get("166")?.status).toBe("ended");
+
+    list.mockClear();
+    clock.ms += 2_000;
+    await tracker.pollPendingSettlements();
+    expect(store.rooms.get("166")).toMatchObject({ status: "settled", humans: 1, bots: 3 });
+    expect(botFlags()).toEqual({ 0: false, 1: true, 2: true, 3: true });
+    // The seats that were already known are not read again.
+    const players = list.mock.calls.filter(([address]) => !address.equals(bundle.roomAddress));
+    expect(players.map(([address]) => address)).toEqual([bundle.playerPdas[2]!]);
+    await tracker.stop();
+  });
+
+  it("keeps the on-chain flag and says so when a join is never found", async () => {
+    const { l1, store, named, clock, bundle, tracker } = await seedRoom(167n, { ended: {} });
+    await seedAccounts(l1, bundle, { notify: false });
+    const original = l1.getSignaturesForAddress.bind(l1);
+    vi.spyOn(l1, "getSignaturesForAddress").mockImplementation(async (address, options) =>
+      address.equals(bundle.playerPdas[1]!) ? [] : original(address, options),
+    );
+    await tracker.start();
+    for (let attempt = 2; attempt <= 10; attempt++) {
+      expect(store.rooms.get("167")?.status).toBe("ended");
+      clock.ms += 30_000;
+      await tracker.pollPendingSettlements();
+    }
+    expect(store.rooms.get("167")).toMatchObject({ status: "settled", humans: 4, bots: 0 });
+    expect(named("settled_with_incomplete_history")).toHaveLength(1);
+    expect(named("seat_bot_status_unknown")).toEqual([
+      expect.objectContaining({ players: [bundle.authorities[1]!.toBase58()] }),
+    ]);
+    await tracker.stop();
+  });
+
+  it("corrects the lobby counts on the next cycle", async () => {
+    const { l1, store, bundle, tracker } = await seedRoom(168n, { lobby: {} });
+    seatPageBots(l1, bundle);
+    await seedAccounts(l1, bundle, { notify: false });
+    await tracker.start();
+    await flushMicrotasks();
+    await tracker.runDiscoveryCycle();
+    expect(store.rooms.get("168")).toMatchObject({ status: "lobby", humans: 1, bots: 3 });
+    await tracker.stop();
+  });
+
+  it.each(["running", "settling"] as const)(
+    "saves a %s room at once and corrects it when the joins are read",
+    async (state) => {
+      const { l1, er, store, bundle, tracker, botFlags } = await seedRoom(
+        169n,
+        { [state]: {} } as unknown as RoomAccount["state"],
+        { delegationComplete: true },
+      );
+      seatPageBots(l1, bundle);
+      await seedAccounts(l1, bundle, { owner: DELEGATION_PROGRAM_ID, notify: false });
+      await seedAccounts(er, bundle, { notify: false });
+      let release = () => {};
+      const held = new Promise<void>((resolve) => (release = resolve));
+      const original = l1.getSignaturesForAddress.bind(l1);
+      vi.spyOn(l1, "getSignaturesForAddress").mockImplementation(async (address, options) => {
+        await held;
+        return original(address, options);
+      });
+
+      await tracker.start();
+      await flushMicrotasks();
+      expect(store.rooms.get("169")).toMatchObject({ humans: 4, bots: 0 });
+
+      release();
+      await flushMicrotasks();
+      expect(store.rooms.get("169")).toMatchObject({ humans: 1, bots: 3 });
+      if (state === "settling") {
+        expect(botFlags()).toEqual({ 0: false, 1: true, 2: true, 3: true });
+      }
+      await tracker.stop();
+    },
+  );
 });

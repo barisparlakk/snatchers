@@ -101,6 +101,8 @@ export interface ComputeResultsInput {
   readonly stealStatsByPlayer?: ReadonlyMap<string, PlayerStealStats>;
   readonly tagsByPlayer?: ReadonlyMap<string, number>;
   readonly cashedOutCreatures?: readonly CashedOutCreatureRecord[];
+  /** Seat authorities that are bots although `PlayerState.is_bot` is false. */
+  readonly pageBots?: ReadonlySet<string>;
 }
 
 export interface ComputedRoundOutcome {
@@ -189,10 +191,14 @@ function toMvpJson(creature: ResolvedCreature): MvpCreatureJson {
   };
 }
 
-/** Counts hydrated human and bot seats from a snapshot, always within `room.maxPlayers`. */
+/**
+ * Counts hydrated human and bot seats from a snapshot, always within `room.maxPlayers`.
+ * `pageBots` holds the authorities of bots that joined like ordinary players.
+ */
 export function countHumansAndBots(
   room: RoomAccount,
   players: ReadonlyMap<number, { readonly state: PlayerStateAccount }>,
+  pageBots: ReadonlySet<string> = new Set(),
 ): { humans: number; bots: number } {
   let humans = 0;
   let bots = 0;
@@ -201,7 +207,7 @@ export function countHumansAndBots(
     if (!authority || !isSeatOccupied(authority)) continue;
     const player = players.get(seat);
     if (!player) continue;
-    if (player.state.isBot) {
+    if (player.state.isBot || pageBots.has(authority.toBase58())) {
       bots++;
     } else {
       humans++;
@@ -247,7 +253,10 @@ export function computeRoundResults(input: ComputeResultsInput): ComputedRoundOu
     const baseSnap = bases.get(seat);
 
     seatAuthority.set(seat, (playerSnap?.authority ?? authority).toBase58());
-    seatIsBot.set(seat, playerSnap?.state.isBot ?? false);
+    seatIsBot.set(
+      seat,
+      (playerSnap?.state.isBot ?? false) || (input.pageBots?.has(authority.toBase58()) ?? false),
+    );
     seatCash.set(seat, playerSnap ? bnToBigInt(playerSnap.state.cash) : 0n);
 
     const pedestals: Array<ResolvedCreature | null> = Array.from(

@@ -63,7 +63,7 @@ A room is written only when one of its columns changed since the last successful
 | `room_pda` | Derived `["room", id_le_bytes]` PDA (base58). |
 | `status` | Monotonic lifecycle mapping: onchain `Lobby` → `lobby`, `Running` → `running`, `Settling` (ER bell rung) → `ended`, `Ended`/`Settled` (L1 `finalize_room` complete) → `settled`. Status never moves backwards and `settled` rows are never overwritten. |
 | `max_players` | `Room.max_players` (`1..6`). |
-| `humans`, `bots` | Count of occupied seats with `PlayerState.is_bot == false` / `true`. |
+| `humans`, `bots` | Count of occupied seats that are players / bots, see [Bots](#bots). |
 | `started_at` | Watcher UTC timestamp when `Running` is first observed (preserved across updates). |
 | `ended_at` | Watcher UTC timestamp when `Settling`/`Ended` or aborted closure is first observed (preserved across updates). |
 | `winner` | Rank-1 `player_pubkey` from `results` once ended/settled; `null` for open rooms or aborted lobbies. |
@@ -80,7 +80,7 @@ Money columns (`net_worth`, `final_cash`, `biggest_steal_value`) and `mvp_creatu
 | `player_pubkey` | `PlayerState.authority` / occupied seat pubkey in `Room.players`. |
 | `display_name` | `null` (no onchain name registry exists yet). |
 | `base_idx` | Occupied seat index `0..5` (drives seat colors in web UI). |
-| `is_bot` | `PlayerState.is_bot`. |
+| `is_bot` | See [Bots](#bots). The leaderboard views leave these rows out. |
 | `rank` | `1..6`, sorted deterministically by `net_worth` desc, `steals` desc, `final_cash` desc, `player_pubkey` asc. |
 | `final_cash` | `PlayerState.cash` (plus bank value of any carried bought creature if all 6 pedestals were full at the bell). |
 | `net_worth` | `final_cash + Σ bank_value(creatures on own pedestals)` after returning carried creatures at the bell. |
@@ -89,6 +89,12 @@ Money columns (`net_worth`, `final_cash`, `biggest_steal_value`) and `mvp_creatu
 | `tags` | Derived strictly when live ER state transitions prove a tag (`carrying.kind == Stolen` → `null` AND `stunned_until_slot` strictly increased; `raid.rs::tag` is the only instruction that writes `stunned_until_slot`). Never guessed; stays `0` with a warning log when unobserved. |
 | `creatures_cashed_out`, `cashed_out_assets` | Deduplicated `CreatureCashedOut` events parsed from L1 transactions for the room at settlement. |
 | `mvp_creature` | Highest-value creature owned at round end as `{ species, rarity, mutation, bank_value }` with numeric IDs (or `null` if none). |
+
+### Bots
+
+A seat is a bot when `PlayerState.is_bot` is true, or when another player of the same room paid for its join. A guest's own page seats its bots with the ordinary `join_room`, so `is_bot` stays false for them, but the guest's wallet is the fee payer of their join transaction. Real players pay for their own join.
+
+The watcher reads the fee payer from the seat's `join_room` transaction on L1, once per seat. Lobbies and running rounds are saved without waiting for it and corrected afterwards. A settlement waits for it. If the join is never found, the on-chain flag is kept and `seat_bot_status_unknown` is logged.
 
 ### Aborted lobbies
 
@@ -105,7 +111,7 @@ Because `cash_out` empties a pedestal on L1 immediately after `finalize_room`, r
 
 ### Failed reads during settlement
 
-`settled` rows are final, so a room is not settled while an RPC error hides part of its history (L1 seats, L1 signatures and transactions, Core asset traits, ER steal logs). It stays `ended` and is tried again after 2 seconds, doubling up to 30 seconds. The tenth failed attempt settles it with what is known and logs `settled_with_incomplete_history`.
+`settled` rows are final, so a room is not settled while an RPC error hides part of its history (L1 seats, L1 signatures and transactions, the join of a seat, Core asset traits, ER steal logs). It stays `ended` and is tried again after 2 seconds, doubling up to 30 seconds. The tenth failed attempt settles it with what is known and logs `settled_with_incomplete_history`.
 
 ## What is not available yet
 
