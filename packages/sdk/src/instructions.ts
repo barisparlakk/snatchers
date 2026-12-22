@@ -19,7 +19,8 @@ import {
   VRF_EPHEMERAL_QUEUE_ID,
   VRF_PROGRAM_ID,
 } from "./constants.js";
-import { getSnatchersCoder } from "./idl/index.js";
+import type { PlayerStateAccount } from "./accounts.js";
+import { getCamelCaseIdl, getSnatchersCoder } from "./idl/index.js";
 import {
   findBasePda,
   findBotAuthorityPda,
@@ -35,6 +36,14 @@ import {
   toU64BigInt,
   type U64Input,
 } from "./pda.js";
+
+/** The IDL fields the gameplay builders read for each account. */
+interface IdlInstructionAccount {
+  name: string;
+  writable?: boolean;
+  signer?: boolean;
+  optional?: boolean;
+}
 
 function encodeInstructionData(name: string, args: Record<string, unknown>): Buffer {
   return getSnatchersCoder().instruction.encode(name, args);
@@ -631,4 +640,214 @@ export function buildProcessUndelegationIx(
   });
 
   return new TransactionInstruction({ programId, keys, data });
+}
+
+/** The seat that acts, and the room it plays in. Shared by every gameplay instruction. */
+export interface SeatActionParams {
+  /** Transaction signer: the player authority or its session key. */
+  payer: PublicKey;
+  room: U64Input | PublicKey;
+  /** `Room.players` of the current round, from any snapshot. The roster is fixed once it starts. */
+  players: readonly PublicKey[];
+  /** The acting player's own seat. */
+  baseIdx: number;
+  /** Session token PDA when `payer` is a session key. */
+  sessionToken?: PublicKey | null;
+  programId?: PublicKey;
+}
+
+type GameplayInstruction =
+  | "buy"
+  | "place"
+  | "sellToBank"
+  | "buyInsurance"
+  | "lockDoor"
+  | "grab"
+  | "deposit"
+  | "tag"
+  | "drop";
+
+/** Player and base addresses of an occupied seat. */
+function seatAddresses(room: PublicKey, params: SeatActionParams, baseIdx: number) {
+  const programId = params.programId ?? SNATCHERS_PROGRAM_ID;
+  const authority = params.players[baseIdx];
+  if (!authority || authority.equals(PublicKey.default)) {
+    throw new RangeError(`Seat ${baseIdx} is empty`);
+  }
+  return {
+    player: findPlayerPda(room, authority, programId)[0],
+    base: findBasePda(room, baseIdx, programId)[0],
+  };
+}
+
+/**
+ * Assembles a gameplay instruction. Account order and flags come from the IDL. With
+ * `settlesIncome`, the seats that aren't named accounts follow as writable player/base pairs,
+ * because the program settles every seat's income before a pedestal changes.
+ */
+function buildSeatActionIx(
+  name: GameplayInstruction,
+  params: SeatActionParams,
+  options: {
+    args?: Record<string, unknown>;
+    rivalIdx?: number | null;
+    rivalNames?: readonly [player: string, base: string];
+    settlesIncome?: boolean;
+  } = {},
+): TransactionInstruction {
+  const programId = params.programId ?? SNATCHERS_PROGRAM_ID;
+  const room = resolveRoomAddress(params.room, programId);
+  const own = seatAddresses(room, params, params.baseIdx);
+  const rivalIdx = options.rivalIdx ?? null;
+  const rival = rivalIdx === null ? null : seatAddresses(room, params, rivalIdx);
+  const [rivalPlayer, rivalBase] = options.rivalNames ?? ["rivalPlayer", "rivalBase"];
+  const accounts: Record<string, PublicKey | null> = {
+    payer: params.payer,
+    room,
+    ...own,
+    sessionToken: params.sessionToken ?? null,
+    [rivalPlayer]: rival?.player ?? null,
+    [rivalBase]: rival?.base ?? null,
+    magicProgram: MAGIC_PROGRAM_ID,
+    magicContext: MAGIC_CONTEXT_ID,
+  };
+
+  const definition = getCamelCaseIdl().instructions.find((ix) => ix.name === name)!;
+  const keys = (definition.accounts as readonly IdlInstructionAccount[]).map((account) => {
+    const pubkey = accounts[account.name];
+    if (pubkey === undefined || (pubkey === null && !account.optional)) {
+      throw new Error(`${name} needs the account ${account.name}`);
+    }
+    // Anchor marks a missing optional account with the program ID.
+    return {
+      pubkey: pubkey ?? programId,
+      isSigner: account.signer ?? false,
+      isWritable: pubkey !== null && (account.writable ?? false),
+    };
+  });
+  if (options.settlesIncome) {
+    params.players.forEach((authority, seat) => {
+      if (authority.equals(PublicKey.default) || seat === params.baseIdx || seat === rivalIdx) {
+        return;
+      }
+      const { player, base } = seatAddresses(room, params, seat);
+      keys.push(
+        { pubkey: player, isSigner: false, isWritable: true },
+        { pubkey: base, isSigner: false, isWritable: true },
+      );
+    });
+  }
+  return new TransactionInstruction({
+    programId,
+    keys,
+    data: encodeInstructionData(name, options.args ?? {}),
+  });
+}
+
+export interface BuyParams extends SeatActionParams {
+  /** Index into `Room.conveyor`. */
+  beltSlot: number;
+  /** `creature.id` the player saw there. The program rejects the buy if the slot changed. */
+  expectedCreatureId: U64Input;
+}
+
+/** Buys a creature off the belt and carries it. The player must be within 40 px of it. */
+export function buildBuyIx(params: BuyParams): TransactionInstruction {
+  return buildSeatActionIx("buy", params, {
+    args: { beltSlot: params.beltSlot, expectedCreatureId: toBN(params.expectedCreatureId) },
+  });
+}
+
+export interface OwnPedestalParams extends SeatActionParams {
+  pedestalIdx: number;
+}
+
+/** Puts the bought creature on a free pedestal. The player must be inside their own base. */
+export function buildPlaceIx(params: OwnPedestalParams): TransactionInstruction {
+  return buildSeatActionIx("place", params, {
+    args: { pedestalIdx: params.pedestalIdx },
+    settlesIncome: true,
+  });
+}
+
+/** Sells a placed creature for its bank value, from inside the player's own base. */
+export function buildSellToBankIx(params: OwnPedestalParams): TransactionInstruction {
+  return buildSeatActionIx("sellToBank", params, {
+    args: { pedestalIdx: params.pedestalIdx },
+    settlesIncome: true,
+  });
+}
+
+/** Insures one occupied pedestal, from inside the player's own base. */
+export function buildBuyInsuranceIx(params: OwnPedestalParams): TransactionInstruction {
+  return buildSeatActionIx("buyInsurance", params, { args: { pedestalIdx: params.pedestalIdx } });
+}
+
+/** Locks the player's own door from anywhere. */
+export function buildLockDoorIx(params: SeatActionParams): TransactionInstruction {
+  return buildSeatActionIx("lockDoor", params);
+}
+
+export interface GrabParams extends SeatActionParams {
+  /** Seat of the base being raided. */
+  rivalIdx: number;
+  pedestalIdx: number;
+}
+
+/** Grabs a creature from a rival's pedestal. The player must be inside that base, near it. */
+export function buildGrabIx(params: GrabParams): TransactionInstruction {
+  return buildSeatActionIx("grab", params, {
+    args: { baseIdx: params.rivalIdx, pedestalIdx: params.pedestalIdx },
+    rivalIdx: params.rivalIdx,
+    settlesIncome: true,
+  });
+}
+
+export interface TagParams extends SeatActionParams {
+  /** Seat of the thief who carries one of the player's creatures. */
+  carrierIdx: number;
+}
+
+/** Tags a nearby thief: the creature returns to its pedestal and the thief is stunned. */
+export function buildTagIx(params: TagParams): TransactionInstruction {
+  return buildSeatActionIx("tag", params, {
+    args: { carrierBaseIdx: params.carrierIdx },
+    rivalIdx: params.carrierIdx,
+    settlesIncome: true,
+  });
+}
+
+export interface CarryActionParams extends SeatActionParams {
+  /** Seat the carried creature was stolen from: `stolenFromSeat(playerState)`. Null if bought. */
+  victimIdx: number | null;
+}
+
+/** Seat a carried creature was stolen from, or null when it was bought or nothing is carried. */
+export function stolenFromSeat(player: Pick<PlayerStateAccount, "carrying">): number | null {
+  const carrying = player.carrying;
+  return carrying && "stolen" in carrying.kind ? carrying.fromBase : null;
+}
+
+/**
+ * Stores the carried creature after the player crossed their own door inward. A stolen creature
+ * changes owner here, and the program commits both bases to L1 in the same transaction.
+ */
+export function buildDepositIx(params: CarryActionParams): TransactionInstruction {
+  return buildSeatActionIx("deposit", params, {
+    rivalIdx: params.victimIdx,
+    rivalNames: ["victimPlayer", "victimBase"],
+    settlesIncome: true,
+  });
+}
+
+/**
+ * Drops the carried creature: a stolen one returns to its owner, a bought one to the belt. Fails
+ * with `BeltFull` when a bought creature has no belt slot to go to.
+ */
+export function buildDropIx(params: CarryActionParams): TransactionInstruction {
+  return buildSeatActionIx("drop", params, {
+    rivalIdx: params.victimIdx,
+    rivalNames: ["victimPlayer", "victimBase"],
+    settlesIncome: params.victimIdx !== null,
+  });
 }

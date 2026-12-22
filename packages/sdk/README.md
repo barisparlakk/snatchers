@@ -9,7 +9,7 @@ Built for both the browser game client (`apps/web`) and the Node bot runner (`ap
 - **Self-contained IDL & types**: bundles `snatchers.json` and `Snatchers` types in `src/idl/`.
 - **PDA helpers**: `findConfigPda`, `findRoomPda`, `findPlayerPda`, `findBasePda`, plus delegation and undelegation PDAs.
 - **Typed account decoders & fetchers**: `decodeConfig`, `decodeRoom`, `decodePlayerState`, `decodeBase`, `fetchConfig`, `fetchRoom`, `fetchPlayerState`, `fetchBase`, `fetchRoomSnapshot`.
-- **Instruction builders** for every IDL instruction a client can send (`init_config`, `create_room`, `join_room`, `delegate_player`, `delegate_base`, `delegate_room`, `start_round`, `schedule_crank`, `crank_tick`, `move_player`, `end_round`, `add_bot_authority`, `remove_bot_authority`, `assign_bot`, `settle_round`, `abort_room`, `finalize_room`, `process_undelegation`).
+- **Instruction builders** for every IDL instruction a client can send (`init_config`, `create_room`, `join_room`, `delegate_player`, `delegate_base`, `delegate_room`, `start_round`, `schedule_crank`, `crank_tick`, `move_player`, `buy`, `place`, `sell_to_bank`, `buy_insurance`, `lock_door`, `grab`, `deposit`, `tag`, `drop`, `end_round`, `add_bot_authority`, `remove_bot_authority`, `assign_bot`, `settle_round`, `abort_room`, `finalize_room`, `process_undelegation`).
 - **`ConnectionManager`**: manages L1 RPC, ER RPC + ER WebSocket, and ordered RPC fallback lists (defaults: devnet L1 `https://api.devnet.solana.com`, ER `https://devnet-eu.magicblock.app` / `wss://devnet-eu.magicblock.app`).
 - **Real-time subscriptions**: `subscribeRoom(roomId, cb)` subscribes to `Room` plus every `PlayerState` and `Base` on the ER WebSocket and emits decoded snapshots.
 - **Senders & typed errors**: fire-and-forget `sendMove` (`skipPreflight: true`, auto-incrementing per-player `u64` `client_sequence`), confirmed `sendAndConfirm`, and `SnatchersProgramError` decoding all IDL error codes.
@@ -365,7 +365,7 @@ Each session key gets a 0.01 SOL top-up. When a session is replaced or expires, 
 
 ## Movement and reconnects
 
-`MoveSender` turns per-frame positions into `move_player` transactions. It sends at 10 Hz, always picks the furthest queued position that is one legal step away, and adds `rivalBase` when a step enters a rival base.
+`MoveSender` turns per-frame positions into `move_player` transactions. It sends at 10 Hz, always picks the furthest queued position that is one legal step away, and adds `rivalBase` to every step that ends in a rival base.
 
 ```ts
 const mover = client.createMoveSender(session.signer, {
@@ -377,9 +377,39 @@ const mover = client.createMoveSender(session.signer, {
   getContext: () => ({ carrying: me.carrying !== null }),
 });
 mover.push(localX, localY); // every frame
-mover.reset(me.x, me.y); // after the chain disagreed
+mover.confirm(me.x, me.y); // on every PlayerState update of this player
+mover.reset(me.x, me.y); // after a tag or another jump the player didn't make
 ```
 
-Moves skip preflight, so a program rejection doesn't come back as an error. Compare `PlayerState.lastMoveSequence` and the position, and call `reset`.
+Moves skip preflight, so a program rejection doesn't come back as an error. They can also overtake each other, and then the program refuses every step after the late one as `TooFast`. With `confirm`, the sender notices within 600 ms, goes back to the confirmed position and repeats the missing steps, so the player doesn't jump back. `onRewind` reports it.
 
-`subscribeRoom` re-reads the whole room after a dropped WebSocket reconnects or the ER endpoint changes, and emits one snapshot with `updatedKind: "resync"`. `onConnectionState` reports `connected` and `disconnected`. The returned function unsubscribes; its `resync()` forces a re-read.
+`subscribeRoom` re-reads the whole room after a dropped WebSocket reconnects or the ER endpoint changes, and emits a snapshot with `updatedKind: "resync"`. It reads once more a second later, for changes made while web3.js was subscribing again. `onConnectionState` reports `connected` and `disconnected`. The returned function unsubscribes; its `resync()` forces a re-read.
+
+## Gameplay actions
+
+Every gameplay builder takes the same seat fields. Send them to the ER with `sendAndConfirmEr`.
+
+```ts
+const seat = {
+  payer: session.signer.publicKey,
+  sessionToken: session.sessionToken,
+  room: roomId,
+  players: snapshot.room.players, // fixed once the round starts
+  baseIdx: me.baseIdx,
+};
+
+await client.sendAndConfirmEr(session.signer, buildGrabIx({ ...seat, rivalIdx: 4, pedestalIdx: 0 }));
+```
+
+| Builder | Extra fields | Where the player must be |
+| --- | --- | --- |
+| `buildBuyIx` | `beltSlot`, `expectedCreatureId` | Within 40 px of the creature on the belt |
+| `buildPlaceIx`, `buildSellToBankIx`, `buildBuyInsuranceIx` | `pedestalIdx` | Inside their own base |
+| `buildLockDoorIx` | none | Anywhere |
+| `buildGrabIx` | `rivalIdx`, `pedestalIdx` | Inside the rival base, near the pedestal |
+| `buildTagIx` | `carrierIdx` | Near the thief |
+| `buildDepositIx`, `buildDropIx` | `victimIdx: stolenFromSeat(me)` | Deposit: through their own door. Drop: anywhere |
+
+The builders add the other seats' accounts where the program settles income, so pass the full `players` list. A failed action throws `SnatchersProgramError`; its `errorName` says why, for example `LockRecharging` or `CreatureNotAvailable`.
+
+A stolen deposit commits both bases to Solana. `parseCreatureStolen(logs)` reads the `CreatureStolen` event from its transaction logs. Show an explorer link only when `committed` is true: the ER takes 10 commits per base each round, and later steals reach Solana at settlement.

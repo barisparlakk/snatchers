@@ -181,6 +181,132 @@
       ]
     },
     {
+      "name": "buy",
+      "discriminator": [102, 6, 61, 18, 1, 218, 235, 234],
+      "accounts": [
+        {
+          "name": "payer",
+          "signer": true
+        },
+        {
+          "name": "room",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [114, 111, 111, 109]
+              },
+              {
+                "kind": "account",
+                "path": "room.id",
+                "account": "Room"
+              }
+            ]
+          },
+          "relations": ["player"]
+        },
+        {
+          "name": "player",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [112, 108, 97, 121, 101, 114]
+              },
+              {
+                "kind": "account",
+                "path": "room"
+              },
+              {
+                "kind": "account",
+                "path": "player.authority",
+                "account": "PlayerState"
+              }
+            ]
+          }
+        },
+        {
+          "name": "session_token",
+          "optional": true
+        }
+      ],
+      "args": [
+        {
+          "name": "belt_slot",
+          "type": "u8"
+        },
+        {
+          "name": "expected_creature_id",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "buy_insurance",
+      "discriminator": [20, 118, 1, 239, 176, 123, 243, 50],
+      "accounts": [
+        {
+          "name": "payer",
+          "signer": true
+        },
+        {
+          "name": "room",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [114, 111, 111, 109]
+              },
+              {
+                "kind": "account",
+                "path": "room.id",
+                "account": "Room"
+              }
+            ]
+          },
+          "relations": ["player", "base"]
+        },
+        {
+          "name": "player",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [112, 108, 97, 121, 101, 114]
+              },
+              {
+                "kind": "account",
+                "path": "room"
+              },
+              {
+                "kind": "account",
+                "path": "player.authority",
+                "account": "PlayerState"
+              }
+            ]
+          }
+        },
+        {
+          "name": "session_token",
+          "optional": true
+        },
+        {
+          "name": "base",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "pedestal_idx",
+          "type": "u8"
+        }
+      ]
+    },
+    {
       "name": "crank_tick",
       "discriminator": [150, 187, 23, 252, 153, 201, 51, 133],
       "accounts": [
@@ -600,6 +726,151 @@
       "args": []
     },
     {
+      "name": "deposit",
+      "discriminator": [242, 35, 198, 137, 82, 225, 242, 182],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "room",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [114, 111, 111, 109]
+              },
+              {
+                "kind": "account",
+                "path": "room.id",
+                "account": "Room"
+              }
+            ]
+          },
+          "relations": ["player", "base"]
+        },
+        {
+          "name": "player",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [112, 108, 97, 121, 101, 114]
+              },
+              {
+                "kind": "account",
+                "path": "room"
+              },
+              {
+                "kind": "account",
+                "path": "player.authority",
+                "account": "PlayerState"
+              }
+            ]
+          }
+        },
+        {
+          "name": "session_token",
+          "optional": true
+        },
+        {
+          "name": "base",
+          "writable": true
+        },
+        {
+          "name": "victim_player",
+          "writable": true,
+          "optional": true
+        },
+        {
+          "name": "victim_base",
+          "writable": true,
+          "optional": true
+        },
+        {
+          "name": "magic_program",
+          "address": "Magic11111111111111111111111111111111111111"
+        },
+        {
+          "name": "magic_context",
+          "writable": true,
+          "address": "MagicContext1111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "drop",
+      "discriminator": [91, 71, 28, 206, 130, 176, 162, 145],
+      "accounts": [
+        {
+          "name": "payer",
+          "signer": true
+        },
+        {
+          "name": "room",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [114, 111, 111, 109]
+              },
+              {
+                "kind": "account",
+                "path": "room.id",
+                "account": "Room"
+              }
+            ]
+          },
+          "relations": ["player", "base"]
+        },
+        {
+          "name": "player",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [112, 108, 97, 121, 101, 114]
+              },
+              {
+                "kind": "account",
+                "path": "room"
+              },
+              {
+                "kind": "account",
+                "path": "player.authority",
+                "account": "PlayerState"
+              }
+            ]
+          }
+        },
+        {
+          "name": "session_token",
+          "optional": true
+        },
+        {
+          "name": "base"
+        },
+        {
+          "name": "victim_player",
+          "writable": true,
+          "optional": true
+        },
+        {
+          "name": "victim_base",
+          "writable": true,
+          "optional": true
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "end_round",
       "discriminator": [54, 47, 1, 200, 250, 6, 144, 63],
       "accounts": [
@@ -655,6 +926,81 @@
         }
       ],
       "args": []
+    },
+    {
+      "name": "grab",
+      "discriminator": [166, 108, 246, 251, 19, 39, 76, 111],
+      "accounts": [
+        {
+          "name": "payer",
+          "signer": true
+        },
+        {
+          "name": "room",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [114, 111, 111, 109]
+              },
+              {
+                "kind": "account",
+                "path": "room.id",
+                "account": "Room"
+              }
+            ]
+          },
+          "relations": ["player", "base"]
+        },
+        {
+          "name": "player",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [112, 108, 97, 121, 101, 114]
+              },
+              {
+                "kind": "account",
+                "path": "room"
+              },
+              {
+                "kind": "account",
+                "path": "player.authority",
+                "account": "PlayerState"
+              }
+            ]
+          }
+        },
+        {
+          "name": "session_token",
+          "optional": true
+        },
+        {
+          "name": "base",
+          "writable": true
+        },
+        {
+          "name": "rival_player",
+          "writable": true
+        },
+        {
+          "name": "rival_base",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "base_idx",
+          "type": "u8"
+        },
+        {
+          "name": "pedestal_idx",
+          "type": "u8"
+        }
+      ]
     },
     {
       "name": "init_config",
@@ -777,6 +1123,62 @@
       ]
     },
     {
+      "name": "lock_door",
+      "discriminator": [30, 104, 3, 78, 192, 50, 249, 192],
+      "accounts": [
+        {
+          "name": "payer",
+          "signer": true
+        },
+        {
+          "name": "room",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [114, 111, 111, 109]
+              },
+              {
+                "kind": "account",
+                "path": "room.id",
+                "account": "Room"
+              }
+            ]
+          },
+          "relations": ["player", "base"]
+        },
+        {
+          "name": "player",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [112, 108, 97, 121, 101, 114]
+              },
+              {
+                "kind": "account",
+                "path": "room"
+              },
+              {
+                "kind": "account",
+                "path": "player.authority",
+                "account": "PlayerState"
+              }
+            ]
+          }
+        },
+        {
+          "name": "session_token",
+          "optional": true
+        },
+        {
+          "name": "base",
+          "writable": true
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "move_player",
       "discriminator": [17, 58, 68, 221, 186, 117, 140, 231],
       "accounts": [
@@ -844,6 +1246,69 @@
         {
           "name": "client_sequence",
           "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "place",
+      "discriminator": [143, 53, 56, 40, 41, 16, 5, 75],
+      "accounts": [
+        {
+          "name": "payer",
+          "signer": true
+        },
+        {
+          "name": "room",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [114, 111, 111, 109]
+              },
+              {
+                "kind": "account",
+                "path": "room.id",
+                "account": "Room"
+              }
+            ]
+          },
+          "relations": ["player", "base"]
+        },
+        {
+          "name": "player",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [112, 108, 97, 121, 101, 114]
+              },
+              {
+                "kind": "account",
+                "path": "room"
+              },
+              {
+                "kind": "account",
+                "path": "player.authority",
+                "account": "PlayerState"
+              }
+            ]
+          }
+        },
+        {
+          "name": "session_token",
+          "optional": true
+        },
+        {
+          "name": "base",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "pedestal_idx",
+          "type": "u8"
         }
       ]
     },
@@ -990,6 +1455,69 @@
       "args": []
     },
     {
+      "name": "sell_to_bank",
+      "discriminator": [190, 197, 194, 186, 69, 189, 46, 70],
+      "accounts": [
+        {
+          "name": "payer",
+          "signer": true
+        },
+        {
+          "name": "room",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [114, 111, 111, 109]
+              },
+              {
+                "kind": "account",
+                "path": "room.id",
+                "account": "Room"
+              }
+            ]
+          },
+          "relations": ["player", "base"]
+        },
+        {
+          "name": "player",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [112, 108, 97, 121, 101, 114]
+              },
+              {
+                "kind": "account",
+                "path": "room"
+              },
+              {
+                "kind": "account",
+                "path": "player.authority",
+                "account": "PlayerState"
+              }
+            ]
+          }
+        },
+        {
+          "name": "session_token",
+          "optional": true
+        },
+        {
+          "name": "base",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "pedestal_idx",
+          "type": "u8"
+        }
+      ]
+    },
+    {
       "name": "settle_round",
       "discriminator": [40, 101, 18, 1, 31, 129, 52, 77],
       "accounts": [
@@ -1065,6 +1593,77 @@
       "args": []
     },
     {
+      "name": "tag",
+      "discriminator": [62, 126, 95, 189, 228, 237, 42, 150],
+      "accounts": [
+        {
+          "name": "payer",
+          "signer": true
+        },
+        {
+          "name": "room",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [114, 111, 111, 109]
+              },
+              {
+                "kind": "account",
+                "path": "room.id",
+                "account": "Room"
+              }
+            ]
+          },
+          "relations": ["player", "base"]
+        },
+        {
+          "name": "player",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [112, 108, 97, 121, 101, 114]
+              },
+              {
+                "kind": "account",
+                "path": "room"
+              },
+              {
+                "kind": "account",
+                "path": "player.authority",
+                "account": "PlayerState"
+              }
+            ]
+          }
+        },
+        {
+          "name": "session_token",
+          "optional": true
+        },
+        {
+          "name": "base",
+          "writable": true
+        },
+        {
+          "name": "rival_player",
+          "writable": true
+        },
+        {
+          "name": "rival_base",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "carrier_base_idx",
+          "type": "u8"
+        }
+      ]
+    },
+    {
       "name": "vrf_callback",
       "discriminator": [248, 224, 55, 227, 56, 10, 108, 36],
       "accounts": [
@@ -1125,6 +1724,12 @@
     {
       "name": "Room",
       "discriminator": [156, 199, 67, 27, 222, 23, 185, 94]
+    }
+  ],
+  "events": [
+    {
+      "name": "CreatureStolen",
+      "discriminator": [213, 218, 183, 248, 197, 199, 2, 0]
     }
   ],
   "errors": [
@@ -1297,6 +1902,46 @@
       "code": 6033,
       "name": "CrankAlreadyScheduled",
       "msg": "The room already has a Hydra crank"
+    },
+    {
+      "code": 6034,
+      "name": "EmptyBeltSlot",
+      "msg": "The selected conveyor slot has no active creature"
+    },
+    {
+      "code": 6035,
+      "name": "NotCarrying",
+      "msg": "The player is not carrying a creature"
+    },
+    {
+      "code": 6036,
+      "name": "InvalidPedestal",
+      "msg": "The pedestal index is outside the base"
+    },
+    {
+      "code": 6037,
+      "name": "EmptyPedestal",
+      "msg": "The selected pedestal has no creature"
+    },
+    {
+      "code": 6038,
+      "name": "DepositCrossingRequired",
+      "msg": "Cross your own door inward while carrying this creature"
+    },
+    {
+      "code": 6039,
+      "name": "LockRecharging",
+      "msg": "The door lock is still active or recharging"
+    },
+    {
+      "code": 6040,
+      "name": "SlotDurationMismatch",
+      "msg": "The room's slot duration does not match the selected validator"
+    },
+    {
+      "code": 6041,
+      "name": "BeltFull",
+      "msg": "The conveyor has no free slot for the dropped creature"
     }
   ],
   "types": [
@@ -1346,6 +1991,11 @@
             "name": "reserved_pedestals",
             "docs": ["Bit per pedestal kept for its owner while a grabbed creature is carried."],
             "type": "u8"
+          },
+          {
+            "name": "commit_count",
+            "docs": ["Commits to L1 since delegation. `deposit` stops at `MAX_SPONSORED_COMMITS`."],
+            "type": "u8"
           }
         ]
       }
@@ -1369,7 +2019,13 @@
           },
           {
             "name": "position",
+            "docs": ["Initial horizontal offset in pixels from the start of the belt."],
             "type": "u16"
+          },
+          {
+            "name": "from_right",
+            "docs": ["The item rides from right to left, toward the start of the belt."],
+            "type": "bool"
           }
         ]
       }
@@ -1507,6 +2163,50 @@
           {
             "name": "steal_count",
             "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "CreatureStolen",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "room",
+            "type": "pubkey"
+          },
+          {
+            "name": "creature_id",
+            "type": "u64"
+          },
+          {
+            "name": "from_base",
+            "type": "u8"
+          },
+          {
+            "name": "to_base",
+            "type": "u8"
+          },
+          {
+            "name": "thief",
+            "type": "pubkey"
+          },
+          {
+            "name": "victim",
+            "type": "pubkey"
+          },
+          {
+            "name": "steal_count",
+            "type": "u8"
+          },
+          {
+            "name": "committed",
+            "docs": [
+              "This transaction also commits both bases to L1. When false, the steal reaches L1 with",
+              "a later commit or at settlement."
+            ],
+            "type": "bool"
           }
         ]
       }
@@ -1756,6 +2456,13 @@
           {
             "name": "vrf_request_pending",
             "type": "bool"
+          },
+          {
+            "name": "vrf_request_slot",
+            "docs": [
+              "Slot of the outstanding VRF request. A lost request is sent again after a timeout."
+            ],
+            "type": "u64"
           }
         ]
       }

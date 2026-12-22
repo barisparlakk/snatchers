@@ -49,6 +49,11 @@ function makeRoom(opts: {
     delegationComplete: opts.delegationComplete ?? true,
     nextCreatureSeq: 0,
     delegationDeadlineUnixTs: new BN(0),
+    lastIncomeSlot: new BN(0),
+    incomeRemainders: [0, 0, 0, 0, 0, 0],
+    crankScheduled: false,
+    vrfRequestPending: false,
+    vrfRequestSlot: new BN(0),
   };
 }
 

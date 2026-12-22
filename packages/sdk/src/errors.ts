@@ -37,6 +37,14 @@ export const SnatchersErrorCode = {
   BotsDisabled: 6031,
   InvalidBotAuthority: 6032,
   CrankAlreadyScheduled: 6033,
+  EmptyBeltSlot: 6034,
+  NotCarrying: 6035,
+  InvalidPedestal: 6036,
+  EmptyPedestal: 6037,
+  DepositCrossingRequired: 6038,
+  LockRecharging: 6039,
+  SlotDurationMismatch: 6040,
+  BeltFull: 6041,
 } as const;
 
 export type SnatchersErrorName = keyof typeof SnatchersErrorCode;

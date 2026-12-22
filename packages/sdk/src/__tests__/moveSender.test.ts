@@ -1,10 +1,17 @@
-import { ARENA_CONTRACT, MAX_STEP_PX, crossesWall } from "shared";
+import {
+  ARENA_CONTRACT,
+  MAX_STEP_PX,
+  MOVE_WINDOW_MS,
+  crossesWall,
+  getMaxRollingDistancePx,
+  getMaxStepPx,
+} from "shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   MoveSender,
-  enteredRivalBase,
   findBasePda,
   findRoomPda,
+  rivalBaseAt,
   rivalBaseForMove,
   type MoveSenderOptions,
 } from "../index.js";
@@ -54,13 +61,16 @@ describe("MoveSender", () => {
 
   it("clears the queue and reports it when no step is legal", () => {
     const onBlocked = vi.fn();
-    const { sender, sent, start } = makeSender({ onBlocked, getContext: () => ({ stunned: true }) });
+    const { sender, sent, start } = makeSender({
+      onBlocked,
+      getContext: () => ({ stunned: true }),
+    });
     sender.push(start.x + 5, start.y);
     expect(sent).toHaveLength(0);
     expect(onBlocked).toHaveBeenCalledWith(start);
   });
 
-  it("names the rival base only for the step that enters it", async () => {
+  it("names the rival base for every step that ends inside it", async () => {
     const rival = bases[1]!;
     const door = rival.door;
     const x = door.pxRect.x + Math.floor(door.pxRect.w / 2);
@@ -68,11 +78,11 @@ describe("MoveSender", () => {
     const outside = { x, y: door.line.y1 - inward };
     const inside = { x, y: door.line.y1 + 5 * inward };
     expect(crossesWall(outside, inside)).toBe(false);
-    expect(enteredRivalBase(outside, inside, 0)).toBe(1);
-    expect(enteredRivalBase(outside, inside, 1)).toBeNull();
-    expect(enteredRivalBase(inside, outside, 0)).toBeNull();
+    expect(rivalBaseAt(inside, 0)).toBe(1);
+    expect(rivalBaseAt(inside, 1)).toBeNull();
+    expect(rivalBaseAt(outside, 0)).toBeNull();
     expect(
-      rivalBaseForMove({ room: 9, from: outside, to: inside, ownBaseIdx: 0 })?.equals(
+      rivalBaseForMove({ room: 9, to: inside, ownBaseIdx: 0 })?.equals(
         findBasePda(findRoomPda(9)[0], 1)[0],
       ),
     ).toBe(true);
@@ -81,7 +91,46 @@ describe("MoveSender", () => {
     sender.push(inside.x, inside.y);
     sender.push(inside.x + 3, inside.y);
     await vi.advanceTimersByTimeAsync(300);
-    expect(sent.map((move) => move.rival)).toEqual([1, null]);
+    // The second step still names it, in case the entering step was lost.
+    expect(sent.map((move) => move.rival)).toEqual([1, 1]);
+  });
+
+  it("repeats the steps after a lost one, within the speed limit", async () => {
+    const start = { ...ARENA_CONTRACT.belt.startPx };
+    const chain = { ...start };
+    const landed: { at: number; px: number }[] = [];
+    const onRewind = vi.fn();
+    let sends = 0;
+    // A chain that loses the second step and refuses jumps and speeding.
+    const { sender } = makeSender({
+      getContext: () => ({ carrying: true }),
+      onRewind,
+      send: async (to) => {
+        sends += 1;
+        const px = Math.hypot(to.x - chain.x, to.y - chain.y);
+        const recent = landed.filter((step) => Date.now() - step.at < MOVE_WINDOW_MS);
+        const total = recent.reduce((sum, step) => sum + step.px, px);
+        if (sends !== 2 && px <= getMaxStepPx(true) && total <= getMaxRollingDistancePx(true)) {
+          landed.push({ at: Date.now(), px });
+          chain.x = to.x;
+          chain.y = to.y;
+          setTimeout(() => sender.confirm(to.x, to.y), 60);
+        }
+        return { signature: "sig", clientSequence: BigInt(sends) };
+      },
+    });
+    sender.confirm(start.x, start.y);
+    for (let step = 1; step <= 20; step++) {
+      sender.push(start.x + step * 15, start.y);
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(onRewind).toHaveBeenCalled();
+    expect(chain).toEqual({ x: start.x + 300, y: start.y });
+
+    const total = sends;
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(sends).toBe(total);
   });
 
   it("continues from the confirmed position after a reset and stops for good", async () => {
