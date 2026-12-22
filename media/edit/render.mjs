@@ -3,9 +3,11 @@
  * Renders the demo video and the 15 s cut from timeline.json.
  *
  *   node media/edit/render.mjs [--cut demo|x15] [--variant no-market|market] [--final]
+ *                              [--music-gain -10]
  *
  * Clips that are missing from media/clips are replaced by stand-ins marked PLACEHOLDER, and the
- * output file name says so. --final refuses to render with stand-ins.
+ * output file name says so. --final refuses to render with stand-ins. Voice lines in media/narration
+ * are mixed in where the timeline puts them, and missing ones are left out.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -19,6 +21,7 @@ import { layOut, loadTimeline, readLatency, toSrt } from "./lib/timeline.mjs";
 const EDIT_DIR = dirname(fileURLToPath(import.meta.url));
 const MEDIA_DIR = dirname(EDIT_DIR);
 const CLIPS_DIR = join(MEDIA_DIR, "clips");
+const NARRATION_DIR = join(MEDIA_DIR, "narration");
 const BUILD_DIR = join(MEDIA_DIR, "build");
 const WORK_DIR = join(BUILD_DIR, "work");
 const CARDS = pathToFileURL(join(EDIT_DIR, "cards")).href;
@@ -31,14 +34,20 @@ const CAPTION_FADE_SEC = 0.12;
 const LOUDNESS_LUFS = -16;
 /** Leaves room for the overshoot AAC adds, so the finished file stays under -1 dB. */
 const TRUE_PEAK_DB = -2.5;
+/** How far the music and effects step back under a voice line, and how fast. */
+const NARRATION_DUCK_DB = -11;
+const NARRATION_FADE_SEC = 0.25;
 
 const { values: options } = parseArgs({
   options: {
     cut: { type: "string" },
     variant: { type: "string", default: "no-market" },
     final: { type: "boolean", default: false },
+    "music-gain": { type: "string", default: "0" },
   },
 });
+const musicGain = Number(options["music-gain"]);
+if (!Number.isFinite(musicGain) || musicGain > 0) throw new Error("--music-gain takes dB, 0 or less");
 
 const timeline = loadTimeline(join(EDIT_DIR, "timeline.json"));
 const { width, height, fps } = timeline;
@@ -47,7 +56,7 @@ const latency = readLatency(join(EDIT_DIR, "latency.json"));
 /** RGB art and footage of any tagging both end up as limited-range BT.709. */
 const toVideo = (format = "yuv420p") => `scale=out_color_matrix=bt709:out_range=tv,format=${format}`;
 const TAG_COLOR = "setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709";
-const INTERMEDIATE = ["-c:v", "libx264", "-preset", "ultrafast", "-qp", "6", "-pix_fmt", "yuv420p"];
+const INTERMEDIATE = ["-c:v", "libx264", "-preset", "veryfast", "-qp", "10", "-pix_fmt", "yuv420p"];
 
 function ffmpeg(args) {
   const run = spawnSync("ffmpeg", ["-hide_banner", "-nostdin", "-y", ...args], {
@@ -70,6 +79,14 @@ function clipSeconds(path) {
   if (run.status !== 0) throw new Error(`Cannot read ${path}:\n${run.stderr}`);
   const info = JSON.parse(run.stdout);
   return Number(info.streams[0]?.duration ?? info.format.duration);
+}
+
+function soundSeconds(path) {
+  const run = spawnSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path], {
+    encoding: "utf8",
+  });
+  if (run.status !== 0) throw new Error(`Cannot read ${path}:\n${run.stderr}`);
+  return Number(run.stdout);
 }
 
 async function drawCards(chrome, cards) {
@@ -186,6 +203,42 @@ function masterAudio(input, output) {
   return result;
 }
 
+/** The voice lines that exist, with their place in the cut. A shot names its line in "narration". */
+function findNarration(shots, seconds) {
+  const lines = shots.flatMap(({ narration, start }) => {
+    const path = narration && join(NARRATION_DIR, `${narration}.mp3`);
+    if (!path || !existsSync(path)) return [];
+    return [{ name: narration, path, start, end: start + soundSeconds(path) }];
+  });
+  lines.forEach(({ name, end }, i) => {
+    const limit = lines[i + 1]?.start ?? seconds;
+    if (end > limit) throw new Error(`Narration ${name} is ${(end - limit).toFixed(2)} s too long for its place`);
+  });
+  return lines;
+}
+
+/** Turns the finished music down by --music-gain, and further under each voice line. */
+function addNarration(music, lines, output) {
+  const duck = lines
+    .map(({ start, end }) => {
+      const [from, to] = [start - NARRATION_FADE_SEC, end + NARRATION_FADE_SEC];
+      return `min(1,max(0,min((t-${from})/${NARRATION_FADE_SEC},(${to}-t)/${NARRATION_FADE_SEC})))`;
+    })
+    .join("+");
+  const graph = [
+    `[0:a]volume='pow(10,(${musicGain}+${NARRATION_DUCK_DB}*min(1,${duck || 0}))/20)':eval=frame[m]`,
+    ...lines.map(
+      ({ start }, i) =>
+        `[${i + 1}:a]aresample=48000,aformat=channel_layouts=stereo,loudnorm=I=${LOUDNESS_LUFS}:TP=${TRUE_PEAK_DB},aresample=48000,adelay=${Math.round(start * 1000)}:all=1[n${i}]`,
+    ),
+    `[m]${lines.map((_, i) => `[n${i}]`).join("")}amix=inputs=${lines.length + 1}:duration=first:normalize=0,alimiter=limit=${10 ** ((TRUE_PEAK_DB - 0.3) / 20)}:level=0[a]`,
+  ];
+  ffmpeg([
+    "-i", music, ...lines.flatMap(({ path }) => ["-i", path]),
+    "-filter_complex", graph.join(";"), "-map", "[a]", "-c:a", "pcm_s24le", output,
+  ]);
+}
+
 async function renderCut(cutName, chrome) {
   const cut = layOut(timeline, cutName, options.variant);
   const { shots, captions } = cut;
@@ -267,14 +320,23 @@ async function renderCut(cutName, chrome) {
 
   // Sound
   const rawAudio = join(WORK_DIR, `${cutName}-mix.wav`);
-  const audio = join(WORK_DIR, `${cutName}-master.wav`);
+  const master = join(WORK_DIR, `${cutName}-master.wav`);
   renderSoundtrack({ shots, sounds: cut.sounds, seconds: cut.seconds, tempo: timeline.tempo }, rawAudio);
-  const { lufs, peak } = masterAudio(rawAudio, audio);
+  const { lufs, peak } = masterAudio(rawAudio, master);
   console.log(`  sound: ${lufs} LUFS, true peak ${peak} dB`);
+  const narration = findNarration(shots, cut.seconds);
+  let audio = master;
+  if (narration.length > 0 || musicGain !== 0) {
+    audio = join(WORK_DIR, `${cutName}-final.wav`);
+    addNarration(master, narration, audio);
+    console.log(`  music ${musicGain} dB, voice lines: ${narration.map((line) => line.name).join(", ") || "none"}`);
+  }
 
   const base =
     cut.file +
     (cut.variant === "market" ? "-market" : "") +
+    (narration.length > 0 ? "-narrated" : "") +
+    (musicGain !== 0 ? "-quiet-music" : "") +
     (placeholders.length > 0 ? "-PLACEHOLDER" : "");
   const output = join(BUILD_DIR, `${base}.mp4`);
   const partial = join(WORK_DIR, `${base}.mp4`);

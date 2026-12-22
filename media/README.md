@@ -15,6 +15,7 @@ and the fonts from `pnpm install`. Both cuts take three to four minutes on a lap
 | `--cut demo` or `--cut x15` | Renders one cut only |
 | `--variant market` | Adds the market listing shot and the line "Trade it." Use it only once `snatchers-market` is deployed. The default, `no-market`, has neither. |
 | `--final` | Stops if a clip is missing. Use it for the video you publish. |
+| `--music-gain -10` | Turns the music and effects down by that many dB, to leave room for a voice. The file name ends in `-quiet-music`. |
 
 Clips go in `media/clips/<name>.mp4`. A missing clip is replaced by a stand-in marked PLACEHOLDER, and
 the output's file name ends in `-PLACEHOLDER`. Clips and renders are git-ignored.
@@ -26,6 +27,7 @@ the output's file name ends in `-PLACEHOLDER`. Clips and renders are git-ignored
 | `edit/timeline.json` | The whole edit: clips, in and out points, captions, transitions, sounds, music sections |
 | `edit/render.mjs` | Reads the timeline and drives Chrome and ffmpeg |
 | `edit/cards/` | Title, stack and end cards, captions, latency overlay. Colours come from `apps/web/app/tokens.css`. |
+| `film/` | Plays and films live rounds, and cuts clips |
 | `music/soundtrack.mjs` | The music, composed for this edit |
 | `music/synth.mjs`, `music/sounds.mjs` | The instruments, and the game's own sound effects |
 
@@ -45,6 +47,29 @@ The usual ffmpeg build has no `drawtext` or `subtitles` filter, so all text is d
   `payoff` or `outro`. The music is composed again for the new edit on every render.
 - The script refuses captions that overlap, leave the safe area or are too short to read, clips that are
   too short, and a cut outside its length limits.
+
+## Narration
+
+Voice lines are optional. Put them in `media/narration/01.mp3` to `07.mp3`: `narration` on a shot in
+`timeline.json` names the line that starts with it, one for each of the beats 1 to 7. The music steps
+back under each line, and lines that don't exist are left out. A line that runs into the next one stops
+the render. Voice files are git-ignored.
+
+## Filming
+
+`film/` plays real rounds on the live site with key presses and films them through Chrome's screencast.
+It needs `pnpm build`, and its own install: `pnpm install --ignore-workspace` in `media/film`.
+
+| Command | What it films |
+|---|---|
+| `FILM_STATE_DIR=<folder outside the repo> node media/film/round.ts <take>` | One whole round and the cash-out |
+| `node media/film/duo.ts <take>` | One room in two browsers, for the split screen |
+| `node media/film/pages.ts <take> <url> [zoom]` | A page that stands still, such as an explorer page |
+| `node media/film/cut.mjs <take> <clip> <start> <seconds>` | Nothing: cuts a clip out of a take |
+| `media/film/sheet.sh <take> <start> <seconds> <per second> <out.png>` | Nothing: makes stills to choose from |
+
+Takes land in `media/takes/` with a log of every event and its epoch time. A round takes one payout from
+the shared faucet. Film with nothing else running: a busy machine makes the player overshoot.
 
 ## Latency overlay
 

@@ -32,13 +32,13 @@
           "captions": [{ "at": 0, "until": 2.3, "text": "Snatchers. If you carry it home, it’s yours.", "burn": false }]
         },
         {
-          "id": "1-legendary", "beat": "1", "clip": "legendary", "in": 1, "out": 6, "music": "belt",
+          "id": "1-legendary", "narration": "01", "beat": "1", "clip": "legendary", "in": 1, "out": 6, "music": "belt",
           "transition": { "type": "door-open", "seconds": 0.6 },
           "sounds": [{ "at": 0, "name": "door" }, { "at": 0.9, "name": "legendary" }],
           "captions": [{ "at": 0.9, "until": 4.8, "text": "Every creature on this belt is rolled by VRF." }]
         },
         {
-          "id": "2a-buy", "beat": "2", "clip": "buy", "in": 1, "out": 6, "music": "groove",
+          "id": "2a-buy", "narration": "02", "beat": "2", "clip": "buy", "in": 1, "out": 6, "music": "groove",
           "sounds": [{ "at": 0.9, "name": "buy" }],
           "captions": [{ "at": 0.3, "until": 4.7, "text": "Buy one and carry it home." }]
         },
@@ -54,7 +54,7 @@
           ]
         },
         {
-          "id": "3a-robbed", "beat": "3", "clip": "robbed", "in": 1, "out": 3.5, "music": "alarm",
+          "id": "3a-robbed", "narration": "03", "beat": "3", "clip": "robbed", "in": 1, "out": 3.5, "music": "alarm",
           "sounds": [{ "at": 0.1, "name": "alarm" }, { "at": 1.35, "name": "alarm" }],
           "captions": [{ "at": 0.2, "until": 2.3, "text": "Everyone can steal it." }]
         },
@@ -67,7 +67,7 @@
           "sounds": [{ "at": 0.1, "name": "tagged" }]
         },
         {
-          "id": "4a-lock", "beat": "4", "clip": "lock", "in": 1, "out": 6, "music": "stalk",
+          "id": "4a-lock", "narration": "04", "beat": "4", "clip": "lock", "in": 1, "out": 6, "music": "stalk",
           "sounds": [
             { "at": 1.875, "name": "pip" }, { "at": 2.5, "name": "pip" }, { "at": 3.125, "name": "pip" },
             { "at": 3.75, "name": "unlock" }
@@ -80,7 +80,7 @@
         },
         { "id": "4c-runhome", "beat": "4", "clip": "runhome", "in": 1, "out": 6, "music": "build" },
         {
-          "id": "5a-stolen", "beat": "5", "clip": "stolen", "in": 1, "out": 6, "music": "drop",
+          "id": "5a-stolen", "narration": "05", "beat": "5", "clip": "stolen", "in": 1, "out": 6, "music": "drop",
           "sounds": [{ "at": 0, "name": "steal" }],
           "captions": [{ "at": 0.3, "until": 4.8, "text": "…cross your line and ownership flips onchain." }]
         },
@@ -89,7 +89,7 @@
           "captions": [{ "at": 0.3, "until": 4.7, "text": "The steal, committed to Solana." }]
         },
         {
-          "id": "6-realtime", "beat": "6", "split": ["roomA", "roomB"], "in": 1, "out": 13.5, "music": "ride",
+          "id": "6-realtime", "narration": "06", "beat": "6", "split": ["roomA", "roomB"], "in": 1, "out": 13.5, "music": "ride",
           "overlay": "latency",
           "captions": [
             { "at": 0.4, "until": 7.2, "text": "Real-time on MagicBlock Ephemeral Rollups." },
@@ -97,7 +97,7 @@
           ]
         },
         {
-          "id": "7a-results", "beat": "7", "clip": "results", "in": 1, "out": 3.5, "music": "payoff",
+          "id": "7a-results", "narration": "07", "beat": "7", "clip": "results", "in": 1, "out": 3.5, "music": "payoff",
           "sounds": [{ "at": 0, "name": "bell" }]
         },
         {
