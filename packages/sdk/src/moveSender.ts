@@ -104,6 +104,9 @@ export class MoveSender {
     if (previous.x === point.x && previous.y === point.y) return;
     this.queue.push(point);
     if (this.queue.length > MAX_QUEUED_POSITIONS) this.queue.shift();
+    // The pending timer may be the long stall timer from when the queue was empty.
+    clearTimeout(this.timer);
+    this.timer = undefined;
     this.schedule();
   }
 
