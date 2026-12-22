@@ -85,7 +85,9 @@
 .secondary {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   box-sizing: border-box;
+  min-width: var(--touch-target);
   min-height: var(--touch-target);
   padding: 0 18px;
   border-radius: 3px;
@@ -120,8 +122,14 @@
 }
 
 .link {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  min-width: var(--touch-target);
+  min-height: var(--touch-target);
   padding: 0;
   border: 0;
+  border-radius: 2px;
   background: none;
   color: var(--sodium);
   font: inherit;
@@ -182,6 +190,11 @@
   /* Above the lockup bays. */
   bottom: 96px;
   z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: var(--touch-target);
   min-height: var(--touch-target);
   padding: 0 14px;
   background: var(--panel);
@@ -192,13 +205,39 @@
   cursor: pointer;
 }
 
-/* On phones the joystick has the bottom left corner, so this sits under the round timer. */
+/* On coarse-pointer tablets, keep Settings clear of the left-side touch joystick zone. */
+@media (pointer: coarse) and (min-width: 641px) {
+  .settings {
+    left: 204px;
+    top: 16px;
+    bottom: auto;
+  }
+}
+
+/* On short landscape phones, sit beside the compact cash tag and clear of the joystick and gate card. */
+@media (max-height: 500px) {
+  .gate,
+  .over {
+    padding: 18px 22px;
+  }
+
+  .settings {
+    left: 152px;
+    top: 10px;
+    bottom: auto;
+    transform: none;
+  }
+}
+
+/* On portrait phones the joystick has the bottom left corner, so this sits directly under the round timer. */
 @media (max-width: 640px) {
   .settings {
-    left: 50%;
-    top: 70px;
+    left: 150px;
+    top: 68px;
     bottom: auto;
-    min-height: 32px;
-    transform: translateX(-50%);
+    width: 86px;
+    min-height: var(--touch-target);
+    padding: 0 8px;
+    transform: none;
   }
 }

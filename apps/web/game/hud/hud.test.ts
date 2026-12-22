@@ -25,6 +25,11 @@ import {
   stepMockHudSimulation,
   triggerMockDoorLock,
 } from "./mockHud";
+import {
+  SCOREBOARD_COMPACT_MEDIA_QUERY,
+  resolveScoreboardOpenAfterMediaChange,
+  shouldScoreboardStartOpen,
+} from "./Scoreboard";
 
 describe("HUD cash and income formatting", () => {
   it("formats milli-cash as whole currency units with thousands separators and no dollar sign", () => {
@@ -218,5 +223,22 @@ describe("HUD WCAG AA contrast compliance", () => {
         AA_UI_NON_TEXT,
       );
     }
+  });
+});
+
+describe("Scoreboard compact collapse and player toggle persistence", () => {
+  it("targets both narrow portrait and short landscape viewports for initial collapse", () => {
+    expect(SCOREBOARD_COMPACT_MEDIA_QUERY).toContain("max-width: 640px");
+    expect(SCOREBOARD_COMPACT_MEDIA_QUERY).toContain("max-height: 500px");
+    expect(shouldScoreboardStartOpen(true)).toBe(false);
+    expect(shouldScoreboardStartOpen(false)).toBe(true);
+  });
+
+  it("tracks media changes before player interaction and preserves player choice once toggled", () => {
+    expect(resolveScoreboardOpenAfterMediaChange(true, true, false)).toBe(false);
+    expect(resolveScoreboardOpenAfterMediaChange(false, false, false)).toBe(true);
+    // Player opened Standings on a short landscape phone: stays open during the round.
+    expect(resolveScoreboardOpenAfterMediaChange(true, true, true)).toBe(true);
+    expect(resolveScoreboardOpenAfterMediaChange(false, false, true)).toBe(false);
   });
 });

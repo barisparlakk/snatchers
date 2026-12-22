@@ -25,6 +25,18 @@ import live from "./live.module.css";
 
 const HUD_REFRESH_MS = 100;
 
+/** Turns a setup error into player-facing text without exposing internal config variable names. */
+export function formatPlayFailure(error: unknown): { title: string; detail: string } {
+  const failure = describeFailure(error);
+  if (failure.detail.includes("NEXT_PUBLIC_FAUCET_URL")) {
+    return {
+      title: "Can't open a guest round",
+      detail: "Guest play isn't open yet. Try again later.",
+    };
+  }
+  return failure;
+}
+
 type Phase =
   | {
       readonly kind: "opening";
@@ -158,7 +170,7 @@ export function LivePlayClient({ roomId, explorer, faucetUrl }: LivePlayClientPr
           console.warn("[play]", error);
           // The lobby may still be running. It must not go on without this page.
           abort.abort();
-          setPhase({ kind: "failed", ...describeFailure(error) });
+          setPhase({ kind: "failed", ...formatPlayFailure(error) });
         },
       );
     }, 0);
