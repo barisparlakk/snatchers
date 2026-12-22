@@ -120,12 +120,14 @@ export function createYardFloorTexture(
     ctx.moveTo(x, southStallTop);
     ctx.lineTo(x + 12, southStallBot);
   }
-  // North yard parking stalls between bases (x = 17..25 and x = 35..43)
+  // North yard parking stalls, three of them centred in the gap between two top bases
   const northStallTop = 9.5 * pxPerTile;
   const northStallBot = 13.0 * pxPerTile;
-  for (const bandStart of [17, 35]) {
-    for (let tx = bandStart; tx <= bandStart + 8; tx += 4) {
-      const x = tx * pxPerTile;
+  const topBases = arena.bases.filter((base) => base.side === "top").map((base) => base.tileRect);
+  for (const [i, left] of topBases.slice(0, -1).entries()) {
+    const gapCenter = (left.x + left.w + topBases[i + 1].x) / 2;
+    for (const offset of [-4, 0, 4]) {
+      const x = (gapCenter + offset) * pxPerTile;
       ctx.moveTo(x, northStallTop);
       ctx.lineTo(x + 10, northStallBot);
     }

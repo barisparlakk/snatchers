@@ -59,7 +59,7 @@ describe("LiveRound", () => {
   it("puts a bought creature on a pedestal as soon as the player is home", async () => {
     const carrying = testCarried(testCreature(3), "bought");
     const { sent, events, publish } = await openRound(testSnapshot());
-    publish(testSnapshot({ players: { 0: { carrying, x: 384, y: 400 } } }));
+    publish(testSnapshot({ players: { 0: { carrying, x: home.spawn.x, y: 400 } } }));
     await flush();
     expect(sent).not.toHaveBeenCalled();
     publish(testSnapshot({ players: { 0: { carrying, ...atHome } } }));

@@ -113,12 +113,19 @@ The belt moves at `lengthPx / rideDurationMs`. A creature placed at offset `o` p
 
 | Base | Side | Outer tiles (`x, y, w, h`) | Interior tiles | Door tiles | Door line (`px`) |
 |---|---|---|---|---|---|
-| 0 | top | `8, 3, 8, 6` | `9, 4, 6, 4` | `(11,8), (12,8)` | `x: 352..416, y: 272` |
+| 0 | top | `5, 3, 8, 6` | `6, 4, 6, 4` | `(8,8), (9,8)` | `x: 256..320, y: 272` |
 | 1 | top | `26, 3, 8, 6` | `27, 4, 6, 4` | `(29,8), (30,8)` | `x: 928..992, y: 272` |
-| 2 | top | `44, 3, 8, 6` | `45, 4, 6, 4` | `(47,8), (48,8)` | `x: 1504..1568, y: 272` |
-| 3 | bottom | `8, 31, 8, 6` | `9, 32, 6, 4` | `(11,31), (12,31)` | `x: 352..416, y: 1008` |
+| 2 | top | `47, 3, 8, 6` | `48, 4, 6, 4` | `(50,8), (51,8)` | `x: 1600..1664, y: 272` |
+| 3 | bottom | `5, 31, 8, 6` | `6, 32, 6, 4` | `(8,31), (9,31)` | `x: 256..320, y: 1008` |
 | 4 | bottom | `26, 31, 8, 6` | `27, 32, 6, 4` | `(29,31), (30,31)` | `x: 928..992, y: 1008` |
-| 5 | bottom | `44, 31, 8, 6` | `45, 32, 6, 4` | `(47,31), (48,31)` | `x: 1504..1568, y: 1008` |
+| 5 | bottom | `47, 31, 8, 6` | `48, 32, 6, 4` | `(50,31), (51,31)` | `x: 1600..1664, y: 1008` |
+
+Neighbouring bases on one side are 13 tiles apart, and the corner bases have 4 free tiles to the
+perimeter wall. The outer column of each corner base lies one tile outside the plaza.
+
+The program has this map compiled in, so after a map change the program upgrade and the web and bot
+deploys have to go out together, with no round running. With two different maps, the program refuses
+moves that look fine in the browser.
 
 Pedestal offsets relative to each base's top-left tile `(bx, by)`:
 - Top bases: `0:(2,1), 1:(5,1), 2:(1,2), 3:(6,2), 4:(1,4), 5:(6,4)`

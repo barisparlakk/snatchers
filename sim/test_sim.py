@@ -77,14 +77,14 @@ class TestContractAndMap(unittest.TestCase):
         self.assertEqual(len(self.arena.bases), 6)
         self.assertEqual(self.arena.belt.length_px, 1120.0)
 
-        # Top base 0 door line is y=272, x in [352, 416], inward is y > 272 -> y <= 272
-        self.assertTrue(self.arena.crossed_door_inward(0, 384, 290, 384, 260))
-        self.assertFalse(self.arena.crossed_door_inward(0, 384, 260, 384, 290))  # Outward
+        # Top base 0 door line is y=272, x in [256, 320], inward is y > 272 -> y <= 272
+        self.assertTrue(self.arena.crossed_door_inward(0, 288, 290, 288, 260))
+        self.assertFalse(self.arena.crossed_door_inward(0, 288, 260, 288, 290))  # Outward
         self.assertFalse(self.arena.crossed_door_inward(0, 200, 290, 200, 260))  # Outside x range
 
-        # Bottom base 3 door line is y=1008, x in [352, 416], inward is y < 1008 -> y >= 1008
-        self.assertTrue(self.arena.crossed_door_inward(3, 384, 990, 384, 1020))
-        self.assertFalse(self.arena.crossed_door_inward(3, 384, 1020, 384, 990))  # Outward
+        # Bottom base 3 door line is y=1008, x in [256, 320], inward is y < 1008 -> y >= 1008
+        self.assertTrue(self.arena.crossed_door_inward(3, 288, 990, 288, 1020))
+        self.assertFalse(self.arena.crossed_door_inward(3, 288, 1020, 288, 990))  # Outward
 
     def test_economy_formulas_match_game_design(self) -> None:
         # Pebblehog (0): basePrice=20, baseIncome=0.6

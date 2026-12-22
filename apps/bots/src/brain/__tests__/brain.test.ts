@@ -351,7 +351,7 @@ describe("Bot brain headless simulation and state machine", () => {
     });
 
     // Step from outside door (y = 280) inward past y = 272 while view lags outside with null flag
-    const outsideDoor = { x: 384, y: 280 };
+    const outsideDoor = { x: base0.spawn.x, y: 280 };
     const step1 = brain.tick(makeView(200, outsideDoor, null));
     expect(step1.kind).toBe("move");
     if (step1.kind === "move") {
@@ -368,13 +368,13 @@ describe("Bot brain headless simulation and state machine", () => {
     }
 
     // View catches up to step1's endpoint inside base0 WITH matching depositCrossingCreatureId=88 -> sends deposit!
-    const insideDoor = step1.kind === "move" ? step1.to : { x: 384, y: 265 };
+    const insideDoor = step1.kind === "move" ? step1.to : { x: base0.spawn.x, y: 265 };
     const dep = brain.tick(makeView(204, insideDoor, 88));
     expect(dep).toEqual({ kind: "deposit" });
 
     // Separate brain: view ITSELF shows bot inside own base near door with crossingId=null -> must walk outward until view confirms outside
     const brain2 = createBrain({ seat: 0, difficulty: "normal", rng: createRng(13) });
-    const nearInnerDoor = { x: 384, y: 240 };
+    const nearInnerDoor = { x: base0.spawn.x, y: 240 };
     const out1 = brain2.tick(makeView(300, nearInnerDoor, null));
     expect(out1.kind).toBe("move");
     if (out1.kind === "move") {

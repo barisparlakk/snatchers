@@ -84,6 +84,11 @@ describe("arena map export contract", () => {
       }
     }
 
+    // Base columns sit at tiles 5, 26 and 47: a 13-tile gap between neighbours, mirrored left to right
+    expect(arena.bases.map((b: { tileRect: { x: number } }) => b.tileRect.x)).toEqual([
+      5, 26, 47, 5, 26, 47,
+    ]);
+
     // Top and bottom base columns share identical x alignment
     for (let col = 0; col < 3; col++) {
       expect(arena.bases[col].tileRect.x).toBe(arena.bases[col + 3].tileRect.x);
@@ -112,7 +117,7 @@ describe("arena map export contract", () => {
     const mutated = structuredClone(tmj);
     const collisionLayer = mutated.layers.find((l: { name: string }) => l.name === "collision");
     const wallsLayer = mutated.layers.find((l: { name: string }) => l.name === "walls");
-    const doorIdx = 8 * 60 + 11; // base 0 left door tile
+    const doorIdx = 8 * 60 + 8; // base 0 left door tile
     collisionLayer.data[doorIdx] = 367;
     wallsLayer.data[doorIdx] = 282;
 

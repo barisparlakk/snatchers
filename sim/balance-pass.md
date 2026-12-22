@@ -137,6 +137,27 @@ With the live belt and reach, a full room of six gives:
 | Steals per round | 12.2 | 9.8 |
 | Insurance loss ratio | 0.97 | 1.01 |
 
+### 7. Corner bases moved 3 tiles outward (B-02)
+
+All numbers above, and those in `report.md`, are from the earlier map, with the corner bases at tile
+x = 8 and 44. They are now at x = 5 and 47, so neighbours are 13 tiles apart instead of 10. Wins per
+base, live belt and reach, 10,000 rounds per row (seeds 42 and 7; 2 and 5 tiles: seed 42 only):
+
+| Moved by | Six: base 0 | 1 | 2 | 3 | 4 | 5 | Corners: base 0 | 2 | 3 | 5 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0 tiles (before) | 22% | 8% | 22% | 20% | 7% | 20% | 24% | 26% | 24% | 26% |
+| 2 tiles | 21% | 13% | 19% | 18% | 11% | 19% | 25% | 27% | 24% | 25% |
+| **3 tiles (now)** | 19% | 14% | 18% | 18% | 13% | 18% | 24% | 26% | 24% | 26% |
+| 4 tiles | 17% | 16% | 18% | 17% | 15% | 17% | 25% | 26% | 23% | 26% |
+| 5 tiles | 16% | 18% | 17% | 16% | 18% | 16% | 23% | 25% | 25% | 26% |
+
+In a full room the middle bases used to lose, because they sit between two rivals. More distance helps
+them. Four corners stay even. The real bot brain offline shows no such gain for the middle bases
+(about 2% and 5% of wins, before and after), so don't count on it.
+
+From spawn to the middle of the belt and home with a creature now takes a corner base about 10.0 s
+instead of 9.0 s. To the nearest end of the belt it is 5.4 s instead of 5.2 s.
+
 ## Commands
 
 From the repo root, with `sim/.venv` set up as in `report.md`. The export holds player keys, so it is
