@@ -21,6 +21,6 @@ This fixed style prompt defines the unified visual language for all 12 original 
 
 ## Production Route Used
 
-All 12 base species are authored locally as clean vector artwork (`assets/creatures/svg/<species_key>.svg`) following the exact style prompt and shared visual spec above, then rasterized at 512 × 512 via `@resvg/resvg-js-cli` and passed through the scripted background-removal, autocrop, and 128 × 128 normalisation pipeline in `assets/pipeline/`.
+All 12 base species were made with a mix of an image model and hand drawing, following the style prompt and shared visual spec above. The final vector artwork is in `assets/creatures/svg/<species_key>.svg`. It is rasterized at 512 × 512 via `@resvg/resvg-js-cli` and passed through the scripted background-removal, autocrop, and 128 × 128 normalisation pipeline in `assets/pipeline/`.
 
 The normalisation and packing pipeline also accepts raw opaque-background raster PNGs placed in `assets/creatures/raw/<species_key>.png`, so swapping in externally rendered rasters requires only re-running `node assets/pipeline/normalize.mjs && node assets/pipeline/pack-atlas.mjs`.

@@ -222,9 +222,9 @@ Neither of us is an artist, so the pipeline is built to look consistent without 
   `apps/web/app/tokens.css`. Decided after the `/dev/arena3d` proof of concept.
 - **World and props**: low-poly geometry built in code from `arena.json`, plus CC0 3D kits
   where useful, in the depot palette. Fonts: Big Shoulders + Atkinson Hyperlegible Next (OFL).
-- **Creatures**: 12 original species. Base sprites generated with an image model using one
-  fixed style prompt + reference sheet, then cleaned, background-removed and normalised to
-  128×128 (scripted in `assets/pipeline/`). Every sprite reviewed by hand for originality
+- **Creatures**: 12 original species. Made with a mix of an image model (one fixed style
+  prompt + reference sheet) and hand drawing, then cleaned, background-removed and normalised
+  to 128×128 (scripted in `assets/pipeline/`). Every sprite reviewed by hand for originality
   (no resemblance to Brainrot or any existing character). In the 3D arena they are
   camera-facing billboards; real 3D models may replace them later.
 - **Rarity/mutation**: no extra sprites. Three.js shader materials: tint (gold), crystalline
