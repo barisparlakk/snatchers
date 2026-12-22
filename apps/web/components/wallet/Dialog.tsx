@@ -21,7 +21,11 @@ export function Dialog({ title, locked, onClose, children }: DialogProps) {
   const titleId = useId();
 
   useEffect(() => {
-    if (ref.current && !ref.current.open) ref.current.showModal();
+    const dialog = ref.current;
+    if (!dialog || dialog.open) return;
+    dialog.showModal();
+    // Without this the browser focuses the first control.
+    dialog.querySelector<HTMLElement>("[data-initial-focus]")?.focus();
   }, []);
 
   const handleClose = () => {

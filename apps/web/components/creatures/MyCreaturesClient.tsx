@@ -4,8 +4,10 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { formatLamports } from "../../lib/assets/sol";
 import { clusterLabel, type ChainConfigResult } from "../../lib/wallet/cluster";
+import { getPlayTarget } from "../landing/playTarget";
 import { DepotShell } from "../wallet/DepotShell";
 import { Notice } from "../wallet/Notice";
+import { ACCOUNT_NAMES } from "../wallet/txMessages";
 import { useWallet } from "../wallet/useWallet";
 import { ConnectButton, WalletControl } from "../wallet/WalletControl";
 import wallet from "../wallet/wallet.module.css";
@@ -26,7 +28,8 @@ export function MyCreaturesClient({ chain, sample }: MyCreaturesClientProps) {
   const session = useCreatureSession(config, sample);
   const source = session?.source ?? null;
   const walletHandle = useWallet(sample, session?.sampleSigner ?? null);
-  const { signer } = walletHandle;
+  const { signer, account } = walletHandle;
+  const holder = ACCOUNT_NAMES[account];
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
 
   const load = useMemo(() => {
@@ -84,7 +87,7 @@ export function MyCreaturesClient({ chain, sample }: MyCreaturesClientProps) {
         <Notice
           live="alert"
           title="Your creatures didn't load"
-          detail="Solana didn't answer. Your creatures are safe in your wallet."
+          detail={`Solana didn't answer. Your creatures are safe in ${holder}.`}
         >
           <button type="button" className={wallet.primaryButton} onClick={reload}>
             Try again
@@ -97,12 +100,21 @@ export function MyCreaturesClient({ chain, sample }: MyCreaturesClientProps) {
     if (owned.length === 0 && listed.length === 0) {
       return (
         <Notice
-          title="No creatures in this wallet"
-          detail="Buy one on the market and it shows up here."
+          title={`No creatures in ${account === "guest" ? holder : "this wallet"}`}
+          detail={
+            account === "guest"
+              ? "Cash one out after a round, or buy one on the market, and it shows up here."
+              : "Buy one on the market and it shows up here."
+          }
         >
           <Link href="/market" className={wallet.primaryButton}>
             Go to the market
           </Link>
+          {account === "guest" && (
+            <Link href={getPlayTarget()} className={wallet.secondaryButton}>
+              Play a round
+            </Link>
+          )}
         </Notice>
       );
     }
@@ -111,7 +123,7 @@ export function MyCreaturesClient({ chain, sample }: MyCreaturesClientProps) {
       <>
         <div className={styles.toolbar}>
           <p className={styles.count}>
-            {owned.length} in your wallet, {listed.length} listed
+            {owned.length} in {holder}, {listed.length} listed
           </p>
           <button
             type="button"
@@ -126,9 +138,9 @@ export function MyCreaturesClient({ chain, sample }: MyCreaturesClientProps) {
         {owned.length > 0 && (
           <section aria-labelledby="owned-heading" className={styles.rackSection}>
             <h2 id="owned-heading" className={styles.rackTitle}>
-              In your wallet
+              In {holder}
             </h2>
-            <FreightRack label="Creatures in your wallet">
+            <FreightRack label={`Creatures in ${holder}`}>
               {owned.map((asset) => {
                 const id = asset.address.toBase58();
                 const metadata = readLabel(asset.uri);
@@ -144,7 +156,7 @@ export function MyCreaturesClient({ chain, sample }: MyCreaturesClientProps) {
                         type="button"
                         className={wallet.primaryButton}
                         onClick={() =>
-                          setDialog({ kind: "list", asset: asset.address, name, signer })
+                          setDialog({ kind: "list", asset: asset.address, name, signer, account })
                         }
                       >
                         List for sale<span className={styles.srOnly}>: {name}</span>
@@ -183,7 +195,7 @@ export function MyCreaturesClient({ chain, sample }: MyCreaturesClientProps) {
                       <button
                         type="button"
                         className={wallet.secondaryButton}
-                        onClick={() => setDialog({ kind: "cancel", item, name, signer })}
+                        onClick={() => setDialog({ kind: "cancel", item, name, signer, account })}
                       >
                         Cancel listing<span className={styles.srOnly}>: {name}</span>
                       </button>
@@ -214,6 +226,12 @@ export function MyCreaturesClient({ chain, sample }: MyCreaturesClientProps) {
         )
       }
     >
+      {usable && account === "guest" && (
+        <p className={wallet.guestNote}>
+          Your guest account lives only in this browser. Clearing this site&apos;s data loses its
+          creatures and SOL for good.
+        </p>
+      )}
       {renderBody()}
       {dialog && source && (
         <MarketDialog

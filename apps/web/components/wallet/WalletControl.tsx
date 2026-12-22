@@ -1,6 +1,9 @@
 "use client";
 
+import Link from "next/link";
+import type { AccountKind } from "../../lib/wallet/account";
 import { shortAddress } from "../../lib/wallet/cluster";
+import { getPlayTarget } from "../landing/playTarget";
 import type { WalletHandle } from "./useWallet";
 import styles from "./wallet.module.css";
 
@@ -41,15 +44,42 @@ export function ConnectButton({ wallet }: { readonly wallet: WalletHandle }) {
   );
 }
 
+const ACCOUNTS: readonly { value: AccountKind; label: string }[] = [
+  { value: "guest", label: "Guest" },
+  { value: "wallet", label: "Wallet" },
+];
+
+function AccountSwitch({ wallet }: { readonly wallet: WalletHandle }) {
+  return (
+    <fieldset className={styles.accountSwitch}>
+      <legend className={styles.accountLegend}>Account to use</legend>
+      {ACCOUNTS.map(({ value, label }) => (
+        <label key={value} className={styles.accountOption}>
+          <input
+            type="radio"
+            name="account"
+            value={value}
+            checked={wallet.account === value}
+            onChange={() => wallet.switchTo(value)}
+          />
+          <span>{label}</span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
 export function WalletControl({ wallet, clusterText, sample }: WalletControlProps) {
   const { snapshot } = wallet;
+  const isGuest = wallet.account === "guest";
   return (
-    <section className={styles.walletBox} aria-label="Wallet">
+    <section className={styles.walletBox} aria-label="Account">
+      {wallet.canSwitch && <AccountSwitch wallet={wallet} />}
       <div className={styles.walletText} role="status">
         <span className={styles.walletMain}>
           {snapshot.status === "connected" && (
             <>
-              {sample ? "Sample wallet " : "Wallet "}
+              {sample ? "Sample wallet " : isGuest ? "Guest account " : "Wallet "}
               <span title={snapshot.signer.publicKey.toBase58()}>
                 {shortAddress(snapshot.signer.publicKey)}
               </span>
@@ -64,9 +94,15 @@ export function WalletControl({ wallet, clusterText, sample }: WalletControlProp
         {snapshot.status === "disconnected" && snapshot.notice && (
           <span className={styles.walletWarning}>{snapshot.notice}</span>
         )}
+        {wallet.canStartAsGuest && (
+          <Link href={getPlayTarget()} className={styles.textLink}>
+            Play as guest instead
+          </Link>
+        )}
       </div>
       {snapshot.status === "connected" ? (
-        !sample && (
+        !sample &&
+        !isGuest && (
           <button type="button" className={styles.secondaryButton} onClick={wallet.disconnect}>
             Disconnect
           </button>

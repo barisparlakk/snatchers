@@ -45,7 +45,7 @@ export function MarketClient({ chain, sample }: MarketClientProps) {
   const session = useCreatureSession(config, sample);
   const source = session?.source ?? null;
   const walletHandle = useWallet(sample, session?.sampleSigner ?? null);
-  const { signer } = walletHandle;
+  const { signer, account } = walletHandle;
   const viewer = signer?.publicKey ?? null;
 
   const [rarity, setRarity] = useState<RarityFilter>("all");
@@ -74,7 +74,7 @@ export function MarketClient({ chain, sample }: MarketClientProps) {
           <button
             type="button"
             className={wallet.secondaryButton}
-            onClick={() => signer && setDialog({ kind: "cancel", item, name, signer })}
+            onClick={() => signer && setDialog({ kind: "cancel", item, name, signer, account })}
           >
             Cancel listing<span className={creatures.srOnly}>: {name}</span>
           </button>
@@ -84,7 +84,7 @@ export function MarketClient({ chain, sample }: MarketClientProps) {
           <button
             type="button"
             className={wallet.primaryButton}
-            onClick={() => signer && setDialog({ kind: "buy", item, name, signer })}
+            onClick={() => signer && setDialog({ kind: "buy", item, name, signer, account })}
           >
             Buy<span className={creatures.srOnly}>: {name}</span>
           </button>
