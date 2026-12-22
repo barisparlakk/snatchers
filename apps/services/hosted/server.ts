@@ -3,7 +3,10 @@ import { startHosted } from "./start.js";
 
 const SHUTDOWN_FORCE_EXIT_MS = 10_000;
 
-const secrets = [process.env.SUPABASE_SERVICE_ROLE_KEY ?? ""];
+const secrets = [
+  process.env.SUPABASE_SERVICE_ROLE_KEY ?? "",
+  process.env.WATCHER_FINISHER_SECRET_KEY?.trim() ?? "",
+];
 const logger = createJsonLogger(secrets);
 
 async function main(): Promise<void> {

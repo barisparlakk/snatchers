@@ -7,7 +7,10 @@ const SHUTDOWN_FORCE_EXIT_MS = 10_000;
 
 async function main(): Promise<void> {
   const config = loadWatcherConfig(process.env);
-  const logger = createJsonLogger([config.supabaseServiceRoleKey]);
+  const logger = createJsonLogger([
+    config.supabaseServiceRoleKey,
+    config.finisherSecretKey ?? "",
+  ]);
   const watcher = createWatcher(config, logger);
   const { metrics } = watcher;
   const server = createHealthServer({ metrics, logger });

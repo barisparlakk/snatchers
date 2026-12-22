@@ -44,11 +44,13 @@ cd apps/services && pnpm exec vitest run --config watcher/vitest.config.ts
 | `WATCHER_STORE_RETRY_BASE_MS` | No | `250` | Base retry backoff delay (ms). |
 | `WATCHER_RPC_TIMEOUT_MS` | No | `15000` | RPC timeout setting (ms). |
 | `WATCHER_MAX_LAG_MS` | No | `60000` | Chain-read lag threshold before `/healthz` reports `degraded` (`503`). |
+| `WATCHER_FINISHER_SECRET_KEY` | No | — | Key that pays for finishing abandoned rounds, as a JSON array of 64 bytes. Turns the [finisher](#finishing-abandoned-rounds) on. Never logged. |
+| `WATCHER_FINISH_GRACE_MS` | No | `90000` | How long after the end slot the pages in the room may finish the round themselves (ms). |
 
 ## Health endpoint and shutdown
 
-- `GET /healthz` returns JSON with `ok`, `status` (`ok | degraded | stopping`), `uptimeMs`, `lastChainReadAt`, `lastWriteAt`, `roomsTracked`, `trackedRoomIds`, `settledRoomsCount`, `lagMs`, `connections.{l1,er}`, and operational `counters`. Returns HTTP `200` when healthy and `503` when degraded or stopping.
-- Logs are newline-delimited JSON with automatic scrubbing of `SUPABASE_SERVICE_ROLE_KEY`.
+- `GET /healthz` returns JSON with `ok`, `status` (`ok | degraded | stopping`), `uptimeMs`, `lastChainReadAt`, `lastWriteAt`, `roomsTracked`, `trackedRoomIds`, `settledRoomsCount`, `finisherEnabled`, `lagMs`, `connections.{l1,er}`, and operational `counters`, with `roundsFinished` and `finishErrors` among them. Returns HTTP `200` when healthy and `503` when degraded or stopping.
+- Logs are newline-delimited JSON with automatic scrubbing of `SUPABASE_SERVICE_ROLE_KEY` and `WATCHER_FINISHER_SECRET_KEY`.
 - On `SIGINT` or `SIGTERM`, the service marks `/healthz` as `stopping`, unsubscribes all L1/ER listeners, drains in-flight DB writes, closes the HTTP server, and exits cleanly.
 
 ## Lifecycle and column sources
@@ -60,6 +62,18 @@ A room is written only when one of its columns changed since the last successful
 Three fifths of a cycle go to rooms that are new or changed, one fifth to live rooms, both newest first, and one fifth to the rooms that have waited longest. Unused places go to the others, so a new room is followed at once and every room gets its turn.
 
 A room that was left behind is parked: nothing changed for 30 minutes, or its round is more than 10 minutes past its end slot and still not settled. The watcher drops its ER subscription and looks at it every 10 minutes. It follows the room again as soon as something changes. Parking never changes the saved status, so an abandoned room keeps `lobby`, `running` or `ended`.
+
+### Finishing abandoned rounds
+
+The pages in a room end and settle its round. If all of them are closed, nobody does, and the round stays on the ER. With `WATCHER_FINISHER_SECRET_KEY` set, the watcher does it instead: `end_round` and the `settle_round` batches on the ER, then `finalize_room` on L1. Anyone may send these, so the key needs no rights, only a little SOL: one round costs the 5000 lamports of `finalize_room`.
+
+- It waits `WATCHER_FINISH_GRACE_MS` after the end slot. Then it takes one room at a time, the newest first, parked ones included.
+- It reads the room again before each step. A step that a page did first counts as done.
+- After a failure it waits 30 seconds, then twice as long each time. After the fifth it logs `watcher_finish_given_up` and leaves the room alone until a restart.
+- A room with an old layout is skipped. When the ER does not answer or the key has less than 0.001 SOL (`watcher_finisher_low_balance`), no room loses an attempt.
+- A broken key only turns the finisher off and logs `watcher_finisher_disabled`.
+
+The finisher never writes to the database. The watcher saves the result once it sees the room on L1.
 
 ### `public.rooms`
 

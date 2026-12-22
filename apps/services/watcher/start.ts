@@ -1,7 +1,8 @@
 import { ConnectionManager } from "sdk";
 import type { WatcherConfig } from "./config.js";
+import { RoundFinisher, loadFinisherSigner } from "./finisher.js";
 import { WatcherMetrics } from "./health.js";
-import type { Logger } from "./logger.js";
+import { formatError, type Logger } from "./logger.js";
 import { RoomTracker } from "./roomTracker.js";
 import { SupabaseWatcherStore, type WatcherStore } from "./store.js";
 
@@ -20,13 +21,14 @@ export function createWatcher(
 ): Watcher {
   const metrics = new WatcherMetrics({ maxLagMs: config.maxLagMs });
 
-  const connections = new ConnectionManager({
-    l1RpcUrl: config.l1RpcUrl,
-    l1WsUrl: config.l1WsUrl,
-    erRpcUrl: config.erRpcUrl,
-    erWsUrl: config.erWsUrl,
-    commitment: "confirmed",
-  });
+  const connect = () =>
+    new ConnectionManager({
+      l1RpcUrl: config.l1RpcUrl,
+      l1WsUrl: config.l1WsUrl,
+      erRpcUrl: config.erRpcUrl,
+      erWsUrl: config.erWsUrl,
+      commitment: "confirmed",
+    });
 
   const store =
     options.store ??
@@ -38,7 +40,7 @@ export function createWatcher(
     });
 
   const tracker = new RoomTracker({
-    connections,
+    connections: connect(),
     store,
     metrics,
     logger,
@@ -49,5 +51,46 @@ export function createWatcher(
     maxRoomsPerCycle: config.maxRoomsPerCycle,
   });
 
-  return { metrics, start: () => tracker.start(), stop: () => tracker.stop() };
+  let finisher: RoundFinisher | null = null;
+  let stopped = false;
+
+  /** Finishing rounds is an extra: without a usable key the watcher runs as if there was none. */
+  const createFinisher = async (rawKey: string): Promise<RoundFinisher | null> => {
+    try {
+      const signer = await loadFinisherSigner(rawKey);
+      metrics.setFinisherEnabled(true);
+      logger.info({
+        event: "watcher_finisher_enabled",
+        payer: signer.publicKey.toBase58(),
+        graceMs: config.finishGraceMs,
+      });
+      return new RoundFinisher({
+        connections: connect(),
+        signer,
+        getUnfinishedRounds: () => tracker.getUnfinishedRounds(),
+        programId: config.programId,
+        graceMs: config.finishGraceMs,
+        logger,
+        metrics,
+      });
+    } catch (err) {
+      logger.error({ event: "watcher_finisher_disabled", error: formatError(err) });
+      return null;
+    }
+  };
+
+  return {
+    metrics,
+    async start() {
+      if (config.finisherSecretKey !== null) finisher = await createFinisher(config.finisherSecretKey);
+      if (stopped) return;
+      // The first pass over all rooms can take minutes. The finisher sees each room as it is found.
+      finisher?.start();
+      await tracker.start();
+    },
+    async stop() {
+      stopped = true;
+      await Promise.all([finisher?.stop(), tracker.stop()]);
+    },
+  };
 }

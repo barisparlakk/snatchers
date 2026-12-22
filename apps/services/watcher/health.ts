@@ -12,6 +12,8 @@ export interface WatcherHealthCounters {
   readonly tagsRecorded: number;
   readonly cashOutsRecovered: number;
   readonly abortedLobbiesClosed: number;
+  readonly roundsFinished: number;
+  readonly finishErrors: number;
 }
 
 export interface WatcherHealthSnapshot {
@@ -23,6 +25,8 @@ export interface WatcherHealthSnapshot {
   readonly roomsTracked: number;
   readonly trackedRoomIds: readonly string[];
   readonly settledRoomsCount: number;
+  /** Whether this watcher also finishes rounds that nobody finished. */
+  readonly finisherEnabled: boolean;
   readonly lagMs: number | null;
   readonly connections: {
     readonly l1: HealthConnectionState;
@@ -61,6 +65,9 @@ export class WatcherMetrics {
   private tagsRecorded = 0;
   private cashOutsRecovered = 0;
   private abortedLobbiesClosed = 0;
+  private finisherEnabled = false;
+  private roundsFinished = 0;
+  private finishErrors = 0;
 
   constructor(options: WatcherMetricsOptions = {}) {
     this.now = options.now ?? (() => Date.now());
@@ -98,6 +105,18 @@ export class WatcherMetrics {
 
   recordAbortedLobbyClosed(): void {
     this.abortedLobbiesClosed++;
+  }
+
+  setFinisherEnabled(enabled: boolean): void {
+    this.finisherEnabled = enabled;
+  }
+
+  recordRoundFinished(): void {
+    this.roundsFinished++;
+  }
+
+  recordFinishError(): void {
+    this.finishErrors++;
   }
 
   setL1ConnectionState(state: HealthConnectionState): void {
@@ -148,6 +167,7 @@ export class WatcherMetrics {
       roomsTracked: this.trackedRooms.size,
       trackedRoomIds: [...this.trackedRooms].sort((a, b) => (BigInt(a) < BigInt(b) ? -1 : 1)),
       settledRoomsCount: this.settledCount,
+      finisherEnabled: this.finisherEnabled,
       lagMs,
       connections: {
         l1: this.l1State,
@@ -161,6 +181,8 @@ export class WatcherMetrics {
         tagsRecorded: this.tagsRecorded,
         cashOutsRecovered: this.cashOutsRecovered,
         abortedLobbiesClosed: this.abortedLobbiesClosed,
+        roundsFinished: this.roundsFinished,
+        finishErrors: this.finishErrors,
       },
     };
   }

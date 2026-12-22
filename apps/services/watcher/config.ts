@@ -31,6 +31,8 @@ export const DEFAULT_STORE_MAX_RETRIES = 4;
 export const DEFAULT_STORE_RETRY_BASE_MS = 250;
 export const DEFAULT_RPC_TIMEOUT_MS = 15_000;
 export const DEFAULT_MAX_LAG_MS = 60_000;
+/** The pages in the room get this long after the end slot before the finisher steps in. */
+export const DEFAULT_FINISH_GRACE_MS = 90_000;
 
 export interface WatcherConfig {
   readonly port: number;
@@ -51,6 +53,9 @@ export interface WatcherConfig {
   readonly storeRetryBaseMs: number;
   readonly rpcTimeoutMs: number;
   readonly maxLagMs: number;
+  /** Not checked here: a wrong key only turns the finisher off, never the watcher. */
+  readonly finisherSecretKey: string | null;
+  readonly finishGraceMs: number;
 }
 
 function parsePositiveInt(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
@@ -127,7 +132,8 @@ function parseProgramId(raw: string | undefined): SdkPublicKey {
 
 /**
  * Parses room watcher configuration from environment variables.
- * Never logs or puts `SUPABASE_SERVICE_ROLE_KEY` into any thrown error message.
+ * Never logs or puts `SUPABASE_SERVICE_ROLE_KEY` or `WATCHER_FINISHER_SECRET_KEY` into any thrown
+ * error message.
  */
 export function loadWatcherConfig(env: NodeJS.ProcessEnv = process.env): WatcherConfig {
   const l1RpcRaw =
@@ -201,6 +207,8 @@ export function loadWatcherConfig(env: NodeJS.ProcessEnv = process.env): Watcher
     ),
     rpcTimeoutMs: parsePositiveInt(env, "WATCHER_RPC_TIMEOUT_MS", DEFAULT_RPC_TIMEOUT_MS),
     maxLagMs: parsePositiveInt(env, "WATCHER_MAX_LAG_MS", DEFAULT_MAX_LAG_MS),
+    finisherSecretKey: firstEnv(env, ["WATCHER_FINISHER_SECRET_KEY"]) ?? null,
+    finishGraceMs: parsePositiveInt(env, "WATCHER_FINISH_GRACE_MS", DEFAULT_FINISH_GRACE_MS),
   };
 }
 
@@ -223,5 +231,6 @@ export function describeWatcherConfig(config: WatcherConfig): Record<string, unk
     storeMaxRetries: config.storeMaxRetries,
     rpcTimeoutMs: config.rpcTimeoutMs,
     maxLagMs: config.maxLagMs,
+    finishGraceMs: config.finishGraceMs,
   };
 }
