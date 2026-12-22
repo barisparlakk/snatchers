@@ -60,13 +60,15 @@ function carriedCreature(state: PlayerStateAccount): CarriedCreature | null {
 
 /**
  * Translates a live room into what one bot's brain sees. `position` is where the bot has already
- * walked to, which is a few steps ahead of its confirmed account.
+ * walked to, which is a few steps ahead of its confirmed account. `botSeats` names the seats played
+ * by bots that joined like ordinary players, which the chain can't tell from humans.
  */
 export function toWorldView(
   snapshot: RoomSnapshot,
   seat: number,
   slot: number,
   position: PointPx,
+  botSeats: ReadonlySet<number> = new Set(),
 ): WorldView {
   const { room } = snapshot;
   const me = snapshot.players.get(seat)?.state;
@@ -88,8 +90,7 @@ export function toWorldView(
         position: at,
         direction: item.fromRight ? "rtl" : "ltr",
         price: item.creature.price,
-        expiresAtSlot:
-          item.spawnSlot.toNumber() + Math.ceil((remainingPx / lengthPx) * rideSlots),
+        expiresAtSlot: item.spawnSlot.toNumber() + Math.ceil((remainingPx / lengthPx) * rideSlots),
       } satisfies BeltItemView,
     ];
   });
@@ -98,7 +99,7 @@ export function toWorldView(
     seat: seatIndex,
     position: { x: state.x, y: state.y },
     carrying: carriedCreature(state),
-    isBot: state.isBot,
+    isBot: state.isBot || botSeats.has(seatIndex),
     active: true,
     stunnedUntilSlot: state.stunnedUntilSlot.toNumber(),
   }));

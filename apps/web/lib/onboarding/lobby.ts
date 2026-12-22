@@ -59,6 +59,14 @@ export class GuestLobbyError extends Error {
   }
 }
 
+/**
+ * Whether the bell has rung and the room is back on L1. The L1 copy of a round that is still on the
+ * rollup says "lobby".
+ */
+export function isRoundOver(room: RoomAccount): boolean {
+  return ["settling", "ended", "settled"].includes(getRoomStateName(room.state));
+}
+
 /** Two seats (four delegations) fit in one transaction, with room for `delegate_room` as well. */
 const SEATS_PER_TRANSACTION = 2;
 /** How long the ER may take to pick up freshly delegated accounts. */
@@ -108,6 +116,9 @@ export async function runGuestLobby(options: GuestLobbyOptions): Promise<RoomAcc
     // The first delegation seals the roster, so a sealed room no longer waits for seats.
     const waitingSince = Date.now();
     let state = await readL1();
+    if (isRoundOver(state)) {
+      throw new GuestLobbyError(step, "This round is already over");
+    }
     report(state);
     while (state.delegatedPlayers === 0 && !state.delegationComplete) {
       const seats = getOccupiedSeats(room, state).length;

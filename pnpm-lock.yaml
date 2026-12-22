@@ -83,6 +83,9 @@ importers:
       sdk:
         specifier: workspace:*
         version: link:../../packages/sdk
+      services:
+        specifier: workspace:*
+        version: link:../services
       shared:
         specifier: workspace:*
         version: link:../../packages/shared

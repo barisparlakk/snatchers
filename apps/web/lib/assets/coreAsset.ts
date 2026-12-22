@@ -2,13 +2,16 @@ import { PublicKey } from "@solana/web3.js";
 
 /**
  * Bounds-checked decoder for the fixed part of a Metaplex Core `AssetV1` account
- * (`BaseAssetV1` in mpl-core 0.12). Plugin data after it is ignored.
+ * (`BaseAssetV1` in mpl-core 0.12), and for the Attributes plugin that `cash_out` puts after it.
  *
  * Layout: key u8, owner [32], update authority (u8 tag, then [32] unless None),
  * name string, uri string, seq Option<u64>. Integers are little endian.
  */
 
 const CORE_KEY_ASSET_V1 = 1;
+const CORE_KEY_PLUGIN_HEADER = 3;
+const PLUGIN_ATTRIBUTES = 6;
+const MAX_ATTRIBUTES = 32;
 const PUBKEY_BYTES = 32;
 const MAX_NAME_BYTES = 1024;
 const MAX_URI_BYTES = 4096;
@@ -71,6 +74,14 @@ class Reader {
     return this.view.getUint8(this.take(1, field));
   }
 
+  u32(field: string): number {
+    return this.view.getUint32(this.take(4, field), true);
+  }
+
+  get isAtEnd(): boolean {
+    return this.offset >= this.data.length;
+  }
+
   u64(field: string): bigint {
     return this.view.getBigUint64(this.take(8, field), true);
   }
@@ -81,7 +92,7 @@ class Reader {
   }
 
   text(field: string, maxBytes: number): string {
-    const length = this.view.getUint32(this.take(4, field), true);
+    const length = this.u32(field);
     if (length > maxBytes) {
       throw new AssetDecodeError("too-long", `Asset ${field} is ${length} bytes`);
     }
@@ -112,7 +123,29 @@ function readUpdateAuthority(reader: Reader): UpdateAuthority {
 
 /** Decodes a Core `AssetV1` account, or throws `AssetDecodeError`. */
 export function decodeCoreAsset(data: Uint8Array): CoreAsset {
+  return readAsset(new Reader(data));
+}
+
+/**
+ * The onchain traits of a cashed-out creature. `cash_out` creates the asset with the Attributes
+ * plugin as its first plugin, so it follows the plugin header. Empty for any other asset.
+ */
+export function decodeAttributes(data: Uint8Array): ReadonlyMap<string, string> {
   const reader = new Reader(data);
+  readAsset(reader);
+  const traits = new Map<string, string>();
+  if (reader.isAtEnd || reader.u8("plugin header") !== CORE_KEY_PLUGIN_HEADER) return traits;
+  reader.u64("plugin registry offset");
+  if (reader.u8("plugin kind") !== PLUGIN_ATTRIBUTES) return traits;
+  const count = reader.u32("attribute count");
+  if (count > MAX_ATTRIBUTES) throw new AssetDecodeError("too-long", `${count} attributes`);
+  for (let index = 0; index < count; index++) {
+    traits.set(reader.text("trait", MAX_NAME_BYTES), reader.text("trait value", MAX_NAME_BYTES));
+  }
+  return traits;
+}
+
+function readAsset(reader: Reader): CoreAsset {
   const key = reader.u8("key");
   if (key !== CORE_KEY_ASSET_V1) {
     throw new AssetDecodeError("wrong-key", `Expected an AssetV1 account, got key ${key}`);

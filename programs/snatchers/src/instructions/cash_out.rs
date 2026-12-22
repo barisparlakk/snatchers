@@ -1,4 +1,4 @@
-use anchor_lang::prelude::*;
+use anchor_lang::{prelude::*, system_program};
 use mpl_core::{
     accounts::BaseCollectionV1,
     instructions::{
@@ -159,6 +159,24 @@ pub fn cash_out(ctx: Context<CashOut>, pedestal_idx: u8) -> Result<()> {
         .strip_suffix(COLLECTION_FILE)
         .ok_or(SnatchersError::InvalidCollection)?;
 
+    let asset_seeds: &[&[u8]] = &[CREATURE_ASSET_SEED, &id, &[asset_bump]];
+    // Creature ids are public, so anyone can send lamports to this address. Metaplex Core can't
+    // create an account that already holds some.
+    let prefunded = accounts.asset.lamports();
+    if prefunded > 0 && accounts.asset.owner == &system_program::ID {
+        system_program::transfer(
+            CpiContext::new_with_signer(
+                system_program::ID,
+                system_program::Transfer {
+                    from: accounts.asset.to_account_info(),
+                    to: accounts.payer.to_account_info(),
+                },
+                &[asset_seeds],
+            ),
+            prefunded,
+        )?;
+    }
+
     CreateV2CpiBuilder::new(&accounts.mpl_core_program.to_account_info())
         .asset(&accounts.asset.to_account_info())
         .collection(Some(&collection))
@@ -175,7 +193,7 @@ pub fn cash_out(ctx: Context<CashOut>, pedestal_idx: u8) -> Result<()> {
             authority: None,
         }])
         .invoke_signed(&[
-            &[CREATURE_ASSET_SEED, &id, &[asset_bump]],
+            asset_seeds,
             &[COLLECTION_AUTHORITY_SEED, &[ctx.bumps.collection_authority]],
         ])?;
     emit!(CreatureCashedOut {

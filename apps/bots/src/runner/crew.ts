@@ -20,7 +20,8 @@ export interface CrewMember {
 
 /**
  * Seats bots as ordinary players. `payer` covers their rent, so this needs no whitelisted bot
- * wallet: a guest's own page can fill its room and play the crew.
+ * wallet: a guest's own page can fill its room and play the crew. Rejects when a seat failed, but
+ * only after every join has finished, so the caller can read which seats are taken.
  */
 export async function joinCrew(options: {
   client: SnatchersClient;
@@ -29,7 +30,7 @@ export async function joinCrew(options: {
   crew: readonly CrewMember[];
 }): Promise<void> {
   const { client, payer, room, crew } = options;
-  await Promise.all(
+  const joins = await Promise.allSettled(
     crew.map(({ seat, keypair }) =>
       client.sendAndConfirmL1(
         createKeypairSigner(payer),
@@ -45,6 +46,8 @@ export async function joinCrew(options: {
       ),
     ),
   );
+  const failed = joins.find((join) => join.status === "rejected");
+  if (failed) throw failed.reason;
 }
 
 /** The first bot goes for the human early, and two of them fight over legendaries. */
@@ -63,6 +66,7 @@ export function playCrew(
   options: Pick<BotPlayerOptions, "onAction" | "onError"> = {},
 ): () => void {
   const roomId = Number(feed.snapshot.roomId ?? 0n);
+  const botSeats = new Set(crew.map(({ seat }) => seat));
   const bots = crew.map(
     ({ seat, keypair }, position) =>
       new BotPlayer({
@@ -73,6 +77,7 @@ export function playCrew(
         difficulty: BOT_DIFFICULTIES[(position + 1) % BOT_DIFFICULTIES.length]!,
         seed: roomId * 6 + seat,
         guarantees: guaranteesFor(position),
+        botSeats,
       }),
   );
   let stopped = false;

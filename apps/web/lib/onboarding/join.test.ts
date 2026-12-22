@@ -1,8 +1,9 @@
-import { Keypair, type Connection, type PublicKey } from "@solana/web3.js";
+import { Keypair, Transaction, type Connection, type PublicKey } from "@solana/web3.js";
 import {
   ConnectionManager,
   SnatchersClient,
   encodeRoom,
+  isSeatOccupied,
   type RoomAccount,
   type SessionStorage,
 } from "sdk";
@@ -26,7 +27,7 @@ function lobby(maxPlayers: number, seated: PublicKey[]) {
     current.players = base.players.map((empty, index) => keys[index] ?? empty);
   };
   seat(seated);
-  const send = vi.fn(async () => "sig");
+  const send = vi.fn<(raw: Uint8Array) => Promise<string>>(async () => "sig");
   const conn = {
     getBalance: vi.fn(async () => 50_000_000),
     getAccountInfo: vi.fn(async () => ({ data: await encodeRoom(current) })),
@@ -37,7 +38,12 @@ function lobby(maxPlayers: number, seated: PublicKey[]) {
     sendRawTransaction: send,
     confirmTransaction: vi.fn(async () => ({ value: { err: null } })),
   } as unknown as Connection;
-  return { connections: new ConnectionManager({ createConnection: () => conn }), send, seat, current };
+  return {
+    connections: new ConnectionManager({ createConnection: () => conn }),
+    send,
+    seat,
+    current,
+  };
 }
 
 const someone = () => Keypair.generate().publicKey;
@@ -49,10 +55,12 @@ describe("joinGuestRoom", () => {
     const { connections, send, seat } = lobby(5, [friend]);
     const me = loadOrCreateBurner(storage).publicKey;
     // First the session, then the seat.
-    send.mockImplementationOnce(async () => "session").mockImplementationOnce(async () => {
-      seat([friend, me]);
-      return "join";
-    });
+    send
+      .mockImplementationOnce(async () => "session")
+      .mockImplementationOnce(async () => {
+        seat([friend, me]);
+        return "join";
+      });
     const result = await joinGuestRoom(7n, { connections, faucetUrl: undefined, storage });
     expect(result.roomId).toBe(7n);
     expect(send).toHaveBeenCalledTimes(2);
@@ -83,6 +91,15 @@ describe("joinGuestRoom", () => {
   });
 });
 
+/** Applies a crew join to the lobby, like the program does. */
+function applyJoin(room: ReturnType<typeof lobby>, raw: Uint8Array): string {
+  const join = Transaction.from(raw).instructions.at(-1)!;
+  const seat = join.data[8]!;
+  if (isSeatOccupied(room.current.players[seat]!)) throw new Error("BaseOccupied");
+  room.current.players[seat] = join.keys.find((key) => key.isSigner)!.pubkey;
+  return "sig";
+}
+
 describe("seatPageCrew", () => {
   const seatCrew = (room: ReturnType<typeof lobby>, storage: MemoryStorage) =>
     seatPageCrew({
@@ -95,6 +112,7 @@ describe("seatPageCrew", () => {
 
   it("fills a room up to the minimum and remembers the keys", async () => {
     const room = lobby(5, [someone()]);
+    room.send.mockImplementation(async (raw) => applyJoin(room, raw));
     const storage = new MemoryStorage();
     const crew = await seatCrew(room, storage);
     expect(crew.map((member) => member.seat)).toEqual([1, 2, 3]);
@@ -106,6 +124,35 @@ describe("seatPageCrew", () => {
     // A reload keeps them and pays for nobody.
     await seatCrew(room, storage);
     expect(room.send).toHaveBeenCalledTimes(3);
+  });
+
+  it("takes another seat when somebody was faster, without paying for the first ones again", async () => {
+    const room = lobby(6, [someone()]);
+    const rival = someone();
+    room.send.mockImplementation(async (raw) => {
+      room.current.players[1] = rival;
+      return applyJoin(room, raw);
+    });
+    const crew = await seatCrew(room, new MemoryStorage());
+    expect(crew.map((member) => member.seat).sort()).toEqual([2, 3]);
+    for (const { seat, keypair } of crew) {
+      expect(room.current.players[seat]!.equals(keypair.publicKey)).toBe(true);
+    }
+  });
+
+  it("repairs a crew that a reload interrupted", async () => {
+    const room = lobby(5, [someone()]);
+    const storage = new MemoryStorage();
+    room.send.mockRejectedValue(new Error("offline"));
+    await expect(seatCrew(room, storage)).rejects.toThrow("offline");
+    const saved = loadPageCrew(7n, storage);
+    expect(saved).toHaveLength(3);
+
+    room.send.mockImplementation(async (raw) => applyJoin(room, raw));
+    const crew = await seatCrew(room, storage);
+    expect(crew.map(({ keypair }) => keypair.publicKey.toBase58())).toEqual(
+      saved.map(({ keypair }) => keypair.publicKey.toBase58()),
+    );
   });
 
   it("leaves a room alone that friends or hosted bots have filled", async () => {

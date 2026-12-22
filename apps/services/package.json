@@ -4,6 +4,9 @@
   "private": true,
   "description": "Faucet API, room watcher and leaderboard API backed by Supabase",
   "type": "module",
+  "exports": {
+    "./metadata/*": "./metadata/*.ts"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json && tsc -p faucet/tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p faucet/tsconfig.typecheck.json --noEmit && tsc -p metadata/tsconfig.typecheck.json --noEmit",

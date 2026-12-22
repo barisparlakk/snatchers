@@ -1,12 +1,14 @@
-import type { PublicKey } from "@solana/web3.js";
+import { ComputeBudgetProgram, type PublicKey } from "@solana/web3.js";
 import {
   MAX_SPONSORED_COMMITS,
   RoundFeed,
   SeatClient,
   SnatchersProgramError,
   beltItemPosition,
+  buildEndRoundIx,
   getCarryKindName,
   getRoomStateName,
+  getSeatAccounts,
   type Carried,
   type ConnectionState,
   type CreatureRec,
@@ -45,7 +47,11 @@ const DROP_GUARD_MS = 1_200;
 /** Pause between automatic attempts to store a creature at home. */
 const STORE_RETRY_MS = 1_000;
 const L1_COMMIT_TIMEOUT_MS = 15_000;
+const L1_COMMIT_POLL_MS = 800;
 const BELL_COUNTDOWN_SEC = 10;
+/** The crank rings the bell. This long after the end, a player's page does it instead. */
+const LATE_BELL_MS = 3_000;
+const BELL_COMPUTE_UNITS = 600_000;
 
 const REJECTION_TEXT: Partial<Record<SnatchersErrorName, string>> = {
   NotInRange: "Too far away",
@@ -108,6 +114,7 @@ export class LiveRound {
   private bellSecond = BELL_COUNTDOWN_SEC + 1;
   private readonly lockPhase = new Map<number, "locked" | "ending">();
   private rang = false;
+  private nextBellAttemptAt: number | null = null;
   private closed = false;
 
   private constructor(
@@ -150,6 +157,11 @@ export class LiveRound {
   /** Where the local player stands on screen. */
   get position(): PointPx | null {
     return this.movement?.getPosition() ?? null;
+  }
+
+  /** Whether the bell has rung. True from the start for a page that opens after the round. */
+  get isOver(): boolean {
+    return this.rang;
   }
 
   async close(): Promise<void> {
@@ -210,10 +222,13 @@ export class LiveRound {
           this.refuse(`${speciesName(item.creature)} costs ${item.creature.price} cash`);
           return;
         }
-        await this.act(() => seat.buy(target.beltSlot, target.creatureId), () => {
-          this.options.bus.emit({ type: "buy" });
-          this.toast("info", `Bought ${speciesName(item.creature)}. Carry it home`);
-        });
+        await this.act(
+          () => seat.buy(target.beltSlot, target.creatureId),
+          () => {
+            this.options.bus.emit({ type: "buy" });
+            this.toast("info", `Bought ${speciesName(item.creature)}. Carry it home`);
+          },
+        );
         return;
       }
       case "place":
@@ -221,20 +236,26 @@ export class LiveRound {
         return;
       case "grab": {
         const creature = this.snapshot.bases.get(target.seat)!.state.pedestals[target.pedestalIdx]!;
-        await this.act(() => seat.grab(target.seat, target.pedestalIdx), () => {
-          this.options.bus.emit({ type: "grab" });
-          this.toast("steal", `You grabbed ${speciesName(creature)}. Get it over your line!`);
-        });
+        await this.act(
+          () => seat.grab(target.seat, target.pedestalIdx),
+          () => {
+            this.options.bus.emit({ type: "grab" });
+            this.toast("steal", `You grabbed ${speciesName(creature)}. Get it over your line!`);
+          },
+        );
         return;
       }
       case "sell": {
         const creature = seat && this.ownCreature(target.pedestalIdx);
-        await this.act(() => seat.sellToBank(target.pedestalIdx), () => {
-          this.options.bus.emit({ type: "sell" });
-          if (creature) {
-            this.toast("info", `Sold ${speciesName(creature)} for ${bankValue(creature)} cash`);
-          }
-        });
+        await this.act(
+          () => seat.sellToBank(target.pedestalIdx),
+          () => {
+            this.options.bus.emit({ type: "sell" });
+            if (creature) {
+              this.toast("info", `Sold ${speciesName(creature)} for ${bankValue(creature)} cash`);
+            }
+          },
+        );
         return;
       }
       case "deposit":
@@ -242,7 +263,10 @@ export class LiveRound {
         return;
       case "drop":
         if (Date.now() - this.carryingSince < DROP_GUARD_MS) return;
-        await this.act(() => seat.drop(), () => this.toast("info", "You let it go"));
+        await this.act(
+          () => seat.drop(),
+          () => this.toast("info", "You let it go"),
+        );
     }
   }
 
@@ -255,37 +279,41 @@ export class LiveRound {
       this.refuse(this.isBeingRobbed() ? "Get closer to the thief" : "Nobody has your creature");
       return;
     }
-    await this.act(() => seat.tag(thief), () => {
-      this.toast("info", `You tagged ${seatName(thief)}. It's back home`);
-    });
+    await this.act(
+      () => seat.tag(thief),
+      () => {
+        this.toast("info", `You tagged ${seatName(thief)}. It's back home`);
+      },
+    );
   }
 
   async lockDoor(): Promise<void> {
     const { seat } = this;
     if (!seat) return;
-    await this.act(() => seat.lockDoor(), () => {
-      this.toast("info", `Door locked for ${DOOR_LOCK_DURATION_MS / 1000} s`);
-    });
+    await this.act(
+      () => seat.lockDoor(),
+      () => {
+        this.toast("info", `Door locked for ${DOOR_LOCK_DURATION_MS / 1000} s`);
+      },
+    );
   }
 
   async buyInsurance(): Promise<void> {
     const at = this.position;
     const { seat } = this;
     if (!seat || !at || this.localSeat === null) return;
-    const pedestal = insuranceTarget(
-      this.snapshot,
-      this.localSeat,
-      at,
-      this.feed.clock.now(),
-    );
+    const pedestal = insuranceTarget(this.snapshot, this.localSeat, at, this.feed.clock.now());
     if (pedestal === null) {
       this.refuse("Insure a creature from inside your own base");
       return;
     }
     const creature = this.ownCreature(pedestal);
-    await this.act(() => seat.buyInsurance(pedestal), () => {
-      if (creature) this.toast("info", `${speciesName(creature)} is insured`);
-    });
+    await this.act(
+      () => seat.buyInsurance(pedestal),
+      () => {
+        if (creature) this.toast("info", `${speciesName(creature)} is insured`);
+      },
+    );
   }
 
   private async deposit(): Promise<void> {
@@ -300,25 +328,34 @@ export class LiveRound {
       (side) => side !== undefined && side.state.commitCount < MAX_SPONSORED_COMMITS,
     );
     try {
-      const before = committed ? await this.latestL1Signature(base.address) : null;
-      await this.act(() => seat.deposit(), () => {
-        this.steals += 1;
-        const when = committed ? "Writing it to Solana…" : "Solana gets it at the bell";
-        this.toast("steal", `${speciesName(creature)} is yours. ${when}`);
-        if (committed) void this.celebrate(base.address, before, bankValue(creature));
-        else this.options.bus.emit({ type: "stealSuccess", value: bankValue(creature) });
-      });
+      // Not awaited: the thief can still be tagged until the deposit lands.
+      const before = committed ? this.latestL1Signature(base.address) : null;
+      await this.act(
+        () => seat.deposit(),
+        () => {
+          this.steals += 1;
+          const when = committed ? "Writing it to Solana…" : "Solana gets it at the bell";
+          this.toast("steal", `${speciesName(creature)} is yours. ${when}`);
+          if (before) void this.celebrate(base.address, before, bankValue(creature));
+          else this.options.bus.emit({ type: "stealSuccess", value: bankValue(creature) });
+        },
+      );
     } finally {
       this.depositing = false;
     }
   }
 
   /** Shows the steal with its L1 transaction, or without a link when it reaches L1 later. */
-  private async celebrate(base: PublicKey, before: string | null, value: number): Promise<void> {
+  private async celebrate(
+    base: PublicKey,
+    previous: Promise<string | null>,
+    value: number,
+  ): Promise<void> {
     const deadline = Date.now() + L1_COMMIT_TIMEOUT_MS;
+    const before = await previous;
     let explorerUrl: string | undefined;
     while (!explorerUrl && Date.now() < deadline && !this.closed) {
-      await new Promise((resolve) => setTimeout(resolve, 400));
+      await new Promise((resolve) => setTimeout(resolve, L1_COMMIT_POLL_MS));
       const signature = await this.latestL1Signature(base);
       if (signature && signature !== before) {
         explorerUrl = this.options.explorerTxUrl(signature) ?? undefined;
@@ -461,9 +498,12 @@ export class LiveRound {
   }
 
   private async place(pedestalIdx: number): Promise<void> {
-    await this.act(() => this.seat!.place(pedestalIdx), () => {
-      this.options.bus.emit({ type: "place" });
-    });
+    await this.act(
+      () => this.seat!.place(pedestalIdx),
+      () => {
+        this.options.bus.emit({ type: "place" });
+      },
+    );
   }
 
   private isBeingRobbed(): boolean {
@@ -520,6 +560,8 @@ export class LiveRound {
       this.bellSecond = secondsLeft;
       this.options.bus.emit({ type: "bellSoon", secondsLeft });
     }
+    if (secondsLeft <= 0) this.ringLateBell(nowMs);
+    else this.nextBellAttemptAt = null;
     for (const [seat, { state }] of this.snapshot.bases) {
       const left = this.feed.clock.msUntil(state.lockUntilSlot.toNumber(), nowMs);
       const phase = this.lockPhase.get(seat);
@@ -533,6 +575,25 @@ export class LiveRound {
         this.options.bus.emit({ type: "lockEnding", seat });
       }
     }
+  }
+
+  /** Ends a round whose crank stopped. Without it the round would hang at 0:00 for everybody. */
+  private ringLateBell(nowMs: number): void {
+    const { signer, client, onError } = this.options;
+    const { room, roomAddress } = this.snapshot;
+    if (!signer || !room || this.localSeat === null || this.closed) return;
+    // Seats take turns, so usually one page sends it.
+    this.nextBellAttemptAt ??= nowMs + LATE_BELL_MS + this.localSeat * 500;
+    if (nowMs < this.nextBellAttemptAt) return;
+    this.nextBellAttemptAt = nowMs + LATE_BELL_MS;
+    const endRound = buildEndRoundIx({
+      payer: signer.publicKey,
+      room: roomAddress,
+      seatAccounts: getSeatAccounts(roomAddress, room),
+      crankScheduled: room.crankScheduled,
+    });
+    const budget = ComputeBudgetProgram.setComputeUnitLimit({ units: BELL_COMPUTE_UNITS });
+    client.sendAndConfirmEr(signer, [budget, endRound]).catch((error: unknown) => onError?.(error));
   }
 
   private poses(nowMs: number): Map<number, PlayerRenderState> {

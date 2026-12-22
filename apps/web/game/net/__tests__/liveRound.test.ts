@@ -102,6 +102,20 @@ describe("LiveRound", () => {
     );
   });
 
+  it("deposits a stolen creature without waiting for Solana", async () => {
+    const creature = testCreature(4);
+    const carrying = testCarried(creature, "stolen", 1, 2);
+    const { sent, publish, getSignaturesForAddress } = await openRound(testSnapshot());
+    getSignaturesForAddress.mockReturnValue(new Promise(() => undefined));
+    publish(
+      testSnapshot({
+        players: { 0: { carrying, ...atHome, depositCrossingCreatureId: creature.id } },
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(500);
+    expect(sent).toHaveBeenCalledTimes(1);
+  });
+
   it("doesn't promise an immediate Solana write after the sponsored commits are used up", async () => {
     const creature = testCreature(4);
     const carrying = testCarried(creature, "stolen", 1, 2);
@@ -131,6 +145,31 @@ describe("LiveRound", () => {
     await round.interact();
     expect(sent).not.toHaveBeenCalled();
     expect(toasts()[0]).toBe("Pebblehog costs 900 cash");
+  });
+
+  it("ends the round itself when the crank never rings the bell", async () => {
+    const { round, sent, onBell } = await openRound(
+      testSnapshot({ slot: 1_000, room: { endSlot: testCreature(1_100).id } }),
+    );
+    const idle = { x: 0, y: 0 };
+    round.frame(idle, 16);
+    expect(sent).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1_500);
+    round.frame(idle, 16);
+    await vi.advanceTimersByTimeAsync(2_000);
+    round.frame(idle, 16);
+    expect(sent).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1_500);
+    round.frame(idle, 16);
+    round.frame(idle, 16);
+    expect(sent).toHaveBeenCalledTimes(1);
+    expect(onBell).not.toHaveBeenCalled();
+  });
+
+  it("knows that a page opened after the bell has missed the round", async () => {
+    const { round } = await openRound(testSnapshot({ room: { state: { settling: {} } } }));
+    expect(round.isOver).toBe(true);
+    expect((await openRound(testSnapshot())).round.isOver).toBe(false);
   });
 
   it("rings the bell once when the room leaves its running state", async () => {

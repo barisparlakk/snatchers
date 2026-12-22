@@ -2,11 +2,14 @@ import { testBeltItem, testCarried, testCreature, testSnapshot } from "sdk/testi
 import { describe, expect, it } from "vitest";
 import { shortCreatureId, toWorldView } from "../view.js";
 
-const BN = testCreature(1).id.constructor as new (value: string | number) => ReturnType<
-  typeof testCreature
->["id"];
+const BN = testCreature(1).id.constructor as new (
+  value: string | number,
+) => ReturnType<typeof testCreature>["id"];
 /** Real ids carry the room in their high half. */
-const roomCreature = (id: number) => ({ ...testCreature(0), id: new BN(String((7n << 32n) + BigInt(id))) });
+const roomCreature = (id: number) => ({
+  ...testCreature(0),
+  id: new BN(String((7n << 32n) + BigInt(id))),
+});
 
 describe("toWorldView", () => {
   it("keeps the low half of a creature id", () => {
@@ -41,6 +44,12 @@ describe("toWorldView", () => {
       expect.objectContaining({ id: 5, beltSlot: 1, direction: "ltr", price: 40 }),
     ]);
     expect(view.belt[0]!.expiresAtSlot).toBeGreaterThan(1_100);
+  });
+
+  it("tells bots that joined like players apart from humans", () => {
+    const snapshot = testSnapshot({ seats: 4, players: { 3: { isBot: true } } });
+    const view = toWorldView(snapshot, 1, 0, { x: 0, y: 0 }, new Set([1, 2]));
+    expect(view.players.map((player) => player.isBot)).toEqual([false, true, true, true]);
   });
 
   it("refuses a seat that isn't in the round", () => {

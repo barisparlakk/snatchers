@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { formatCash, type HudScoreboardRow } from "@/game/hud";
+import { formatCash } from "@/game/hud";
 import { bankValue, speciesName, type LiveSession, type OwnedCreature } from "@/game/net";
 import { RARITY_BY_ID, type RarityId } from "shared";
 import live from "./live.module.css";
@@ -16,26 +16,37 @@ type CashOut =
 
 interface RoundOverProps {
   readonly session: LiveSession;
-  readonly ranking: readonly HudScoreboardRow[];
 }
 
 /** Ranking after the bell, and the creatures the player can turn into NFTs. */
-export function RoundOver({ session, ranking }: RoundOverProps) {
+export function RoundOver({ session }: RoundOverProps) {
+  const [ranking, setRanking] = useState(() => session.ranking());
   const [settlement, setSettlement] = useState<Settlement>("settling");
   const [creatures, setCreatures] = useState<readonly OwnedCreature[]>([]);
   const [cashOuts, setCashOuts] = useState<Readonly<Record<string, CashOut>>>({});
   const [canCashOut, setCanCashOut] = useState(true);
   const [attempt, setAttempt] = useState(0);
 
+  // The last accounts of the round arrive just after the bell. Once settled, Solana has the result.
+  const isSettled = settlement === "settled";
+  useEffect(() => {
+    if (isSettled) return;
+    const stop = session.round.feed.onUpdate(() => setRanking(session.ranking()));
+    return () => void stop();
+  }, [session, isSettled]);
+
   useEffect(() => {
     let cancelled = false;
     const timer = window.setTimeout(() => {
       session
         .settle()
-        .then(() => Promise.all([session.ownedCreatures(), session.canCashOut()]))
+        .then(() =>
+          Promise.all([session.ownedCreatures(), session.canCashOut(), session.finalRanking()]),
+        )
         .then(
-          ([owned, affordable]) => {
+          ([owned, affordable, final]) => {
             if (cancelled) return;
+            setRanking(final);
             setCreatures(owned);
             setCanCashOut(affordable);
             setSettlement("settled");
@@ -70,7 +81,11 @@ export function RoundOver({ session, ranking }: RoundOverProps) {
   return (
     <section className={live.over} aria-labelledby="round-over-title">
       <h1 id="round-over-title" className={live.gateTitle}>
-        {place === 1 ? "You run this depot" : place > 0 ? `You came ${ordinal(place)}` : "Round over"}
+        {place === 1
+          ? "You run this depot"
+          : place > 0
+            ? `You came ${ordinal(place)}`
+            : "Round over"}
       </h1>
       <ol className={live.ranking}>
         {ranking.map((row) => (

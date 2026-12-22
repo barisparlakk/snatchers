@@ -14,6 +14,7 @@ import {
 import {
   GUEST_COSTS,
   GuestOnboardingError,
+  isRoundOver,
   joinGuestRoom,
   runGuestLobby,
   seatPageCrew,
@@ -21,6 +22,8 @@ import {
 } from "../../lib/onboarding";
 import { explorerTxUrl, type ExplorerTarget } from "../../lib/wallet/cluster";
 import type { FxBus } from "../fx/events";
+import type { HudScoreboardRow } from "../hud/types";
+import { scoreboard } from "./hudModel";
 import { LiveRound } from "./liveRound";
 import { bankValue } from "./roundEvents";
 
@@ -28,6 +31,10 @@ import { bankValue } from "./roundEvents";
 const START_AFTER_MS = 6_000;
 const ROUND_START_TIMEOUT_MS = 150_000;
 const SETTLE_TIMEOUT_MS = 90_000;
+/** The creator's page settles the round. Every other page steps in after this long. */
+const CREATOR_SETTLES_WITHIN_MS = 12_000;
+/** Two pages may finish the round at once. The slower one needs a moment to see it. */
+const SETTLED_BY_OTHERS_MS = 8_000;
 
 export interface LiveSessionStatus {
   readonly text: string;
@@ -91,7 +98,9 @@ export class LiveSession {
 
     let crew: CrewMember[] = [];
     const state = await connections.withL1Fallback((conn) => fetchRoom(conn, room));
-    if (state?.creator.equals(burner.publicKey)) {
+    if (state && isRoundOver(state)) {
+      onStatus({ text: "Opening the results" });
+    } else if (state?.creator.equals(burner.publicKey)) {
       const lobby = runGuestLobby({
         connections,
         burner,
@@ -138,20 +147,12 @@ export class LiveSession {
       onBell: options.onBell,
       onError: (error) => console.warn("[round]", error),
     });
-    const session = new LiveSession(
-      client,
-      round,
-      roomId,
-      room,
-      burner,
-      options.explorer,
-      signal,
-    );
+    const session = new LiveSession(client, round, roomId, room, burner, options.explorer, signal);
     if (signal.aborted) {
       await session.close();
       signal.throwIfAborted();
     }
-    if (crew.length > 0) {
+    if (crew.length > 0 && !round.isOver) {
       session.stopCrew = playCrew(round.feed, crew, {
         onError: (error) => console.warn("[crew]", error),
       });
@@ -168,15 +169,26 @@ export class LiveSession {
     };
     if (await isEnded()) return;
     const creator = this.round.snapshot.room?.creator;
-    if (creator?.equals(this.burner.publicKey)) {
+    const isCreator = creator?.equals(this.burner.publicKey) ?? false;
+    if (!isCreator && (await isTrueWithin(isEnded, CREATOR_SETTLES_WITHIN_MS, this.signal))) return;
+    try {
       await this.client.settleRound(createKeypairSigner(this.burner), this.room);
+    } catch (error) {
+      if (await isTrueWithin(isEnded, SETTLED_BY_OTHERS_MS, this.signal)) return;
+      throw error;
     }
-    await waitFor(
-      isEnded,
-      SETTLE_TIMEOUT_MS,
-      "The round hasn't reached Solana yet",
-      this.signal,
-    );
+    await waitFor(isEnded, SETTLE_TIMEOUT_MS, "The round hasn't reached Solana yet", this.signal);
+  }
+
+  /** Ranking from the newest state on the rollup. */
+  ranking(): HudScoreboardRow[] {
+    return scoreboard(this.round.snapshot, this.round.localSeat);
+  }
+
+  /** Ranking from the settled accounts on Solana. */
+  async finalRanking(): Promise<HudScoreboardRow[]> {
+    const settled = await this.client.fetchRoomSnapshot(this.room, "l1");
+    return scoreboard(settled, this.round.localSeat);
   }
 
   /** The creatures this player owns on Solana after settlement, the most valuable first. */
@@ -242,17 +254,25 @@ export function describeFailure(error: unknown): { title: string; detail: string
   };
 }
 
+async function isTrueWithin(
+  check: () => Promise<boolean>,
+  timeoutMs: number,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await check()) return true;
+    await new Promise((resolve) => setTimeout(resolve, 750));
+    signal.throwIfAborted();
+  }
+  return false;
+}
+
 async function waitFor(
   check: () => Promise<boolean>,
   timeoutMs: number,
   message: string,
   signal: AbortSignal,
 ): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (await check()) return;
-    await new Promise((resolve) => setTimeout(resolve, 750));
-    signal.throwIfAborted();
-  }
-  throw new Error(message);
+  if (!(await isTrueWithin(check, timeoutMs, signal))) throw new Error(message);
 }

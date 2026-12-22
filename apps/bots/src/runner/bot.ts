@@ -36,6 +36,8 @@ export interface BotPlayerOptions extends Pick<
   difficulty: BotDifficulty;
   seed: number;
   guarantees?: ScriptedGuarantees;
+  /** Seats known to be bots although they joined like players, so nobody hunts them as humans. */
+  botSeats?: ReadonlySet<number>;
   onAction?: (intent: BotIntent, signature: string) => void;
   onError?: (error: unknown, intent: BotIntent | null) => void;
 }
@@ -85,6 +87,7 @@ export class BotPlayer {
         this.options.seat,
         this.feed.clock.now(),
         this.position,
+        this.options.botSeats,
       );
       intent = this.brain.tick(view);
     } catch (error) {
