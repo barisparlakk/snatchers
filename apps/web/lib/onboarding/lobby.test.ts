@@ -138,6 +138,18 @@ describe("runGuestLobby", () => {
     expect(empty.sent).toHaveLength(0);
   });
 
+  it("sends nothing for a round that is already over", async () => {
+    const burner = Keypair.generate();
+    const room = makeRoom(burner.publicKey, 4);
+    room.delegatedPlayers = room.delegatedBases = 0b1111;
+    room.state = { ended: {} } as RoomAccount["state"];
+    const { connections, sent } = fakeChain(room);
+    await expect(runGuestLobby({ connections, burner, roomId: ROOM_ID })).rejects.toMatchObject({
+      message: "This round is already over",
+    });
+    expect(sent).toEqual([]);
+  });
+
   it("refuses a burner that didn't create the room", async () => {
     const { connections, sent } = fakeChain(makeRoom(Keypair.generate().publicKey, 6));
     await expect(

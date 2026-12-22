@@ -4,8 +4,8 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createGameAudioController, type GameAudioController } from "@/game/audio";
 import { createFxBus, FxOverlay, type WorldProjector } from "@/game/fx";
-import { Hud, type HudScoreboardRow, type HudViewModel } from "@/game/hud";
-import { LiveSession, describeFailure, scoreboard } from "@/game/net";
+import { Hud, type HudViewModel } from "@/game/hud";
+import { LiveSession, describeFailure } from "@/game/net";
 import type { Arena3DController } from "@/game/render3d/Arena3DController";
 import { resolvePlayQuality } from "@/game/render3d/liveCamera";
 import { SettingsPanel, useEffectiveReducedMotion } from "@/game/settings";
@@ -27,7 +27,7 @@ const HUD_REFRESH_MS = 100;
 type Phase =
   | { readonly kind: "opening"; readonly text: string; readonly detail?: string }
   | { readonly kind: "playing" }
-  | { readonly kind: "over"; readonly ranking: readonly HudScoreboardRow[] }
+  | { readonly kind: "over" }
   | { readonly kind: "failed"; readonly title: string; readonly detail: string };
 
 interface HudFrame {
@@ -124,9 +124,8 @@ export function LivePlayClient({ roomId, explorer, faucetUrl }: LivePlayClientPr
         },
         onConnectionState: (state) => setOnline(state === "connected"),
         onBell: () => {
-          if (abort.signal.aborted || !opened) return;
-          const { snapshot, localSeat } = opened.round;
-          setPhase({ kind: "over", ranking: scoreboard(snapshot, localSeat) });
+          // Before the session is open, the code below reads `isOver` instead.
+          if (!abort.signal.aborted && opened) setPhase({ kind: "over" });
         },
       }).then(
         (started) => {
@@ -137,11 +136,13 @@ export function LivePlayClient({ roomId, explorer, faucetUrl }: LivePlayClientPr
           }
           audioRef.current?.setLocalSeat(started.round.localSeat);
           setSession(started);
-          setPhase({ kind: "playing" });
+          setPhase({ kind: started.round.isOver ? "over" : "playing" });
         },
         (error: unknown) => {
           if (abort.signal.aborted) return;
           console.warn("[play]", error);
+          // The lobby may still be running. It must not go on without this page.
+          abort.abort();
           setPhase({ kind: "failed", ...describeFailure(error) });
         },
       );
@@ -288,9 +289,7 @@ export function LivePlayClient({ roomId, explorer, faucetUrl }: LivePlayClientPr
           </section>
         ) : null}
 
-        {phase.kind === "over" && session ? (
-          <RoundOver session={session} ranking={phase.ranking} />
-        ) : null}
+        {phase.kind === "over" && session ? <RoundOver session={session} /> : null}
 
         {isPlaying && !online ? (
           <p className={live.reconnecting} role="status">
@@ -303,11 +302,7 @@ export function LivePlayClient({ roomId, explorer, faucetUrl }: LivePlayClientPr
           </p>
         ) : null}
 
-        <button
-          type="button"
-          className={live.settings}
-          onClick={() => setSettingsOpen(true)}
-        >
+        <button type="button" className={live.settings} onClick={() => setSettingsOpen(true)}>
           Settings
         </button>
         <SettingsPanel
