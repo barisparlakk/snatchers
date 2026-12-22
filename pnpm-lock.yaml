@@ -53,6 +53,12 @@ importers:
       '@supabase/supabase-js':
         specifier: ^2.120.1
         version: 2.120.1
+      sdk:
+        specifier: workspace:*
+        version: link:../../packages/sdk
+      shared:
+        specifier: workspace:*
+        version: link:../../packages/shared
 
   apps/web:
     dependencies:
