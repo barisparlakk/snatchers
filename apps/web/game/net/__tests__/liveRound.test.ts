@@ -21,6 +21,7 @@ async function openRound(initial: RoomSnapshot) {
     createMoveSender: () => ({ confirm() {}, stop() {}, push() {}, reset() {} }),
     sendAndConfirmEr: sent,
     connections: {
+      reconnectEr: vi.fn(),
       withL1Fallback: (run: (connection: unknown) => unknown) => run({ getSignaturesForAddress }),
     },
   } as unknown as SnatchersClient;
