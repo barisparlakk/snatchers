@@ -2478,6 +2478,30 @@ fn only_the_admin_sets_the_collection_and_its_metadata() {
     assert_eq!(config.core_collection, nft.collection);
 }
 
+/// Anyone can send lamports to the asset address, which follows from the public creature id.
+#[test]
+fn lamports_sent_to_the_asset_address_do_not_block_cash_out() {
+    let mut nft = CashOutTest::new();
+    let admin = nft.test.game.admin.insecure_clone();
+    let creature = economy_creature();
+    nft.test.set_pedestal(0, 2, creature);
+    let mut room = nft.test.game.read::<Room>(nft.test.room);
+    room.state = RoomState::Ended;
+    nft.test.game.write(nft.test.room, &room);
+    nft.set_collection(&admin, "https://snatchers.example/nft/collection.json")
+        .unwrap();
+
+    let owner = nft.test.players[0].insecure_clone();
+    let ix = nft.cash_out_ix(creature.id, owner.pubkey());
+    let asset = ix.accounts[8].pubkey;
+    nft.test.game.svm.airdrop(&asset, 1_000_000).unwrap();
+    send(&mut nft.test.game.svm, &owner, ix).unwrap();
+    let account = nft.test.game.svm.get_account(&asset).unwrap();
+    assert_eq!(account.owner, mpl_core::ID);
+    let minted = Asset::from_bytes(&account.data).unwrap();
+    assert_eq!(minted.base.owner, owner.pubkey());
+}
+
 #[test]
 fn cash_out_mints_one_nft_per_creature_after_the_round() {
     let mut nft = CashOutTest::new();
