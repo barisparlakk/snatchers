@@ -1,6 +1,7 @@
 import { Keypair, Transaction, type Connection, type PublicKey } from "@solana/web3.js";
 import {
   ConnectionManager,
+  SNATCHERS_PROGRAM_ID,
   SnatchersClient,
   encodeRoom,
   isSeatOccupied,
@@ -48,6 +49,16 @@ function lobby(maxPlayers: number, seated: PublicKey[]) {
 
 const someone = () => Keypair.generate().publicKey;
 
+/** Applies a join to the lobby, like the program does. */
+function applyJoin(room: ReturnType<typeof lobby>, raw: Uint8Array): string {
+  const join = Transaction.from(raw).instructions.at(-1)!;
+  if (!join.programId.equals(SNATCHERS_PROGRAM_ID)) return "session";
+  const seat = join.data[8]!;
+  if (isSeatOccupied(room.current.players[seat]!)) throw new Error("BaseOccupied");
+  room.current.players[seat] = join.keys.find((key) => key.isSigner)!.pubkey;
+  return "sig";
+}
+
 describe("joinGuestRoom", () => {
   it("takes a seat in a friend's lobby", async () => {
     const storage = new MemoryStorage();
@@ -64,6 +75,22 @@ describe("joinGuestRoom", () => {
     const result = await joinGuestRoom(7n, { connections, faucetUrl: undefined, storage });
     expect(result.roomId).toBe(7n);
     expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it("seats two friends who join at the same moment", async () => {
+    const room = lobby(5, [someone()]);
+    room.send.mockImplementation(async (raw) => applyJoin(room, raw));
+    const storages = [new MemoryStorage(), new MemoryStorage()];
+    const keys = storages.map((storage) => loadOrCreateBurner(storage).publicKey);
+    await Promise.all(
+      storages.map((storage) =>
+        joinGuestRoom(7n, { connections: room.connections, faucetUrl: undefined, storage }),
+      ),
+    );
+    const seats = keys.map((key) => room.current.players.findIndex((other) => other.equals(key)));
+    // Two sessions, two joins and one more for the friend whose base was gone.
+    expect(room.send).toHaveBeenCalledTimes(5);
+    expect(seats.sort()).toEqual([2, 3]);
   });
 
   it("gives a reloaded page its seat back, even in a running round", async () => {
@@ -91,15 +118,6 @@ describe("joinGuestRoom", () => {
   });
 });
 
-/** Applies a crew join to the lobby, like the program does. */
-function applyJoin(room: ReturnType<typeof lobby>, raw: Uint8Array): string {
-  const join = Transaction.from(raw).instructions.at(-1)!;
-  const seat = join.data[8]!;
-  if (isSeatOccupied(room.current.players[seat]!)) throw new Error("BaseOccupied");
-  room.current.players[seat] = join.keys.find((key) => key.isSigner)!.pubkey;
-  return "sig";
-}
-
 describe("seatPageCrew", () => {
   const seatCrew = (room: ReturnType<typeof lobby>, storage: MemoryStorage) =>
     seatPageCrew({
@@ -115,7 +133,7 @@ describe("seatPageCrew", () => {
     room.send.mockImplementation(async (raw) => applyJoin(room, raw));
     const storage = new MemoryStorage();
     const crew = await seatCrew(room, storage);
-    expect(crew.map((member) => member.seat)).toEqual([1, 2, 3]);
+    expect(crew.map((member) => member.seat)).toEqual([2, 3, 5]);
     expect(room.send).toHaveBeenCalledTimes(3);
     const saved = loadPageCrew(7n, storage);
     expect(saved.map(({ keypair }) => keypair.publicKey.toBase58())).toEqual(
@@ -130,11 +148,11 @@ describe("seatPageCrew", () => {
     const room = lobby(6, [someone()]);
     const rival = someone();
     room.send.mockImplementation(async (raw) => {
-      room.current.players[1] = rival;
+      room.current.players[2] = rival;
       return applyJoin(room, raw);
     });
     const crew = await seatCrew(room, new MemoryStorage());
-    expect(crew.map((member) => member.seat).sort()).toEqual([2, 3]);
+    expect(crew.map((member) => member.seat).sort()).toEqual([3, 5]);
     for (const { seat, keypair } of crew) {
       expect(room.current.players[seat]!.equals(keypair.publicKey)).toBe(true);
     }
@@ -154,9 +172,9 @@ describe("seatPageCrew", () => {
     });
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(room.send).not.toHaveBeenCalled();
-    room.current.players[1] = someone();
+    room.current.players[2] = someone();
     held = false;
-    expect((await crew).map((member) => member.seat)).toEqual([2, 3]);
+    expect((await crew).map((member) => member.seat)).toEqual([3, 5]);
   });
 
   it("repairs a crew that a reload interrupted", async () => {

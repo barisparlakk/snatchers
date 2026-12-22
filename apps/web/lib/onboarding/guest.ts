@@ -1,3 +1,4 @@
+import { SEAT_ORDER, freeSeats } from "bots";
 import {
   ConnectionManager,
   DEFAULT_MIN_SESSION_REMAINING_SECONDS,
@@ -87,7 +88,7 @@ export interface GuestOnboardingOptions {
   msPerSlot?: number;
   /** Seats in the room, default `GUEST_ROOM_SEATS`. The guest pays the delegation of every seat. */
   maxPlayers?: number;
-  /** Seat the guest takes. Bots fill the others. */
+  /** Seat the creator takes, default the first of `SEAT_ORDER`. Bots fill the others. */
   baseIdx?: number;
   fundingTimeoutMs?: number;
   pollIntervalMs?: number;
@@ -232,7 +233,7 @@ async function createGuestRoom(
     const join = buildJoinRoomIx({
       authority: burner.publicKey,
       room,
-      baseIdx: options.baseIdx ?? 0,
+      baseIdx: options.baseIdx ?? SEAT_ORDER[0]!,
     });
     try {
       await sendAndConfirm({
@@ -279,7 +280,7 @@ export async function startGuestSession(
 }
 
 /**
- * Seats the guest in an existing lobby, on the first free base. A guest who already sits there gets
+ * Seats the guest in an existing lobby, on the best free base. A guest who already sits there gets
  * their seat back, so this is also how a reloaded page returns to its round.
  */
 export async function joinGuestRoom(
@@ -319,7 +320,7 @@ export async function joinGuestRoom(
       return { burner, session, roomId, room };
     }
     if (!isOpen()) break;
-    const baseIdx = state.players.findIndex((key) => !isSeatOccupied(key));
+    const baseIdx = freeSeats(state.players)[0]!;
     try {
       await sendAndConfirm({
         connections: options.connections,

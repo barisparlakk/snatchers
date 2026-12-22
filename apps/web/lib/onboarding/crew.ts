@@ -1,4 +1,4 @@
-import { joinCrew, type CrewMember } from "bots";
+import { freeSeats, joinCrew, type CrewMember } from "bots";
 import { fetchRoom, findRoomPda, isSeatOccupied, type SnatchersClient } from "sdk";
 import { BOT_FILL_EMPTY_SEATS_WITHIN_MS, MIN_PLAYERS } from "shared";
 import { Keypair } from "@solana/web3.js";
@@ -76,8 +76,7 @@ export async function seatPageCrew(options: {
     if (attempt === JOIN_ATTEMPTS) throw failure;
 
     const waiting = crew.filter((bot) => !seated.some(({ keypair }) => keypair === bot.keypair));
-    const joining = state.players
-      .flatMap((key, seat) => (isSeatOccupied(key) ? [] : [seat]))
+    const joining = freeSeats(state.players)
       .slice(0, missing)
       .map((seat, index) => ({ seat, keypair: waiting[index]?.keypair ?? Keypair.generate() }));
     crew = [...seated, ...joining];
