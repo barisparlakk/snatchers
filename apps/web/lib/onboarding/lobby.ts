@@ -41,6 +41,8 @@ export interface GuestLobbyOptions {
   startShortAfterMs?: number;
   /** Give up when fewer than `MIN_PLAYERS` seats are taken after this long. Default 2 minutes. */
   waitTimeoutMs?: number;
+  /** While this returns true, a room with free seats waits for friends however long it takes. */
+  isHeld?: () => boolean;
   /** Set to false only on a local ER without the VRF oracle and Hydra. */
   useOracleAndCrank?: boolean;
   onProgress?: (progress: GuestLobbyProgress) => void;
@@ -115,6 +117,7 @@ export async function runGuestLobby(options: GuestLobbyOptions): Promise<RoomAcc
 
     // The first delegation seals the roster, so a sealed room no longer waits for seats.
     const waitingSince = Date.now();
+    let heldUntil = waitingSince;
     let state = await readL1();
     if (isRoundOver(state)) {
       throw new GuestLobbyError(step, "This round is already over");
@@ -124,8 +127,11 @@ export async function runGuestLobby(options: GuestLobbyOptions): Promise<RoomAcc
       const seats = getOccupiedSeats(room, state).length;
       const waited = Date.now() - waitingSince;
       if (seats >= state.maxPlayers) break;
-      if (seats >= MIN_PLAYERS && waited >= (options.startShortAfterMs ?? 20_000)) break;
-      if (seats < MIN_PLAYERS && waited >= (options.waitTimeoutMs ?? 120_000)) {
+      if (options.isHeld?.()) {
+        heldUntil = Date.now();
+      } else if (seats >= MIN_PLAYERS) {
+        if (waited >= (options.startShortAfterMs ?? 20_000)) break;
+      } else if (Date.now() - heldUntil >= (options.waitTimeoutMs ?? 120_000)) {
         throw new GuestLobbyError(step, `Only ${seats} of ${MIN_PLAYERS} required seats filled`);
       }
       await pause();

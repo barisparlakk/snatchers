@@ -211,6 +211,44 @@ describe("MoveSequenceTracker and sendMove", () => {
     expect(customSigner.signTransaction).toHaveBeenCalledTimes(1);
   });
 
+  it("sends the same bytes again until a dropped transaction confirms", async () => {
+    vi.useFakeTimers();
+    try {
+      const raws: Uint8Array[] = [];
+      const connection = {
+        getLatestBlockhash: async () => ({
+          blockhash: makeFakeBlockhash(),
+          lastValidBlockHeight: 100,
+        }),
+        sendRawTransaction: vi.fn(async (raw: Uint8Array) => {
+          raws.push(raw);
+          if (raws.length === 2) throw new Error("node is behind");
+          return "sig";
+        }),
+        confirmTransaction: () =>
+          new Promise((resolve) => setTimeout(() => resolve({ value: { err: null } }), 5_000)),
+      } as unknown as Connection;
+      const signer = createKeypairSigner(Keypair.generate());
+      const sent = sendAndConfirm({
+        connection,
+        signer,
+        instructions: buildEndRoundIx({
+          payer: signer.publicKey,
+          room: 7,
+          seatAccounts: [],
+          crankScheduled: false,
+        }),
+      });
+      await vi.advanceTimersByTimeAsync(5_000);
+      await sent;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(raws).toHaveLength(3);
+      expect(new Set(raws).size).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("throws typed SnatchersProgramError when sendMove RPC rejects with a custom program error", async () => {
     const signer = createKeypairSigner(Keypair.generate());
     const [room] = findRoomPda(8);

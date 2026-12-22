@@ -11,6 +11,8 @@ import { DEFAULT_RPC_TIMEOUT_MS } from "./config.js";
 import { encodeBase58 } from "./crypto.js";
 import { createTimeoutFetch } from "./store.js";
 
+const REBROADCAST_MS = 2_000;
+
 export interface PreparedTransfer {
   signature: string;
   rawTransaction: Uint8Array;
@@ -56,7 +58,10 @@ export class Web3SolanaTransferClient implements SolanaTransferClient {
     return Number(balance);
   }
 
-  async prepareTransfer(recipientPubkey: string, amountLamports: number): Promise<PreparedTransfer> {
+  async prepareTransfer(
+    recipientPubkey: string,
+    amountLamports: number,
+  ): Promise<PreparedTransfer> {
     const toPubkey = new PublicKey(recipientPubkey);
     const { blockhash, lastValidBlockHeight } = await this.connection.getLatestBlockhash(
       this.commitment,
@@ -93,18 +98,28 @@ export class Web3SolanaTransferClient implements SolanaTransferClient {
       preflightCommitment: this.commitment,
     });
 
-    const confirmation = await this.connection.confirmTransaction(
-      {
-        signature: sentSignature,
-        blockhash: prepared.blockhash as Blockhash,
-        lastValidBlockHeight: prepared.lastValidBlockHeight,
-        abortSignal: AbortSignal.timeout(this.rpcTimeoutMs),
-      },
-      this.commitment,
-    );
+    // Devnet drops some transactions. The same signed bytes can't pay twice.
+    const rebroadcast = setInterval(() => {
+      this.connection
+        .sendRawTransaction(prepared.rawTransaction, { skipPreflight: true, maxRetries: 0n })
+        .catch(() => undefined);
+    }, REBROADCAST_MS);
+    const confirmation = await this.connection
+      .confirmTransaction(
+        {
+          signature: sentSignature,
+          blockhash: prepared.blockhash as Blockhash,
+          lastValidBlockHeight: prepared.lastValidBlockHeight,
+          abortSignal: AbortSignal.timeout(this.rpcTimeoutMs),
+        },
+        this.commitment,
+      )
+      .finally(() => clearInterval(rebroadcast));
 
     if (confirmation.value.err !== null) {
-      throw new Error(`Transfer transaction failed onchain: ${JSON.stringify(confirmation.value.err)}`);
+      throw new Error(
+        `Transfer transaction failed onchain: ${JSON.stringify(confirmation.value.err)}`,
+      );
     }
 
     return sentSignature;
@@ -121,10 +136,7 @@ export class Web3SolanaTransferClient implements SolanaTransferClient {
     if (status.err !== null) {
       return "failed";
     }
-    if (
-      status.confirmationStatus === "confirmed" ||
-      status.confirmationStatus === "finalized"
-    ) {
+    if (status.confirmationStatus === "confirmed" || status.confirmationStatus === "finalized") {
       return "confirmed";
     }
     return "unknown";

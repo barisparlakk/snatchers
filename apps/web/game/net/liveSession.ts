@@ -29,7 +29,10 @@ import { bankValue } from "./roundEvents";
 
 /** The round starts this long after the lobby opens, with at least the minimum seats taken. */
 const START_AFTER_MS = 6_000;
-const ROUND_START_TIMEOUT_MS = 150_000;
+/** Public RPCs refuse a network that asks too often, and friends may share one. */
+const LOBBY_POLL_MS = 1_000;
+/** A joined player waits this long, because the creator may still be waiting for friends. */
+const ROUND_START_TIMEOUT_MS = 10 * 60_000;
 const SETTLE_TIMEOUT_MS = 90_000;
 /** The creator's page settles the round. Every other page steps in after this long. */
 const CREATOR_SETTLES_WITHIN_MS = 12_000;
@@ -39,6 +42,8 @@ const SETTLED_BY_OTHERS_MS = 8_000;
 export interface LiveSessionStatus {
   readonly text: string;
   readonly detail?: string;
+  /** This guest opened the room and can still wait for friends. */
+  readonly canWait?: boolean;
 }
 
 export interface LiveSessionOptions {
@@ -49,6 +54,8 @@ export interface LiveSessionOptions {
   bus: FxBus;
   signal: AbortSignal;
   onStatus: (status: LiveSessionStatus) => void;
+  /** Whether the player asked to wait for friends. The round starts once this turns false. */
+  isHeld: () => boolean;
   /** The room is known now, so the page can put it in the address bar. */
   onRoom: (roomId: bigint) => void;
   onConnectionState: (state: ConnectionState) => void;
@@ -83,12 +90,13 @@ export class LiveSession {
     const { signal, onStatus } = options;
     const client = new SnatchersClient({ l1RpcUrl: options.explorer.rpcUrl });
     const { connections } = client;
+    const isRoomNumber = /^\d{1,20}$/.test(options.roomParam);
     const onboarding = {
       connections,
       faucetUrl: options.faucetUrl,
-      onProgress: ({ label }: { label: string }) => onStatus({ text: label }),
+      onProgress: ({ label }: { label: string }) =>
+        onStatus({ text: label, canWait: !isRoomNumber }),
     };
-    const isRoomNumber = /^\d{1,20}$/.test(options.roomParam);
     const guest = isRoomNumber
       ? await joinGuestRoom(BigInt(options.roomParam), onboarding)
       : await startGuestSession(onboarding);
@@ -106,6 +114,8 @@ export class LiveSession {
         burner,
         roomId,
         startShortAfterMs: START_AFTER_MS,
+        pollIntervalMs: LOBBY_POLL_MS,
+        isHeld: options.isHeld,
         signal,
         onProgress: ({ step, seats, maxPlayers }) =>
           onStatus({
@@ -116,10 +126,18 @@ export class LiveSession {
               running: "Entering the depot",
             }[step],
             detail: step === "waiting" ? `${seats} of ${maxPlayers} seats taken` : undefined,
+            canWait: step === "waiting",
           }),
       });
       [crew] = await Promise.all([
-        seatPageCrew({ client, burner, roomId, storage: window.sessionStorage, signal }),
+        seatPageCrew({
+          client,
+          burner,
+          roomId,
+          storage: window.sessionStorage,
+          signal,
+          isHeld: options.isHeld,
+        }),
         lobby,
       ]);
     } else {

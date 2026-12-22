@@ -170,9 +170,12 @@ async function prepareTransaction(
   };
 }
 
+/** Devnet drops some transactions, so send the same bytes again this often until they confirm. */
+const REBROADCAST_MS = 2_000;
+
 /**
- * Broadcasts already-signed bytes and confirms their signature. Rebroadcasting the same bytes
- * on another endpoint can never execute the action twice: the network deduplicates by signature.
+ * Broadcasts already-signed bytes and confirms their signature. Sending the same bytes again, here
+ * or on another endpoint, can never execute the action twice: the network deduplicates by signature.
  */
 async function submitAndConfirm(
   connection: Connection,
@@ -199,10 +202,14 @@ async function submitAndConfirm(
     }
   }
 
-  const confirmation = await connection.confirmTransaction(
-    { signature, blockhash, lastValidBlockHeight },
-    commitment,
-  );
+  const rebroadcast = setInterval(() => {
+    connection
+      .sendRawTransaction(prepared.raw, { skipPreflight: true, maxRetries: 0 })
+      .catch(() => undefined);
+  }, REBROADCAST_MS);
+  const confirmation = await connection
+    .confirmTransaction({ signature, blockhash, lastValidBlockHeight }, commitment)
+    .finally(() => clearInterval(rebroadcast));
 
   if (confirmation.value.err) {
     let logs: string[] | undefined;

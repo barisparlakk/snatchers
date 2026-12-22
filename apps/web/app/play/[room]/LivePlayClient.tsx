@@ -17,6 +17,7 @@ import {
 import type { ExplorerTarget } from "@/lib/wallet/cluster";
 import { Arena3DProvider, type Arena3DContextValue } from "./Arena3DContext";
 import { ArenaOverlays } from "./ArenaOverlays";
+import { InviteFriends } from "./InviteFriends";
 import { RoundOver } from "./RoundOver";
 import "@/game/render3d/labels3d.css";
 import styles from "./play.module.css";
@@ -25,7 +26,12 @@ import live from "./live.module.css";
 const HUD_REFRESH_MS = 100;
 
 type Phase =
-  | { readonly kind: "opening"; readonly text: string; readonly detail?: string }
+  | {
+      readonly kind: "opening";
+      readonly text: string;
+      readonly detail?: string;
+      readonly canWait?: boolean;
+    }
   | { readonly kind: "playing" }
   | { readonly kind: "over" }
   | { readonly kind: "failed"; readonly title: string; readonly detail: string };
@@ -59,6 +65,13 @@ export function LivePlayClient({ roomId, explorer, faucetUrl }: LivePlayClientPr
   const audioRef = useRef<GameAudioController | null>(null);
   /** The room this page opened, so "Try again" returns to it instead of paying for another one. */
   const openedRoomRef = useRef<string | null>(null);
+  const [inviteUrl, setInviteUrl] = useState<string | null>(null);
+  const [isHeld, setIsHeld] = useState(false);
+  const isHeldRef = useRef(false);
+  const hold = useCallback((held: boolean) => {
+    isHeldRef.current = held;
+    setIsHeld(held);
+  }, []);
 
   useEffect(() => {
     const audio = createGameAudioController(bus);
@@ -115,12 +128,14 @@ export function LivePlayClient({ roomId, explorer, faucetUrl }: LivePlayClientPr
         faucetUrl,
         bus,
         signal: abort.signal,
-        onStatus: ({ text, detail }) => {
-          if (!abort.signal.aborted) setPhase({ kind: "opening", text, detail });
+        isHeld: () => isHeldRef.current,
+        onStatus: (status) => {
+          if (!abort.signal.aborted) setPhase({ kind: "opening", ...status });
         },
         onRoom: (id) => {
           openedRoomRef.current = String(id);
           window.history.replaceState(null, "", `/play/${id}${window.location.search}`);
+          setInviteUrl(`${window.location.origin}/play/${id}`);
         },
         onConnectionState: (state) => setOnline(state === "connected"),
         onBell: () => {
@@ -263,6 +278,7 @@ export function LivePlayClient({ roomId, explorer, faucetUrl }: LivePlayClientPr
             <p className={live.gateDetail}>
               {phase.detail ?? "Solana devnet, free to play, no wallet needed."}
             </p>
+            {phase.canWait ? <InviteFriends url={inviteUrl} isHeld={isHeld} onHold={hold} /> : null}
             <span className={live.belt} aria-hidden="true" />
           </section>
         ) : null}
