@@ -86,6 +86,11 @@
 }
 
 .errorButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: var(--touch-target);
   min-height: var(--touch-target);
   padding: 0 16px;
   background: var(--sodium);

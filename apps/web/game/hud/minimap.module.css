@@ -17,7 +17,6 @@
   border: 1px solid var(--yard-line);
   border-radius: 2px;
   box-sizing: border-box;
-  overflow: hidden;
 }
 
 .toggle {
@@ -41,10 +40,12 @@
   cursor: pointer;
   pointer-events: auto;
   box-sizing: border-box;
+  border-radius: 1px 1px 0 0;
 }
 
 .rootCollapsed .toggle {
   border-bottom: 0;
+  border-radius: 1px;
 }
 
 .toggle:hover {
@@ -70,6 +71,8 @@
   display: block;
   line-height: 0;
   pointer-events: none;
+  overflow: hidden;
+  border-radius: 0 0 1px 1px;
 }
 
 .svg {

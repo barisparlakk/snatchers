@@ -1,12 +1,24 @@
 "use client";
 
-import { useEffect, useId, useState, type CSSProperties } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import { getBaseColorTheme } from "../render/palette";
 import { formatCash } from "./format";
 import styles from "./hud.module.css";
 import type { HudScoreboardRow } from "./types";
 
-const COMPACT_MEDIA_QUERY = "(max-width: 640px)";
+export const SCOREBOARD_COMPACT_MEDIA_QUERY = "(max-width: 640px), (max-height: 500px)";
+
+export function shouldScoreboardStartOpen(compactMatches: boolean): boolean {
+  return !compactMatches;
+}
+
+export function resolveScoreboardOpenAfterMediaChange(
+  currentOpen: boolean,
+  compactMatches: boolean,
+  userToggled: boolean,
+): boolean {
+  return userToggled ? currentOpen : !compactMatches;
+}
 
 interface ScoreboardProps {
   readonly rows: readonly HudScoreboardRow[];
@@ -14,22 +26,33 @@ interface ScoreboardProps {
 
 export function Scoreboard({ rows }: ScoreboardProps) {
   const listId = useId();
+  const userToggledRef = useRef(false);
   const [open, setOpen] = useState<boolean>(() => {
-    if (typeof window === "undefined") return true;
-    return !window.matchMedia(COMPACT_MEDIA_QUERY).matches;
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return true;
+    return shouldScoreboardStartOpen(window.matchMedia(SCOREBOARD_COMPACT_MEDIA_QUERY).matches);
   });
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const mql = window.matchMedia(COMPACT_MEDIA_QUERY);
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mql = window.matchMedia(SCOREBOARD_COMPACT_MEDIA_QUERY);
+    setOpen((prev) =>
+      resolveScoreboardOpenAfterMediaChange(prev, mql.matches, userToggledRef.current),
+    );
     const onChange = (event: MediaQueryListEvent) => {
-      setOpen(!event.matches);
+      setOpen((prev) =>
+        resolveScoreboardOpenAfterMediaChange(prev, event.matches, userToggledRef.current),
+      );
     };
     mql.addEventListener("change", onChange);
     return () => {
       mql.removeEventListener("change", onChange);
     };
   }, []);
+
+  const handleToggle = () => {
+    userToggledRef.current = true;
+    setOpen((prev) => !prev);
+  };
 
   return (
     <section
@@ -39,7 +62,7 @@ export function Scoreboard({ rows }: ScoreboardProps) {
       <button
         type="button"
         className={styles.scoreboardToggle}
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={handleToggle}
         aria-expanded={open}
         aria-controls={listId}
         data-testid="hud-scoreboard-toggle"

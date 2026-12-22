@@ -750,7 +750,8 @@
   }
 
   .toastStack {
-    max-width: 220px;
+    margin-top: 26px;
+    max-width: 162px;
     gap: 6px;
   }
 
@@ -772,7 +773,7 @@
   .rightSlot {
     top: 148px;
     right: 10px;
-    width: 196px;
+    width: 184px;
   }
 
   .scoreboardCollapsed {
@@ -784,6 +785,192 @@
 @media (max-width: 480px) {
   .toastStack > :nth-child(n + 2) {
     display: none;
+  }
+}
+
+/* ---------------- Short landscape screens (<= 500px tall, e.g. 844x390 & 667x375) ---------------- */
+
+@media (max-height: 500px) {
+  .topLeftSlot {
+    top: 10px;
+    left: 10px;
+    gap: 6px;
+    max-width: 240px;
+  }
+
+  .tagString {
+    left: -12px;
+    width: 16px;
+  }
+
+  .tagBody {
+    min-width: 0;
+    width: 132px;
+    padding: 5px 8px 5px 18px;
+  }
+
+  .tagBodyCompact {
+    width: auto;
+    max-width: 220px;
+    padding: 4px 8px 4px 18px;
+  }
+
+  .tagEyelet {
+    left: 5px;
+    width: 7px;
+    height: 7px;
+    margin-top: -3.5px;
+  }
+
+  .cashCaption {
+    font-size: 11px;
+  }
+
+  .cashValue {
+    font-size: var(--text-title);
+  }
+
+  .cashIncome {
+    font-size: var(--text-caption);
+  }
+
+  .tagBarcode {
+    height: 7px;
+    margin-top: 3px;
+  }
+
+  .toastStack {
+    margin-top: 0;
+    max-width: 236px;
+    gap: 4px;
+    max-height: 54px;
+    overflow: hidden;
+  }
+
+  .toastStack > :nth-child(n + 2) {
+    display: none;
+  }
+
+  .toastSlip {
+    padding: 4px 8px;
+    font-size: var(--text-caption);
+    line-height: 1.2;
+  }
+
+  .toastStolenText {
+    font-size: var(--text-caption);
+    line-height: 1.2;
+  }
+
+  .topCenterSlot {
+    top: 10px;
+  }
+
+  .timerBox {
+    min-width: 0;
+    padding: 3px 12px 4px;
+  }
+
+  .timerDigits {
+    font-size: var(--text-title);
+  }
+
+  /* Sit cleanly between the left joystick zone (<= 45vw) and right touch action buttons (>= W - 92px). */
+  .rightSlot {
+    top: 124px;
+    right: calc(104px + env(safe-area-inset-right, 0px));
+    width: min(196px, calc(55vw - 116px));
+  }
+
+  .scoreboardCollapsed {
+    width: auto;
+  }
+
+  .scoreboardToggle {
+    padding: 0 10px;
+    font-size: var(--text-caption);
+  }
+
+  .scoreboardList {
+    max-height: calc(100dvh - 240px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .scoreboardRow {
+    padding: 3px 8px;
+    gap: 6px;
+    font-size: var(--text-caption);
+    line-height: 1.2;
+  }
+
+  .crewChip {
+    width: 8px;
+    height: 11px;
+  }
+
+  .crewWorth {
+    font-size: var(--text-body);
+  }
+
+  .bottomLeftSlot {
+    bottom: 10px;
+    left: 10px;
+  }
+
+  .pedestalRack {
+    padding: 6px 7px;
+    gap: 4px;
+  }
+
+  .pedestalHeader {
+    gap: 6px;
+  }
+
+  .pedestalSockets {
+    gap: 4px;
+  }
+
+  .pedestalSocket {
+    width: 22px;
+    height: 22px;
+  }
+
+  .pedestalCore {
+    width: 9px;
+    height: 9px;
+  }
+
+  .pedestalInsuredBadge {
+    width: 7px;
+    height: 7px;
+    top: -2px;
+    right: -2px;
+  }
+
+  .bottomCenterSlot {
+    bottom: 10px;
+  }
+
+  .lockButton {
+    min-width: 140px;
+    padding: 0 12px;
+    gap: 8px;
+    font-size: var(--text-small);
+  }
+
+  .lockTimer {
+    font-size: var(--text-lead);
+  }
+}
+
+@media (max-height: 500px) and (min-width: 900px) {
+  .rightSlot {
+    top: 144px;
+  }
+
+  .scoreboardList {
+    max-height: calc(100dvh - 260px);
   }
 }
 
