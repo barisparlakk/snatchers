@@ -29,6 +29,22 @@ const REJECTIONS: ReadonlySet<string> = new Set<Rejection>([
   "DepositCrossingRequired",
 ]);
 
+/**
+ * How much later than the round's clock an action counts: that clock is one trip late, and an
+ * action makes three more, because it fetches a blockhash first. A round trip to the devnet rollup
+ * takes about 106 ms.
+ */
+export const ACTION_DELAY_MS = 200;
+
+/** Three steps. More than that is never just on its way. */
+const MAX_LAG_PX = 64;
+
+/**
+ * Bots hardly ever miss a purchase, and a new player does. The pause between two trips to the belt
+ * keeps a crew about as rich as that player.
+ */
+const SHOP_PAUSE_MS: Record<BotDifficulty, number> = { easy: 45_000, normal: 42_000, hard: 32_000 };
+
 export interface BotPlayerOptions extends Pick<
   SeatClientOptions,
   "feed" | "seat" | "signer" | "sessionToken"
@@ -63,6 +79,7 @@ export class BotPlayer {
       difficulty: options.difficulty,
       rng: createRng(options.seed),
       guarantees: options.guarantees,
+      shopPauseMs: SHOP_PAUSE_MS[options.difficulty],
     });
     this.timer = setInterval(() => this.tick(), CLIENT_SEND_INTERVAL_MS);
   }
@@ -88,6 +105,7 @@ export class BotPlayer {
         this.feed.clock.now(),
         this.position,
         this.options.botSeats,
+        { from: this.expectedPosition(), delaySec: ACTION_DELAY_MS / 1000 },
       );
       intent = this.brain.tick(view);
     } catch (error) {
@@ -108,7 +126,7 @@ export class BotPlayer {
 
   private async perform(intent: BotIntent, view: WorldView): Promise<void> {
     try {
-      await this.arrive();
+      await this.arrive(intent);
       const signature = await this.send(intent);
       if (signature) this.options.onAction?.(intent, signature);
     } catch (error) {
@@ -149,8 +167,12 @@ export class BotPlayer {
     }
   }
 
-  /** Waits for the last steps to be confirmed, because the program checks range from there. */
-  private async arrive(): Promise<void> {
+  /**
+   * Waits for the last steps to be confirmed, because the program checks range from there. A
+   * creature on the belt and a thief move on in that time, so the brain aims those actions ahead.
+   */
+  private async arrive(intent: BotIntent): Promise<void> {
+    if (intent.kind === "buy" || intent.kind === "tag") return;
     const deadline = Date.now() + 1_500;
     while (Date.now() < deadline) {
       const { x, y } = this.client.state;
@@ -158,6 +180,15 @@ export class BotPlayer {
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
     this.returnToConfirmed();
+  }
+
+  /** Where the chain will have this bot in a moment, going by the steps that were really sent. */
+  private expectedPosition(): PointPx {
+    const { state, mover } = this.client;
+    const { position } = mover;
+    const lagPx = Math.hypot(position.x - state.x, position.y - state.y);
+    // This far behind, the chain has refused a step and with it all that follow.
+    return lagPx > MAX_LAG_PX ? { x: state.x, y: state.y } : position;
   }
 
   private returnToConfirmed(): void {

@@ -50,11 +50,15 @@ export async function joinCrew(options: {
   if (failed) throw failed.reason;
 }
 
+/** A bot with a good aim leaves a new player no chance to get away with a first raid. */
+const HUMAN_HEAD_START_MS = 4_000;
+
 /** Role 0 goes for the human early, and two bots fight over legendaries. */
 function guaranteesFor(role: number): ScriptedGuarantees {
   return {
     raidHumanBeforeMs: role === 0 ? 75_000 : undefined,
     chaseHumanThief: true,
+    humanHeadStartMs: HUMAN_HEAD_START_MS,
     contestLegendary: role < 2,
   };
 }

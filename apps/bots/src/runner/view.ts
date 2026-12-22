@@ -17,6 +17,7 @@ import {
   type SpeciesId,
 } from "shared";
 import type {
+  ActionReach,
   BaseView,
   BeltItemView,
   CarriedCreature,
@@ -69,6 +70,7 @@ export function toWorldView(
   slot: number,
   position: PointPx,
   botSeats: ReadonlySet<number> = new Set(),
+  reach?: ActionReach,
 ): WorldView {
   const { room } = snapshot;
   const me = snapshot.players.get(seat)?.state;
@@ -133,6 +135,7 @@ export function toWorldView(
     msPerSlot,
     roundStartSlot: room.startSlot.toNumber(),
     roundEndSlot: room.endSlot.toNumber(),
+    reach,
     me: {
       seat,
       position,

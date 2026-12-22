@@ -296,6 +296,69 @@ describe("Bot brain headless simulation and state machine", () => {
     expect(hardMean).toBeGreaterThan(easyMean);
   }, 30_000);
 
+  it("leaves the belt alone for a while after a purchase", () => {
+    const pauseTicks = 300;
+    const brain = createBrain({
+      seat: 0,
+      difficulty: "hard",
+      rng: createRng(5),
+      shopPauseMs: pauseTicks * 100,
+    });
+    let tick = 0;
+    let storedAt = -Infinity;
+    let wasCarrying = false;
+    const gaps: number[] = [];
+    const watched: BotBrain = {
+      ...brain,
+      tick(view) {
+        tick += 1;
+        const carries = view.me.carrying?.kind === "bought";
+        if (wasCarrying && !carries) storedAt = tick;
+        wasCarrying = carries;
+        const intent = brain.tick(view);
+        if (intent.kind === "buy") gaps.push(tick - storedAt);
+        return intent;
+      },
+    };
+    runHeadlessRound({ seed: 5, customBrains: new Map([[0, watched]]) });
+    expect(gaps.length).toBeGreaterThan(3);
+    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(pauseTicks);
+  });
+
+  it("gives a human thief a head start", () => {
+    const headStartTicks = 40;
+    let tags = 0;
+    for (let seed = 1; seed <= 6; seed += 1) {
+      const brain = createBrain({
+        seat: 1,
+        difficulty: "hard",
+        rng: createRng(seed),
+        guarantees: { chaseHumanThief: true, humanHeadStartMs: headStartTicks * 100 },
+      });
+      let seenFor = 0;
+      const watched: BotBrain = {
+        ...brain,
+        tick(view) {
+          const { carrying } = view.players.find((player) => player.seat === 0)!;
+          seenFor = carrying?.kind === "stolen" && carrying.fromSeat === 1 ? seenFor + 1 : 0;
+          const intent = brain.tick(view);
+          if (intent.kind === "tag" && intent.carrierSeat === 0) {
+            tags += 1;
+            expect(seenFor).toBeGreaterThan(headStartTicks);
+          }
+          return intent;
+        },
+      };
+      runHeadlessRound({
+        seed,
+        difficulties: ["hard", "hard"],
+        isBotBySeat: [false, true],
+        customBrains: new Map([[1, watched]]),
+      });
+    }
+    expect(tags).toBeGreaterThan(0);
+  });
+
   it("is strictly deterministic for a given seed", () => {
     const a = runHeadlessRound({ seed: 7777, durationSec: 60, viewDelayTicks: 2, dropRate: 0.1 });
     const b = runHeadlessRound({ seed: 7777, durationSec: 60, viewDelayTicks: 2, dropRate: 0.1 });
