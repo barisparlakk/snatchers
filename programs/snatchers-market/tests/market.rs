@@ -12,10 +12,13 @@ use litesvm::{
 };
 use mpl_core::{
     accounts::BaseAssetV1,
-    instructions::{CreateCollectionV2Builder, CreateV2Builder, TransferV1Builder},
+    instructions::{
+        AddPluginV1Builder, BurnV1Builder, CreateCollectionV2Builder, CreateV2Builder,
+        TransferV1Builder, UpdatePluginV1Builder,
+    },
     types::{
-        Attribute, Attributes, PermanentTransferDelegate, Plugin, PluginAuthority,
-        PluginAuthorityPair,
+        Attribute, Attributes, BurnDelegate, FreezeDelegate, Key as CoreKey, PermanentBurnDelegate,
+        PermanentTransferDelegate, Plugin, PluginAuthority, PluginAuthorityPair, TransferDelegate,
     },
 };
 use snatchers::state::{Config, CONFIG_SEED};
@@ -619,6 +622,102 @@ fn cancel_recovers_stale_listing_when_asset_account_closed() {
 }
 
 #[test]
+fn cancel_recovers_deposit_when_core_burned_the_asset() {
+    let delegate = Keypair::new();
+    let mut env = MarketEnv::with_collection_plugins(Some(vec![PluginAuthorityPair {
+        plugin: Plugin::PermanentBurnDelegate(PermanentBurnDelegate {}),
+        authority: Some(PluginAuthority::Address {
+            address: delegate.pubkey(),
+        }),
+    }]));
+    env.svm.airdrop(&delegate.pubkey(), 2 * SOL).unwrap();
+    let seller = env.funded_wallet(2 * SOL);
+    let asset = env.mint_asset(seller.pubkey(), Some(env.collection));
+
+    env.list(&seller, env.config, env.collection, asset, SOL)
+        .unwrap();
+    let listing_key = listing_pda(asset);
+    let listing_rent = env.svm.get_balance(&listing_key).unwrap();
+
+    let burn_ix = BurnV1Builder::new()
+        .asset(asset)
+        .collection(Some(env.collection))
+        .payer(delegate.pubkey())
+        .authority(Some(delegate.pubkey()))
+        .system_program(Some(system_program::ID))
+        .instruction();
+    send(&mut env.svm, &delegate, burn_ix).unwrap();
+
+    // Core keeps a burned asset's account, so ownership alone doesn't tell that it is gone.
+    let burned = env.svm.get_account(&asset).unwrap();
+    assert_eq!(burned.owner, mpl_core::ID);
+    assert_eq!(burned.data, [CoreKey::Uninitialized as u8]);
+
+    let seller_before_cancel = env.svm.get_balance(&seller.pubkey()).unwrap();
+    env.cancel(&seller, env.collection, asset).unwrap();
+    assert!(env
+        .svm
+        .get_account(&listing_key)
+        .is_none_or(|acc| acc.lamports == 0 && acc.data.is_empty()));
+    assert_eq!(
+        env.svm.get_balance(&seller.pubkey()).unwrap() + SIG_FEE - seller_before_cancel,
+        listing_rent
+    );
+}
+
+#[test]
+fn cancel_keeps_the_listing_when_the_asset_cannot_be_decoded() {
+    let mut env = MarketEnv::new();
+    let seller = env.funded_wallet(2 * SOL);
+    let asset = env.mint_asset(seller.pubkey(), Some(env.collection));
+
+    env.list(&seller, env.config, env.collection, asset, SOL)
+        .unwrap();
+    let listing_key = listing_pda(asset);
+    let listing_before = env.svm.get_account(&listing_key).unwrap();
+    let escrowed = env.svm.get_account(&asset).unwrap();
+
+    let with_key = |key: u8| {
+        let mut data = escrowed.data.clone();
+        data[0] = key;
+        data
+    };
+    let unreadable = [
+        ("a key this build doesn't know", with_key(u8::MAX)),
+        (
+            "another kind of asset",
+            with_key(CoreKey::HashedAssetV1 as u8),
+        ),
+        ("cleared key, data still there", with_key(0)),
+        ("cut off after the key", vec![CoreKey::AssetV1 as u8]),
+        ("no data", Vec::new()),
+    ];
+    for (case, data) in unreadable {
+        let account = Account {
+            data,
+            ..escrowed.clone()
+        };
+        env.svm.set_account(asset, account.clone()).unwrap();
+        env.svm.expire_blockhash();
+
+        let res = env.cancel(&seller, env.collection, asset);
+        assert_market_error(res, MarketError::InvalidAsset);
+        assert_eq!(
+            env.svm.get_account(&listing_key).unwrap(),
+            listing_before,
+            "{case}"
+        );
+        assert_eq!(env.svm.get_account(&asset).unwrap(), account, "{case}");
+    }
+
+    // The seller gets the asset back once the program can read it again.
+    env.svm.set_account(asset, escrowed).unwrap();
+    env.svm.expire_blockhash();
+    env.cancel(&seller, env.collection, asset).unwrap();
+    assert_eq!(env.read_asset(asset).owner, seller.pubkey());
+}
+
+#[test]
 fn rejects_buyer_equal_to_seller() {
     let mut env = MarketEnv::new();
     let seller = env.funded_wallet(3 * SOL);
@@ -774,4 +873,77 @@ fn rejects_zero_price_and_non_owner_list() {
 
     let res_not_owner = env.list(&thief, env.config, env.collection, asset, SOL);
     assert_market_error(res_not_owner, MarketError::NotAssetOwner);
+}
+
+/// An owner can give a stranger the right to move, burn or freeze an asset. Metaplex Core drops
+/// those rights when the owner changes, so they can't reach into the escrow or the buyer's wallet.
+#[test]
+fn delegates_added_before_listing_lose_their_power_in_escrow_and_after_the_sale() {
+    let mut env = MarketEnv::new();
+    let seller = env.funded_wallet(2 * SOL);
+    let buyer = env.funded_wallet(3 * SOL);
+    let accomplice = env.funded_wallet(SOL);
+    let asset = env.mint_asset(seller.pubkey(), Some(env.collection));
+    let authority = PluginAuthority::Address {
+        address: accomplice.pubkey(),
+    };
+    for plugin in [
+        Plugin::TransferDelegate(TransferDelegate {}),
+        Plugin::BurnDelegate(BurnDelegate {}),
+        Plugin::FreezeDelegate(FreezeDelegate { frozen: false }),
+    ] {
+        let ix = AddPluginV1Builder::new()
+            .asset(asset)
+            .collection(Some(env.collection))
+            .payer(seller.pubkey())
+            .system_program(system_program::ID)
+            .plugin(plugin)
+            .init_authority(authority.clone())
+            .instruction();
+        send(&mut env.svm, &seller, ix).unwrap();
+    }
+    let collection = env.collection;
+    let attacks = [
+        TransferV1Builder::new()
+            .asset(asset)
+            .collection(Some(collection))
+            .payer(accomplice.pubkey())
+            .new_owner(accomplice.pubkey())
+            .system_program(Some(system_program::ID))
+            .instruction(),
+        BurnV1Builder::new()
+            .asset(asset)
+            .collection(Some(collection))
+            .payer(accomplice.pubkey())
+            .system_program(Some(system_program::ID))
+            .instruction(),
+        UpdatePluginV1Builder::new()
+            .asset(asset)
+            .collection(Some(collection))
+            .payer(accomplice.pubkey())
+            .system_program(system_program::ID)
+            .plugin(Plugin::FreezeDelegate(FreezeDelegate { frozen: true }))
+            .instruction(),
+    ];
+
+    // Every right works while the seller still owns the asset.
+    for ix in &attacks {
+        let mut svm = env.svm.clone();
+        send(&mut svm, &accomplice, ix.clone()).unwrap();
+    }
+
+    env.list(&seller, env.config, collection, asset, SOL)
+        .unwrap();
+    for ix in &attacks {
+        assert!(send(&mut env.svm, &accomplice, ix.clone()).is_err());
+    }
+    assert_eq!(env.read_asset(asset).owner, listing_pda(asset));
+
+    env.buy(&buyer, seller.pubkey(), collection, asset, SOL)
+        .unwrap();
+    env.svm.expire_blockhash();
+    for ix in &attacks {
+        assert!(send(&mut env.svm, &accomplice, ix.clone()).is_err());
+    }
+    assert_eq!(env.read_asset(asset).owner, buyer.pubkey());
 }

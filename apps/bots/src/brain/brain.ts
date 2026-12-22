@@ -54,6 +54,9 @@ const STUN_TICKS_APPROX = Math.ceil(
   TAG_STUN_DURATION_MS / (1000 / CLIENT_SEND_RATE_HZ),
 );
 
+/** Trips differ in length and thieves turn corners, so aim inside the range of the program. */
+const SAFE_REACH_PX = TAG_RANGE_PX - 8;
+
 export function createBrain(opts: BrainOptions): BotBrain {
   const { seat, difficulty, rng, guarantees } = opts;
   const assumedRangePx = opts.interactRangePx ?? TAG_RANGE_PX;
@@ -134,6 +137,9 @@ export function createBrain(opts: BrainOptions): BotBrain {
   let trackedThiefSeat = -1;
   let trackedStolenCreatureId = -1;
   let theftReactTick = 0;
+
+  const shopPauseTicks = Math.round(((opts.shopPauseMs ?? 0) * CLIENT_SEND_RATE_HZ) / 1000);
+  let shopAgainAtTick = 0;
 
   // Scripted guarantees tracking
   let hasRaidedHuman = false;
@@ -358,6 +364,9 @@ export function createBrain(opts: BrainOptions): BotBrain {
       prevViewCarrying = null;
       return { kind: "idle" };
     }
+    if (prevViewCarrying?.kind === "bought" && me.carrying === null) {
+      shopAgainAtTick = tickCount + shopPauseTicks;
+    }
     prevViewCarrying = me.carrying;
 
     // Clear local stun fallback once the view itself reports the stun (or once view stun ends)
@@ -388,7 +397,14 @@ export function createBrain(opts: BrainOptions): BotBrain {
 
     const myPos = rec.position;
     const queueFull = rec.status === "queue_full";
-    const measuredDelaySec = predictor.getMeasuredDelayTicks() / CLIENT_SEND_RATE_HZ;
+    const measuredDelaySec =
+      view.reach?.delaySec ?? predictor.getMeasuredDelayTicks() / CLIENT_SEND_RATE_HZ;
+    // The last steps can still be on their way, so both ends of them must be near the target.
+    const canReach = (target: PointPx, rangePx: number): boolean => {
+      if (!view.reach) return distPx(myPos, target) <= rangePx;
+      const safePx = Math.min(rangePx, SAFE_REACH_PX);
+      return distPx(myPos, target) <= safePx && distPx(view.reach.from, target) <= safePx;
+    };
 
     // Clear optimistic carrying once view reflects it or debounce expires
     const viewCarrying = me.carrying !== null;
@@ -430,10 +446,13 @@ export function createBrain(opts: BrainOptions): BotBrain {
       ) {
         trackedThiefSeat = activeThief.seat;
         trackedStolenCreatureId = activeThief.carrying.creatureId;
-        const instantHuman = Boolean(
-          guarantees?.chaseHumanThief && !activeThief.isBot,
-        );
-        theftReactTick = tickCount + (instantHuman ? 0 : preset.reactionDelayTicks);
+        const isSureChase = guarantees?.chaseHumanThief && !activeThief.isBot;
+        const headStartMs = guarantees?.humanHeadStartMs ?? 0;
+        theftReactTick =
+          tickCount +
+          (isSureChase
+            ? Math.round((headStartMs * CLIENT_SEND_RATE_HZ) / 1000)
+            : preset.reactionDelayTicks);
       }
     } else {
       trackedThiefSeat = -1;
@@ -477,9 +496,6 @@ export function createBrain(opts: BrainOptions): BotBrain {
     // Instant opportunistic tag if delay-projected thief of our creature is within TAG_RANGE_PX
     if (activeThief) {
       const tagKey = `tag:${activeThief.seat}`;
-      const instantHuman = Boolean(
-        guarantees?.chaseHumanThief && !activeThief.isBot,
-      );
       const tagRange = rejections.getRequiredRangePx(tagKey, tickCount, TAG_RANGE_PX);
       const projectedThief = velocityTracker.project(activeThief, measuredDelaySec);
       const thiefArenaBase = ARENA_CONTRACT.bases[activeThief.seat];
@@ -490,8 +506,8 @@ export function createBrain(opts: BrainOptions): BotBrain {
         !rejections.isOnCooldown(tagKey, tickCount) &&
         !rejections.isInFlight(tagKey, tickCount) &&
         !rejections.mustMoveBeforeRetry(tagKey, tickCount) &&
-        (instantHuman || tickCount >= theftReactTick) &&
-        distSqPx(myPos, projectedThief) <= tagRange * tagRange
+        tickCount >= theftReactTick &&
+        canReach(projectedThief, tagRange)
       ) {
         state = "Defend";
         idleRunTicks = 0;
@@ -765,8 +781,7 @@ export function createBrain(opts: BrainOptions): BotBrain {
       activeThief &&
       goal.kind !== "defend" &&
       !rejections.isOnCooldown(`tag:${activeThief.seat}`, tickCount) &&
-      (tickCount >= theftReactTick ||
-        Boolean(guarantees?.chaseHumanThief && !activeThief.isBot))
+      tickCount >= theftReactTick
     ) {
       shouldRethink = true;
     }
@@ -866,6 +881,7 @@ export function createBrain(opts: BrainOptions): BotBrain {
         measuredDelaySec,
         confineTicks,
         idleRunTicks,
+        shopAgainAtTick,
       });
       state = decision.nextState;
       goal = decision.nextGoal;
@@ -898,7 +914,7 @@ export function createBrain(opts: BrainOptions): BotBrain {
       const dSq = distSqPx(myPos, projectedThief);
       if (
         !thiefAlreadyHome &&
-        dSq <= tagRange * tagRange &&
+        canReach(projectedThief, tagRange) &&
         !rejections.isOnCooldown(tagKey, tickCount) &&
         !rejections.isInFlight(tagKey, tickCount) &&
         !rejections.mustMoveBeforeRetry(tagKey, tickCount)
@@ -949,7 +965,7 @@ export function createBrain(opts: BrainOptions): BotBrain {
         assumedRangePx,
       );
       if (
-        distSqPx(myPos, projectedItem.position) <= buyRange * buyRange &&
+        canReach(projectedItem.position, buyRange) &&
         me.cash >= item.price &&
         !rejections.isInFlight(buyKey, tickCount) &&
         !rejections.mustMoveBeforeRetry(buyKey, tickCount)
@@ -1036,8 +1052,8 @@ export function createBrain(opts: BrainOptions): BotBrain {
         assumedRangePx,
       );
       if (
-        isInsideBase(myPos, rArenaBase) &&
-        distSqPx(myPos, pedPx) <= grabRange * grabRange &&
+        isInsideBase(view.reach?.from ?? myPos, rArenaBase) &&
+        canReach(pedPx, grabRange) &&
         !rejections.isInFlight(grabKey, tickCount) &&
         !rejections.mustMoveBeforeRetry(grabKey, tickCount)
       ) {

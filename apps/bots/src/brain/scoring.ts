@@ -595,6 +595,8 @@ export interface GoalScoringContext {
   readonly measuredDelaySec: number;
   readonly confineTicks: number;
   readonly idleRunTicks: number;
+  /** The belt is left alone until this tick. */
+  readonly shopAgainAtTick: number;
 }
 
 export interface GoalDecision {
@@ -661,7 +663,7 @@ export function chooseNonCarryingGoal(ctx: GoalScoringContext): GoalDecision {
   if (thief && !rejections.isOnCooldown(`tag:${thief.seat}`, tickCount)) {
     const isHumanThief = !thief.isBot;
     const mustChaseHuman = Boolean(guarantees?.chaseHumanThief && isHumanThief);
-    if (mustChaseHuman || tickCount >= theftReactTick) {
+    if (tickCount >= theftReactTick) {
       const projectedThiefPos = velocityTracker.project(thief, measuredDelaySec);
       const dToThief = distPx(myPos, projectedThiefPos);
       const thiefDoor = doorCenterPx(thief.seat);
@@ -692,7 +694,8 @@ export function chooseNonCarryingGoal(ctx: GoalScoringContext): GoalDecision {
   }
 
   // 2. Evaluate Shop (conveyor belt items, delay-compensated)
-  for (const item of view.belt) {
+  const isShopping = tickCount >= ctx.shopAgainAtTick;
+  for (const item of isShopping ? view.belt : []) {
     if (rejections.isOnCooldown(`buy:${item.id}`, tickCount)) {
       continue;
     }

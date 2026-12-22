@@ -4,6 +4,8 @@ import type { PointPx } from "shared";
 export const INTERPOLATION_DELAY_MS = 150;
 /** After a pause, start moving from this long before the new sample instead of sliding slowly. */
 const MAX_SAMPLE_GAP_MS = 200;
+/** Samples don't arrive evenly, so a speed is measured over at least this long. */
+const SPEED_WINDOW_MS = 200;
 const MAX_SAMPLES = 24;
 
 interface Sample extends PointPx {
@@ -28,6 +30,18 @@ export class RemoteTrack {
     }
     this.samples.push({ at: Math.max(at, this.samples.at(-1)?.at ?? at), x, y });
     if (this.samples.length > MAX_SAMPLES) this.samples.splice(0, this.samples.length - MAX_SAMPLES);
+  }
+
+  /** Where the rival will be `aheadMs` after the newest sample, if they keep going. */
+  ahead(aheadMs: number): PointPx | null {
+    const newest = this.samples.at(-1);
+    if (!newest) return null;
+    const before = this.samples.findLast(({ at }) => at <= newest.at - SPEED_WINDOW_MS);
+    const share = before ? aheadMs / (newest.at - before.at) : 0;
+    return {
+      x: newest.x + (newest.x - (before?.x ?? newest.x)) * share,
+      y: newest.y + (newest.y - (before?.y ?? newest.y)) * share,
+    };
   }
 
   pose(nowMs: number): TrackPose | null {

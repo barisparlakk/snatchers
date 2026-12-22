@@ -24,6 +24,7 @@ export const DEFAULT_WATCHER_PORT = 4002;
 export const DEFAULT_WATCHER_HOST = "0.0.0.0";
 export const DEFAULT_DISCOVERY_POLL_MS = 10_000;
 export const DEFAULT_SETTLE_POLL_MS = 3_000;
+export const DEFAULT_ER_POLL_MS = 1_000;
 export const DEFAULT_RESYNC_INTERVAL_MS = 30_000;
 export const DEFAULT_MAX_ROOMS_PER_CYCLE = 25;
 export const DEFAULT_STORE_TIMEOUT_MS = 5_000;
@@ -31,6 +32,8 @@ export const DEFAULT_STORE_MAX_RETRIES = 4;
 export const DEFAULT_STORE_RETRY_BASE_MS = 250;
 export const DEFAULT_RPC_TIMEOUT_MS = 15_000;
 export const DEFAULT_MAX_LAG_MS = 60_000;
+/** The pages in the room get this long after the end slot before the finisher steps in. */
+export const DEFAULT_FINISH_GRACE_MS = 90_000;
 
 export interface WatcherConfig {
   readonly port: number;
@@ -44,6 +47,7 @@ export interface WatcherConfig {
   readonly supabaseServiceRoleKey: string;
   readonly discoveryPollMs: number;
   readonly settlePollMs: number;
+  readonly erPollMs: number;
   readonly resyncIntervalMs: number;
   readonly maxRoomsPerCycle: number;
   readonly storeTimeoutMs: number;
@@ -51,6 +55,9 @@ export interface WatcherConfig {
   readonly storeRetryBaseMs: number;
   readonly rpcTimeoutMs: number;
   readonly maxLagMs: number;
+  /** Not checked here: a wrong key only turns the finisher off, never the watcher. */
+  readonly finisherSecretKey: string | null;
+  readonly finishGraceMs: number;
 }
 
 function parsePositiveInt(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
@@ -127,7 +134,8 @@ function parseProgramId(raw: string | undefined): SdkPublicKey {
 
 /**
  * Parses room watcher configuration from environment variables.
- * Never logs or puts `SUPABASE_SERVICE_ROLE_KEY` into any thrown error message.
+ * Never logs or puts `SUPABASE_SERVICE_ROLE_KEY` or `WATCHER_FINISHER_SECRET_KEY` into any thrown
+ * error message.
  */
 export function loadWatcherConfig(env: NodeJS.ProcessEnv = process.env): WatcherConfig {
   const l1RpcRaw =
@@ -178,6 +186,7 @@ export function loadWatcherConfig(env: NodeJS.ProcessEnv = process.env): Watcher
     supabaseServiceRoleKey,
     discoveryPollMs: parsePositiveInt(env, "WATCHER_DISCOVERY_POLL_MS", DEFAULT_DISCOVERY_POLL_MS),
     settlePollMs: parsePositiveInt(env, "WATCHER_SETTLE_POLL_MS", DEFAULT_SETTLE_POLL_MS),
+    erPollMs: parsePositiveInt(env, "WATCHER_ER_POLL_MS", DEFAULT_ER_POLL_MS),
     resyncIntervalMs: parsePositiveInt(
       env,
       "WATCHER_RESYNC_INTERVAL_MS",
@@ -201,6 +210,8 @@ export function loadWatcherConfig(env: NodeJS.ProcessEnv = process.env): Watcher
     ),
     rpcTimeoutMs: parsePositiveInt(env, "WATCHER_RPC_TIMEOUT_MS", DEFAULT_RPC_TIMEOUT_MS),
     maxLagMs: parsePositiveInt(env, "WATCHER_MAX_LAG_MS", DEFAULT_MAX_LAG_MS),
+    finisherSecretKey: firstEnv(env, ["WATCHER_FINISHER_SECRET_KEY"]) ?? null,
+    finishGraceMs: parsePositiveInt(env, "WATCHER_FINISH_GRACE_MS", DEFAULT_FINISH_GRACE_MS),
   };
 }
 
@@ -217,11 +228,13 @@ export function describeWatcherConfig(config: WatcherConfig): Record<string, unk
     supabaseUrl: config.supabaseUrl,
     discoveryPollMs: config.discoveryPollMs,
     settlePollMs: config.settlePollMs,
+    erPollMs: config.erPollMs,
     resyncIntervalMs: config.resyncIntervalMs,
     maxRoomsPerCycle: config.maxRoomsPerCycle,
     storeTimeoutMs: config.storeTimeoutMs,
     storeMaxRetries: config.storeMaxRetries,
     rpcTimeoutMs: config.rpcTimeoutMs,
     maxLagMs: config.maxLagMs,
+    finishGraceMs: config.finishGraceMs,
   };
 }

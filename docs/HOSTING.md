@@ -31,14 +31,21 @@ hosting usually covers a single always-on service.
 | `FAUCET_CORS_ORIGINS` | The web app's origin, for example `https://snatchers.example` |
 | `FAUCET_CLIENT_IP_SOURCE` | `fly-client-ip` on Fly.io, `xff:1` behind one proxy. With the default every guest shares one limit |
 | `FAUCET_IP_LIMIT` | Default 5 per hour. Raise it if a whole room plays from one network |
+| `WATCHER_FINISHER_SECRET_KEY` | Recommended: a funded devnet key as a JSON array, see below. Secret |
+| `WATCHER_FINISH_GRACE_MS` | Default 90000. How long after the bell the pages may finish the round themselves |
 
-The watcher needs no variables of its own. If the RPC has a separate WebSocket address, set
+A guest's own page ends and settles the round. If the guest closes it first, the round stays on the
+rollup, and only the watcher can finish it. It does so once `WATCHER_FINISHER_SECRET_KEY` is set, for old
+rooms too. Create a keypair just for this and send it 0.05 devnet SOL: a round costs 0.000005 SOL, and
+the key needs no rights in the game. Without the key, or with a broken one, the watcher only watches.
+
+The watcher needs no other variables of its own. If the RPC has a separate WebSocket address, set
 `SOLANA_WS_URL` too.
 
 | Path | Answers |
 |---|---|
 | `GET /health` | The faucet: `"ok": true` when it can pay. Use this one as the host's health check and for a keep-awake cron job |
-| `GET /watcher/healthz` | The watcher: 200 when it follows the chain and saves, 503 when it does not |
+| `GET /watcher/healthz` | The watcher: 200 when it follows the chain and saves, 503 when it does not. `finisherEnabled` says whether it finishes rounds, `counters.roundsFinished` and `counters.finishErrors` how that goes. `eventLoopDelayP99Ms` is how late the process runs: if it stays above a few hundred, the CPU is at its limit and payouts get slow |
 
 Do not use `/watcher/healthz` as the host's health check: the host would restart a working faucet. If
 the watcher cannot start, the faucet keeps running, the log shows `hosted_watcher_start_failed` with the

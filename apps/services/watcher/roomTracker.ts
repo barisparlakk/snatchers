@@ -10,21 +10,23 @@ import {
   getOccupiedSeats,
   getRoomStateName,
   isSeatOccupied,
-  subscribeRoom,
   type ConnectionManager,
   type CreatureRec,
-  type CreatureStolenEvent,
+  type OccupiedSeat,
   type RoomAccount,
   type RoomSnapshot,
-  type RoomSubscription,
 } from "sdk";
+import { TAG_STUN_DURATION_MS } from "shared";
+import { BackgroundCalls } from "./backgroundCalls.js";
 import {
   DEFAULT_DISCOVERY_POLL_MS,
+  DEFAULT_ER_POLL_MS,
   DEFAULT_MAX_ROOMS_PER_CYCLE,
   DEFAULT_RESYNC_INTERVAL_MS,
   DEFAULT_SETTLE_POLL_MS,
   type SdkPublicKey,
 } from "./config.js";
+import { ErRoomPoller } from "./erPoller.js";
 import {
   ROOM_DISCRIMINATOR_B58,
   creatureTraitsFromAttributes,
@@ -32,8 +34,10 @@ import {
   isL1CommitOrFinalizeLog,
   parseCreatureCashedOut,
   parseStealEvents,
+  parseTags,
   type CreatureCashedOutEvent,
 } from "./events.js";
+import type { UnfinishedRound } from "./finisher.js";
 import type { WatcherMetrics } from "./health.js";
 import { findJoinFeePayer } from "./joins.js";
 import { formatError, jsonLogger, type Logger } from "./logger.js";
@@ -49,10 +53,29 @@ import {
   type RoomWriteInput,
 } from "./results.js";
 import type { StoredRoomRecord, UpsertRoomResult, WatcherStore } from "./store.js";
-import { readTransactionLogs, type TransactionLogs } from "./transactionLogs.js";
+import {
+  readTransaction,
+  readTransactionLogs,
+  type TransactionDetails,
+  type TransactionLogs,
+} from "./transactionLogs.js";
 
 const MAX_SIGNATURES_PER_BACKFILL = 100;
 const MAX_COMMIT_SIGNATURES = 50;
+/** Newest transactions read for one stretch of a round. A whole round has about 400 of them. */
+const MAX_TRANSACTIONS_PER_LOOKUP = 500;
+const SIGNATURE_PAGE_SIZE = 1_000;
+const MAX_SIGNATURE_PAGES = 5;
+/** Slack at both ends of a lookup, against small differences between nodes. */
+const LOOKUP_MARGIN_MS = 500;
+/** An ER node needs a moment to list a new transaction. */
+const LOOKUP_DELAY_MS = 3_000;
+/** Two reads further apart than this can hide a whole raid, not only a part of one. */
+const MAX_LIVE_GAP_MS = 3_000;
+/** Pause between chain calls that can wait, such as the history of a room that is settling. */
+export const DEFAULT_BACKGROUND_SPACING_MS = 100;
+/** Settling one room can take longer than this, and the other rooms do not wait for it. */
+const MAX_CYCLE_WAIT_MS = 2_000;
 export const DEFAULT_ABORT_MIN_OBSERVATIONS = 3;
 export const DEFAULT_ABORT_MIN_ELAPSED_MS = 30_000;
 export const DEFAULT_MAX_SETTLEMENT_ATTEMPTS = 10;
@@ -77,6 +100,10 @@ export interface RoomTrackerOptions {
   readonly delegationProgramId?: SdkPublicKey;
   readonly discoveryPollMs?: number;
   readonly settlePollMs?: number;
+  readonly erPollMs?: number;
+  readonly backgroundSpacingMs?: number;
+  /** True while the process has something more urgent to do. Work that can wait then waits. */
+  readonly isBusy?: () => boolean;
   readonly resyncIntervalMs?: number;
   readonly maxRoomsPerCycle?: number;
   readonly abortMinObservations?: number;
@@ -92,12 +119,28 @@ export interface RoomTrackerOptions {
 }
 
 interface StealRecord {
-  readonly signature: string;
-  readonly eventIndex: number;
   readonly thief: string;
   readonly victim: string;
   readonly creatureId: bigint;
-  readonly committed: boolean;
+}
+
+/** Where a creature was last seen. A stolen one belongs to its old base until it is stored. */
+interface CreatureSighting {
+  readonly ownerSeat: number;
+  readonly stealCount: number;
+}
+
+/** A stretch of a round in which raids can hide that no snapshot shows. */
+interface RaidLookup {
+  readonly fromSlot: number;
+  toSlot: number;
+  /** Before this time the node may not list the newest transactions yet. */
+  readyAtMs: number;
+}
+
+interface UnprovenTag {
+  readonly seat: number;
+  readonly stunnedUntilSlot: number;
 }
 
 interface TrackedRoom {
@@ -115,16 +158,17 @@ interface TrackedRoom {
   commitSignatures: Set<string>;
 
   // Live ER tracking state
-  erSubscription: RoomSubscription | null;
-  erLogListenerId: number | null;
-  erLogConnection: ConnectionManager["er"] | null;
-  erChangeUnsubscribe: (() => void) | null;
   lastAppliedSlot: number;
   lastErSnapshot: RoomSnapshot | null;
   lastErActivityMs: number;
   bellSnapshot: RoomSnapshot | null;
   sawLiveEr: boolean;
-  needsErLogBackfill: boolean;
+  /** Seat addresses. Deriving them is by far the most expensive step for a room. */
+  seats: { readonly players: readonly SdkPublicKey[]; readonly list: readonly OccupiedSeat[] } | null;
+  /** Its settlement is under way, which can take longer than a poll cycle. */
+  settling: boolean;
+  /** Complete state on L1 while the room waits there for `finalize_room`. It cannot change. */
+  l1SettlingSnapshot: RoomSnapshot | null;
 
   // Persistence & lifecycle guards
   lastSavedRoomFingerprint: string | null;
@@ -143,21 +187,31 @@ interface TrackedRoom {
   failedJoinLookups: number;
   nextJoinLookupAtMs: number;
 
-  /** A parked room has no ER subscription and is checked rarely until it changes. */
+  /** A parked room is not followed on the ER and is checked rarely until it changes. */
   parked: boolean;
   /** L1 has the final state, so only reads and database writes are left. Never parked. */
   endedOnL1: boolean;
   lastChangeAtMs: number;
   /** Last lifecycle state seen on each layer. The two can differ while a room moves between them. */
   readonly lifecycleKeys: { l1: string | null; er: string | null };
+  /** Timing of the round once it started, from any layer. */
+  round: { readonly endSlot: bigint; readonly msPerSlot: number } | null;
+  /** ER decode errors logged since the last good snapshot. */
+  readonly loggedErErrors: Set<string>;
   /** The last database write did not go through. */
   saveFailed: boolean;
 
   // Event & state-derived stats
   readonly creatureRegistry: Map<bigint, CreatureRec>;
+  readonly creatureSightings: Map<bigint, CreatureSighting>;
+  /** `creature id:steal count`, which the program uses once per room. */
   readonly seenStealKeys: Set<string>;
   readonly stealRecords: StealRecord[];
-  readonly seenTagKeys: Set<string>;
+  /** End slot of each counted stun by seat. */
+  readonly countedStuns: Map<number, number[]>;
+  readonly raidLookups: RaidLookup[];
+  readonly unprovenTags: UnprovenTag[];
+  raidLookup: Promise<boolean> | null;
   readonly tagsByPlayer: Map<string, number>;
   tagsIncomplete: boolean;
   tagsWarningLogged: boolean;
@@ -227,6 +281,10 @@ function getLifecycleKey(room: RoomAccount): string {
   ].join(":");
 }
 
+function toMs(slots: number, room: RoomAccount): number {
+  return slots * room.msPerSlot;
+}
+
 /** Seats that the program itself marks as bots. */
 function getOnchainBotSeats(snapshot: RoomSnapshot): Set<number> {
   const seats = new Set<number>();
@@ -262,12 +320,16 @@ function mapOnchainStateToDbStatus(state: ReturnType<typeof getRoomStateName>): 
 }
 
 /**
- * Discovers onchain Snatchers rooms on L1, follows active rooms on the MagicBlock ER,
+ * Discovers onchain Snatchers rooms on L1, reads active rooms on the MagicBlock ER once a second,
  * derives steal/tag/cash-out telemetry without guessing, and writes monotonic room and
  * result records to Supabase.
  */
 export class RoomTracker {
   private readonly connections: ConnectionManager;
+  /** The same connections for work that can wait. Its calls are spread out. */
+  private readonly background: ConnectionManager;
+  private readonly backgroundCalls: BackgroundCalls;
+  private readonly erPoller: ErRoomPoller;
   private readonly store: WatcherStore;
   private readonly metrics: WatcherMetrics | undefined;
   private readonly logger: Logger;
@@ -290,6 +352,7 @@ export class RoomTracker {
   private readonly trackedRooms = new Map<bigint, TrackedRoom>();
   private readonly settledRoomIds = new Set<bigint>();
   private readonly openDbRooms = new Map<bigint, StoredRoomRecord>();
+  private readonly roomAddresses = new Map<bigint, SdkPublicKey>();
   private readonly loggedDecodeFailures = new Set<string>();
   /** When each open room was last looked at, and in which order. */
   private readonly visits = new Map<bigint, { order: number; atMs: number }>();
@@ -327,6 +390,50 @@ export class RoomTracker {
     this.parkedCheckMs = options.parkedCheckMs ?? DEFAULT_PARKED_CHECK_MS;
     this.now = options.now ?? (() => Date.now());
     this.enableTimers = options.enableTimers ?? true;
+    this.backgroundCalls = new BackgroundCalls({
+      spacingMs:
+        options.backgroundSpacingMs ?? (this.enableTimers ? DEFAULT_BACKGROUND_SPACING_MS : 0),
+      isBusy: options.isBusy,
+    });
+    this.background = this.backgroundCalls.wrap(this.connections);
+    this.erPoller = this.createErPoller(options.erPollMs ?? DEFAULT_ER_POLL_MS);
+  }
+
+  private createErPoller(pollMs: number): ErRoomPoller {
+    let erState: string | null = null;
+    return new ErRoomPoller({
+      connections: this.connections,
+      programId: this.programId,
+      pollMs,
+      now: this.now,
+      onRequest: () => this.metrics?.recordChainRead(),
+      onSnapshot: (roomId, snapshot, sinceSlot) => {
+        const tracked = this.trackedRooms.get(roomId);
+        if (!tracked || this.stopping) return;
+        void this.enqueueRoomWork(roomId, () =>
+          this.handleErSnapshot(tracked, snapshot, sinceSlot),
+        );
+      },
+      onDecodeError: (roomId, err) => {
+        // A room with an old layout fails on every read, so repeats are not logged.
+        const tracked = this.trackedRooms.get(roomId);
+        const error = formatError(err);
+        if (!tracked || tracked.loggedErErrors.has(error)) return;
+        tracked.loggedErErrors.add(error);
+        this.logger.warn({
+          event: "watcher_er_room_unreadable",
+          roomId: roomId.toString(10),
+          error,
+        });
+      },
+      onConnectionState: (state, err) => {
+        this.metrics?.setErConnectionState(state);
+        if (state === erState) return;
+        erState = state;
+        const details = err === undefined ? {} : { error: formatError(err) };
+        this.logger.info({ event: "watcher_er_connection_state", state, ...details });
+      },
+    });
   }
 
   getTrackedRoomIds(): bigint[] {
@@ -337,9 +444,18 @@ export class RoomTracker {
     return [...this.settledRoomIds];
   }
 
+  /** Started rounds that have not ended on L1, parked ones included, newest first. */
+  getUnfinishedRounds(): UnfinishedRound[] {
+    return [...this.trackedRooms.values()]
+      .flatMap(({ roomId, roomAddress, round, endedOnL1 }) =>
+        round && !endedOnL1 ? [{ roomId, roomAddress, ...round }] : [],
+      )
+      .sort((a, b) => (a.roomId > b.roomId ? -1 : 1));
+  }
+
   /**
    * Loads existing rooms from the database, attaches L1 discovery subscriptions,
-   * runs an initial discovery pass, and starts periodic poll/resync timers.
+   * starts the poll timers, and runs an initial discovery pass.
    */
   async start(): Promise<void> {
     if (this.started) return;
@@ -373,11 +489,10 @@ export class RoomTracker {
     // 2. Subscribe to L1 Room account changes by Anchor discriminator.
     this.attachL1ProgramSubscription();
 
-    // 3. Run initial discovery pass.
-    await this.runDiscoveryCycle();
-
-    // 4. Start periodic timers unless disabled by tests.
-    if (this.enableTimers && !this.stopping) {
+    // 3. Start periodic timers unless disabled by tests. The first pass can take a while after a
+    // restart, and rooms that open or start meanwhile must not wait for it.
+    if (this.enableTimers) {
+      this.erPoller.start();
       this.discoveryTimer = setInterval(() => {
         void this.trackWork(this.runDiscoveryCycle());
       }, this.discoveryPollMs);
@@ -390,10 +505,13 @@ export class RoomTracker {
         void this.trackWork(this.runPeriodicResync());
       }, this.resyncIntervalMs);
     }
+
+    // 4. Run initial discovery pass.
+    await this.runDiscoveryCycle();
   }
 
   /**
-   * Stops timers, unsubscribes all L1 and ER listeners, and drains in-flight work.
+   * Stops timers, the L1 subscription and the ER reads, and drains in-flight work.
    */
   async stop(): Promise<void> {
     if (this.stopping) {
@@ -402,6 +520,7 @@ export class RoomTracker {
     }
     this.stopping = true;
     this.metrics?.markStopping();
+    this.backgroundCalls.release();
 
     if (this.discoveryTimer) {
       clearInterval(this.discoveryTimer);
@@ -424,11 +543,7 @@ export class RoomTracker {
       );
     }
 
-    // Detach all ER subscriptions and log listeners.
-    const teardowns = [...this.trackedRooms.values()].map((tracked) =>
-      this.detachErTracking(tracked),
-    );
-    await Promise.allSettled(teardowns);
+    await this.erPoller.stop();
 
     // Drain any in-flight DB writes or reconciliation tasks.
     await Promise.allSettled([...this.inFlight]);
@@ -455,9 +570,11 @@ export class RoomTracker {
       const changedIds = new Set<bigint>();
       for (const entry of l1Rooms) {
         try {
-          const room = decodeRoom(entry.account.data);
+          // Rooms are never deleted, so most of this list is settled and not worth decoding.
+          const { data } = entry.account;
+          if (data.length >= 16 && this.settledRoomIds.has(data.readBigUInt64LE(8))) continue;
+          const room = decodeRoom(data);
           const roomId = bnToBigInt(room.id);
-          if (this.settledRoomIds.has(roomId)) continue;
           l1ById.set(roomId, { roomAddress: entry.pubkey, room });
           const tracked = this.trackedRooms.get(roomId);
           if (tracked && tracked.lifecycleKeys.l1 !== getLifecycleKey(room)) changedIds.add(roomId);
@@ -490,14 +607,17 @@ export class RoomTracker {
       const notOnL1 = selected.filter((id) => !l1ById.has(id));
       if (notOnL1.length > 0) await this.reconcileDelegatedOrClosedRooms(notOnL1);
 
+      const updates: Array<Promise<void>> = [];
       for (const roomId of selected) {
         const listed = l1ById.get(roomId);
-        if (this.stopping) break;
-        if (!listed) continue;
-        await this.enqueueRoomWork(roomId, () =>
-          this.handleL1RoomUpdate(roomId, listed.roomAddress, listed.room),
+        if (!listed || this.trackedRooms.get(roomId)?.settling) continue;
+        updates.push(
+          this.enqueueRoomWork(roomId, () =>
+            this.handleL1RoomUpdate(roomId, listed.roomAddress, listed.room),
+          ),
         );
       }
+      await this.waitForCycle(updates);
     } catch (err) {
       this.metrics?.setL1ConnectionState("disconnected");
       this.logger.warn({
@@ -576,26 +696,51 @@ export class RoomTracker {
     }
   }
 
-  /** Exposed for tests: triggers ER resync + log backfill for quiet live rooms. */
+  /**
+   * Exposed for tests: handles quiet live rooms again, so a failed write or join lookup is retried
+   * although nothing on the ER changes. Reads nothing.
+   */
   async runPeriodicResync(): Promise<void> {
     if (this.stopping) return;
     const nowMs = this.now();
     for (const tracked of this.trackedRooms.values()) {
-      if (!tracked.erSubscription) continue;
-      if (nowMs - tracked.lastErActivityMs >= this.resyncIntervalMs) {
-        await this.enqueueRoomWork(tracked.roomId, async () => {
-          if (this.stopping || this.settledRoomIds.has(tracked.roomId)) return;
-          await tracked.erSubscription?.resync().catch((err) => {
-            this.logger.warn({
-              event: "watcher_er_resync_failed",
-              roomId: tracked.roomId.toString(10),
-              error: formatError(err),
-            });
-          });
-          await this.backfillErLogs(tracked);
-        });
-      }
+      if (nowMs - tracked.lastErActivityMs < this.resyncIntervalMs || tracked.settling) continue;
+      const snapshot = this.erPoller.getSnapshot(tracked.roomId);
+      if (!snapshot?.room) continue;
+      await this.enqueueRoomWork(tracked.roomId, () =>
+        this.handleErSnapshot(tracked, { ...snapshot, updatedKind: "resync" }, snapshot.slot),
+      );
     }
+  }
+
+  /** Exposed for tests: reads all followed rooms on the ER now and handles what changed. */
+  async pollLiveRooms(): Promise<void> {
+    await this.erPoller.pollAll();
+    await Promise.allSettled([...this.roomQueues.values()]);
+  }
+
+  /** With timers, a room that takes long is left behind and finishes in its own queue. */
+  private async waitForCycle(work: ReadonlyArray<Promise<void>>): Promise<void> {
+    const all = Promise.allSettled(work);
+    if (!this.enableTimers) {
+      await all;
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, MAX_CYCLE_WAIT_MS);
+    });
+    await Promise.race([all, timeout]);
+    clearTimeout(timer);
+  }
+
+  private getRoomAddress(roomId: bigint): SdkPublicKey {
+    let address = this.roomAddresses.get(roomId);
+    if (!address) {
+      [address] = findRoomPda(roomId, this.programId);
+      this.roomAddresses.set(roomId, address);
+    }
+    return address;
   }
 
   private attachL1ProgramSubscription(): void {
@@ -636,7 +781,7 @@ export class RoomTracker {
   private async reconcileDelegatedOrClosedRooms(roomIds: readonly bigint[]): Promise<void> {
     const entries = roomIds.map((roomId) => ({
       roomId,
-      roomAddress: findRoomPda(roomId, this.programId)[0],
+      roomAddress: this.getRoomAddress(roomId),
     }));
     const pubkeys = entries.map((e) => e.roomAddress);
 
@@ -645,13 +790,14 @@ export class RoomTracker {
     );
     this.metrics?.recordChainRead();
 
-    for (let i = 0; i < entries.length; i++) {
-      if (this.stopping) break;
-      const { roomId, roomAddress } = entries[i]!;
-      if (this.settledRoomIds.has(roomId)) continue;
+    const updates = entries.flatMap(({ roomId, roomAddress }, i) => {
+      if (this.settledRoomIds.has(roomId) || this.trackedRooms.get(roomId)?.settling) return [];
       const l1Info = l1Infos[i] ?? null;
-      await this.enqueueRoomWork(roomId, () => this.reconcileRoom(roomId, roomAddress, l1Info));
-    }
+      return [
+        this.enqueueRoomWork(roomId, () => this.reconcileRoom(roomId, roomAddress, l1Info)),
+      ];
+    });
+    await this.waitForCycle(updates);
   }
 
   /**
@@ -674,6 +820,15 @@ export class RoomTracker {
     const delegated = l1Info?.owner.equals(this.delegationProgramId) ?? false;
     if (l1Info && !delegated) return;
 
+    if (delegated && !this.trackedRooms.get(roomId)?.parked) {
+      // Followed even before the ER mirrors it. The poller reads it, together with the others.
+      const tracked = this.ensureTrackedRoom(roomId, roomAddress);
+      this.resetAbsentState(tracked);
+      this.parkIfStale(tracked);
+      if (!tracked.parked) this.followOnEr(tracked);
+      return;
+    }
+
     let erInfo: Awaited<ReturnType<ConnectionManager["er"]["getAccountInfo"]>> = null;
     try {
       erInfo = await this.connections.withErFallback((conn) =>
@@ -691,15 +846,14 @@ export class RoomTracker {
     }
 
     if (erInfo || delegated) {
-      // A delegated room is followed even before the ER mirrors it.
       const erRoom = erInfo
         ? this.tryDecodeRoom("watcher_er_room_decode_failed", roomAddress, erInfo.data)
         : null;
       const tracked = this.ensureTrackedRoom(roomId, roomAddress);
       this.resetAbsentState(tracked);
       if (erRoom) this.noteRoomSighting(tracked, erRoom, "er");
-      await this.parkIfStale(tracked);
-      if (!tracked.parked) this.ensureErTracking(tracked);
+      this.parkIfStale(tracked);
+      if (!tracked.parked) this.followOnEr(tracked);
       else this.retryJoinLookup(tracked);
       return;
     }
@@ -708,7 +862,7 @@ export class RoomTracker {
     if (this.openDbRooms.has(roomId) || this.trackedRooms.has(roomId)) {
       const tracked = this.ensureTrackedRoom(roomId, roomAddress);
       await this.recordAbsentRoom(tracked);
-      await this.parkIfStale(tracked);
+      this.parkIfStale(tracked);
     }
   }
 
@@ -768,21 +922,16 @@ export class RoomTracker {
 
     if (stateName === "settling") {
       // Returned to L1 in Settling (awaiting finalize_room). Persist ended + results if not yet saved.
-      const l1Snap = await this.connections.withL1Fallback((conn) =>
-        fetchRoomSnapshot(conn, roomAddress, {
-          commitment: this.connections.commitment,
-          programId: this.programId,
-        }),
-      );
-      this.metrics?.recordChainRead();
+      const l1Snap = tracked.l1SettlingSnapshot ?? (await this.fetchL1Snapshot(tracked));
       if (l1Snap.room) {
+        if (isSnapshotCompleteForRoom(l1Snap)) tracked.l1SettlingSnapshot = l1Snap;
         this.registerCreaturesFromSnapshot(tracked, l1Snap);
         if (!tracked.bellSnapshot) {
           tracked.bellSnapshot = l1Snap;
         }
         this.startJoinLookup(tracked, l1Snap.room, getOnchainBotSeats(l1Snap));
         await this.persistEndedSnapshot(tracked, tracked.bellSnapshot);
-        await this.parkIfStale(tracked);
+        this.parkIfStale(tracked);
       }
       return;
     }
@@ -797,16 +946,39 @@ export class RoomTracker {
       }
       await this.persistRoomOnly(tracked, "lobby", null);
 
-      await this.parkIfStale(tracked);
+      this.parkIfStale(tracked);
       if (room.delegationComplete && !tracked.parked) {
-        this.ensureErTracking(tracked);
+        this.followOnEr(tracked);
       }
       return;
     }
 
     if (stateName === "running" && !tracked.parked) {
-      this.ensureErTracking(tracked);
+      this.followOnEr(tracked);
     }
+  }
+
+  /** Reads the room and its seats on L1. It derives every address, so it waits for its turn. */
+  private async fetchL1Snapshot(tracked: TrackedRoom): Promise<RoomSnapshot> {
+    const snapshot = await this.background.withL1Fallback((conn) =>
+      fetchRoomSnapshot(conn, tracked.roomAddress, {
+        commitment: this.connections.commitment,
+        programId: this.programId,
+      }),
+    );
+    this.metrics?.recordChainRead();
+    return snapshot;
+  }
+
+  private getSeats(tracked: TrackedRoom, room: RoomAccount): readonly OccupiedSeat[] {
+    const { seats } = tracked;
+    const isSame =
+      seats?.players.length === room.players.length &&
+      seats.players.every((player, index) => player.equals(room.players[index]!));
+    if (seats && isSame) return seats.list;
+    const list = getOccupiedSeats(tracked.roomAddress, room, this.programId);
+    tracked.seats = { players: room.players, list };
+    return list;
   }
 
   /** Returns `null` when the seats could not be read, so the last known counts are kept. */
@@ -815,7 +987,7 @@ export class RoomTracker {
     room: RoomAccount,
   ): Promise<{ humans: number; bots: number; onchainBotSeats: Set<number> } | null> {
     const onchainBotSeats = new Set<number>();
-    const seats = getOccupiedSeats(tracked.roomAddress, room, this.programId);
+    const seats = this.getSeats(tracked, room);
     if (seats.length === 0) return { humans: 0, bots: 0, onchainBotSeats };
 
     const playerAddresses = seats.map((s) => s.playerAddress);
@@ -866,8 +1038,8 @@ export class RoomTracker {
     tracked: TrackedRoom,
     room: RoomAccount,
     onchainBotSeats: ReadonlySet<number>,
-  ): ReturnType<typeof getOccupiedSeats> {
-    return getOccupiedSeats(tracked.roomAddress, room, this.programId).filter(
+  ): OccupiedSeat[] {
+    return this.getSeats(tracked, room).filter(
       (seat) =>
         !onchainBotSeats.has(seat.seatIndex) && !tracked.joinPayers.has(seat.authority.toBase58()),
     );
@@ -886,7 +1058,7 @@ export class RoomTracker {
       const playerPubkey = seat.authority.toBase58();
       const describe = { roomId: tracked.roomId.toString(10), playerPubkey };
       try {
-        const payer = await findJoinFeePayer(this.connections, {
+        const payer = await findJoinFeePayer(this.background, {
           programId: this.programId,
           roomAddress: tracked.roomAddress,
           seat,
@@ -947,7 +1119,7 @@ export class RoomTracker {
         await this.persistRoomOnly(tracked, state, null);
       }
     }
-    await this.parkIfStale(tracked);
+    this.parkIfStale(tracked);
   }
 
   private updateSeatCounts(tracked: TrackedRoom, snapshot: RoomSnapshot): void {
@@ -994,16 +1166,14 @@ export class RoomTracker {
       startSlot: fromDb?.startSlot ?? null,
       endSlot: fromDb?.endSlot ?? null,
       commitSignatures: new Set(fromDb?.commitSignatures ?? []),
-      erSubscription: null,
-      erLogListenerId: null,
-      erLogConnection: null,
-      erChangeUnsubscribe: null,
       lastAppliedSlot: -1,
       lastErSnapshot: null,
       lastErActivityMs: this.now(),
       bellSnapshot: null,
       sawLiveEr: false,
-      needsErLogBackfill: false,
+      seats: null,
+      settling: false,
+      l1SettlingSnapshot: null,
       lastSavedRoomFingerprint: initialSavedRoomFp,
       lastSavedEndedFingerprint: null,
       sawLobby: fromDb?.status === "lobby",
@@ -1020,11 +1190,17 @@ export class RoomTracker {
       endedOnL1: false,
       lastChangeAtMs: this.now(),
       lifecycleKeys: { l1: null, er: null },
+      round: null,
+      loggedErErrors: new Set(),
       saveFailed: false,
       creatureRegistry: new Map(),
+      creatureSightings: new Map(),
       seenStealKeys: new Set(),
       stealRecords: [],
-      seenTagKeys: new Set(),
+      countedStuns: new Map(),
+      raidLookups: [],
+      unprovenTags: [],
+      raidLookup: null,
       tagsByPlayer: new Map(),
       tagsIncomplete: fromDb !== undefined && fromDb.status !== "lobby",
       tagsWarningLogged: false,
@@ -1053,6 +1229,7 @@ export class RoomTracker {
       tracked.sawLobby = true;
     } else {
       tracked.everAdvancedPastLobby = true;
+      tracked.round = { endSlot: bnToBigInt(room.endSlot), msPerSlot: room.msPerSlot };
     }
   }
 
@@ -1067,7 +1244,7 @@ export class RoomTracker {
    * Stops following a room that was left behind: nothing changed for `parkIdleMs`, or its round is
    * `parkOverdueMs` past the end slot. Its saved status stays as it is, however old the room gets.
    */
-  private async parkIfStale(tracked: TrackedRoom): Promise<void> {
+  private parkIfStale(tracked: TrackedRoom): void {
     if (this.stopping || tracked.parked || this.settledRoomIds.has(tracked.roomId)) return;
     const idleMs = this.now() - tracked.lastChangeAtMs;
     const reason =
@@ -1086,7 +1263,7 @@ export class RoomTracker {
     }
 
     tracked.parked = true;
-    await this.detachErTracking(tracked);
+    this.erPoller.unwatch(tracked.roomId);
     this.logger.info({
       event: "watcher_room_parked",
       roomId: tracked.roomId.toString(10),
@@ -1100,8 +1277,9 @@ export class RoomTracker {
     if (!snapshot?.room) return false;
     const state = getRoomStateName(snapshot.room.state);
     if (state !== "running" && state !== "settling") return false;
-    const overdueSlots = Number(BigInt(snapshot.slot) - bnToBigInt(snapshot.room.endSlot));
-    return overdueSlots * snapshot.room.msPerSlot > this.parkOverdueMs;
+    // Nothing may have changed since the snapshot, but the slot moves on.
+    const slot = this.erPoller.getSnapshot(tracked.roomId)?.slot ?? snapshot.slot;
+    return toMs(slot - snapshot.room.endSlot.toNumber(), snapshot.room) > this.parkOverdueMs;
   }
 
   private retryJoinLookup(tracked: TrackedRoom): void {
@@ -1123,213 +1301,23 @@ export class RoomTracker {
     );
   }
 
-  private ensureErTracking(tracked: TrackedRoom): void {
-    if (this.stopping || this.settledRoomIds.has(tracked.roomId) || tracked.erSubscription) {
-      return;
-    }
-
+  private followOnEr(tracked: TrackedRoom): void {
+    if (this.stopping || this.settledRoomIds.has(tracked.roomId)) return;
+    if (this.erPoller.isWatching(tracked.roomId)) return;
     this.logger.info({
       event: "watcher_er_tracking_started",
       roomId: tracked.roomId.toString(10),
       roomPda: tracked.roomPda,
     });
-
-    tracked.erSubscription = subscribeRoom(
-      tracked.roomAddress,
-      (snapshot) => {
-        if (this.stopping || this.settledRoomIds.has(tracked.roomId)) return;
-        void this.trackWork(
-          this.enqueueRoomWork(tracked.roomId, () => this.handleErSnapshot(tracked, snapshot)),
-        );
-      },
-      {
-        connections: this.connections,
-        commitment: this.connections.commitment,
-        programId: this.programId,
-        emitInitial: true,
-        onError: (err) => {
-          this.logger.warn({
-            event: "watcher_er_subscribe_error",
-            roomId: tracked.roomId.toString(10),
-            error: formatError(err),
-          });
-        },
-        onConnectionState: (state) => {
-          this.metrics?.setErConnectionState(state);
-          this.logger.info({
-            event: "watcher_er_connection_state",
-            roomId: tracked.roomId.toString(10),
-            state,
-          });
-          if (state === "disconnected") {
-            tracked.needsErLogBackfill = true;
-          } else if (state === "connected" && tracked.needsErLogBackfill) {
-            tracked.needsErLogBackfill = false;
-            void this.trackWork(
-              this.enqueueRoomWork(tracked.roomId, async () => {
-                if (this.stopping || this.settledRoomIds.has(tracked.roomId)) return;
-                await this.backfillErLogs(tracked);
-              }),
-            );
-          }
-        },
-      },
-    );
-
-    this.attachErLogsListener(tracked, this.connections.er);
-    tracked.erChangeUnsubscribe = this.connections.onErChange((nextEr) => {
-      if (this.stopping || this.settledRoomIds.has(tracked.roomId)) return;
-      void this.trackWork(
-        this.enqueueRoomWork(tracked.roomId, async () => {
-          await this.detachErLogsListener(tracked);
-          this.attachErLogsListener(tracked, nextEr);
-          await this.backfillErLogs(tracked);
-        }),
-      );
-    });
-
-    // Backfill ER logs on attach (recovers steals emitted before a restart or reconnect).
-    void this.trackWork(
-      this.enqueueRoomWork(tracked.roomId, async () => {
-        await this.backfillErLogs(tracked);
-      }),
-    );
+    this.erPoller.watch(tracked.roomId, tracked.roomAddress);
   }
 
-  private attachErLogsListener(tracked: TrackedRoom, erConn: ConnectionManager["er"]): void {
-    if (typeof erConn.onLogs !== "function") return;
-    try {
-      tracked.erLogConnection = erConn;
-      tracked.erLogListenerId = erConn.onLogs(
-        tracked.roomAddress,
-        (logs) => {
-          if (this.stopping || this.settledRoomIds.has(tracked.roomId)) return;
-          if (logs.err !== null) return;
-          this.metrics?.recordChainRead();
-          tracked.lastErActivityMs = this.now();
-          this.ingestErStealLogs(tracked, logs.signature, logs.logs);
-        },
-        this.connections.commitment,
-      );
-    } catch (err) {
-      this.logger.warn({
-        event: "watcher_er_onlogs_attach_failed",
-        roomId: tracked.roomId.toString(10),
-        error: formatError(err),
-      });
-    }
-  }
-
-  private async detachErLogsListener(tracked: TrackedRoom): Promise<void> {
-    const id = tracked.erLogListenerId;
-    const conn = tracked.erLogConnection;
-    tracked.erLogListenerId = null;
-    tracked.erLogConnection = null;
-    if (id !== null && conn && typeof conn.removeOnLogsListener === "function") {
-      await Promise.resolve(conn.removeOnLogsListener(id)).catch(() => undefined);
-    }
-  }
-
-  private async detachErTracking(tracked: TrackedRoom): Promise<void> {
-    const unsubErChange = tracked.erChangeUnsubscribe;
-    tracked.erChangeUnsubscribe = null;
-    unsubErChange?.();
-
-    const sub = tracked.erSubscription;
-    tracked.erSubscription = null;
-    if (sub) {
-      await sub().catch(() => undefined);
-    }
-    await this.detachErLogsListener(tracked);
-  }
-
-  private ingestErStealLogs(
+  private async handleErSnapshot(
     tracked: TrackedRoom,
-    signature: string,
-    logs: readonly string[],
-  ): void {
-    tracked.seenErSignatures.add(signature);
-    const events: CreatureStolenEvent[] = parseStealEvents(logs, this.programId);
-    for (let idx = 0; idx < events.length; idx++) {
-      const ev = events[idx]!;
-      if (!ev.room.equals(tracked.roomAddress)) continue;
-      const dedupeKey = `${signature}:${idx}`;
-      if (tracked.seenStealKeys.has(dedupeKey)) continue;
-      tracked.seenStealKeys.add(dedupeKey);
-      tracked.stealRecords.push({
-        signature,
-        eventIndex: idx,
-        thief: ev.thief.toBase58(),
-        victim: ev.victim.toBase58(),
-        creatureId: ev.creatureId,
-        committed: ev.committed,
-      });
-      this.metrics?.recordSteal();
-    }
-  }
-
-  /**
-   * Backfills `CreatureStolen` events from ER transaction history for `tracked.roomAddress`
-   * (used after reconnects, restarts, and before final settlement). Deduplicated by
-   * `(signature, eventIndex)`. Returns `false` when an RPC error left a gap. Transactions the ER
-   * answers with `null` are read again next time but are no gap, because it drops old history.
-   */
-  private async backfillErLogs(tracked: TrackedRoom): Promise<boolean> {
-    const finality = this.connections.commitment === "finalized" ? "finalized" : "confirmed";
-    let complete = true;
-    try {
-      const sigs = await this.connections.withErFallback((conn) =>
-        conn.getSignaturesForAddress(
-          tracked.roomAddress,
-          { limit: MAX_SIGNATURES_PER_BACKFILL },
-          finality,
-        ),
-      );
-      this.metrics?.recordChainRead();
-
-      const pendingSigs = sigs
-        .filter((info) => info.err === null && !tracked.seenErSignatures.has(info.signature))
-        .map((info) => info.signature);
-      for (const signature of pendingSigs) {
-        if (this.stopping) break;
-        let tx: TransactionLogs | null;
-        try {
-          tx = await this.connections.withErFallback((conn) =>
-            readTransactionLogs(conn, signature, finality),
-          );
-        } catch (err) {
-          // Not marked as seen, so a later backfill reads it again.
-          complete = false;
-          this.logger.warn({
-            event: "watcher_er_tx_read_failed",
-            roomId: tracked.roomId.toString(10),
-            signature,
-            error: formatError(err),
-          });
-          continue;
-        }
-        if (!tx) continue;
-        if (tx.err !== null) {
-          tracked.seenErSignatures.add(signature);
-          continue;
-        }
-        this.ingestErStealLogs(tracked, signature, tx.logs);
-      }
-    } catch (err) {
-      complete = false;
-      this.logger.warn({
-        event: "watcher_er_log_backfill_failed",
-        roomId: tracked.roomId.toString(10),
-        error: formatError(err),
-      });
-    }
-    return complete;
-  }
-
-  private async handleErSnapshot(tracked: TrackedRoom, snapshot: RoomSnapshot): Promise<void> {
+    snapshot: RoomSnapshot,
+    sinceSlot: number | null,
+  ): Promise<void> {
     if (this.stopping || this.settledRoomIds.has(tracked.roomId)) return;
-    this.metrics?.recordChainRead();
-    this.metrics?.setErConnectionState("connected");
     tracked.lastErActivityMs = this.now();
 
     if (!snapshot.room) {
@@ -1343,12 +1331,14 @@ export class RoomTracker {
       return;
     }
 
-    this.noteRoomSighting(tracked, snapshot.room, "er");
+    const { room } = snapshot;
+    tracked.loggedErErrors.clear();
+    this.noteRoomSighting(tracked, room, "er");
     // Somebody is playing. Re-reads of the same accounts are no sign of life.
     if (snapshot.updatedKind !== "initial" && snapshot.updatedKind !== "resync") {
       tracked.lastChangeAtMs = this.now();
     }
-    const nextStateName = getRoomStateName(snapshot.room.state);
+    const nextStateName = getRoomStateName(room.state);
     const nextDbStatus = mapOnchainStateToDbStatus(nextStateName);
 
     // Ignore out-of-order snapshots from older slots unless the lifecycle state advanced.
@@ -1362,36 +1352,40 @@ export class RoomTracker {
     }
 
     const prevSnapshot = tracked.lastErSnapshot;
+    // A room that was parked in between continues where it was left.
+    const followedSince = sinceSlot ?? (prevSnapshot ? tracked.lastAppliedSlot : null);
     tracked.lastAppliedSlot = Math.max(tracked.lastAppliedSlot, snapshot.slot);
     tracked.sawLiveEr = true;
 
     this.registerCreaturesFromSnapshot(tracked, snapshot);
-
-    if (prevSnapshot && snapshot.updatedKind !== "initial") {
-      this.detectProvenTags(tracked, prevSnapshot, snapshot);
+    if (nextStateName !== "lobby") {
+      this.detectRaids(tracked, prevSnapshot, snapshot, followedSince);
     }
     tracked.lastErSnapshot = snapshot;
 
     this.updateSeatCounts(tracked, snapshot);
-    this.startJoinLookup(tracked, snapshot.room, getOnchainBotSeats(snapshot));
+    this.startJoinLookup(tracked, room, getOnchainBotSeats(snapshot));
 
-    const startSlot = bnToBigInt(snapshot.room.startSlot);
-    const endSlot = bnToBigInt(snapshot.room.endSlot);
+    const startSlot = bnToBigInt(room.startSlot);
+    const endSlot = bnToBigInt(room.endSlot);
     if (startSlot > 0n) tracked.startSlot = startSlot;
     if (endSlot > 0n) tracked.endSlot = endSlot;
 
     if (nextStateName === "lobby") {
       await this.persistRoomOnly(tracked, "lobby", null);
-      await this.parkIfStale(tracked);
+      this.parkIfStale(tracked);
       return;
     }
 
     if (nextStateName === "running") {
       if (!tracked.startedAt) {
-        tracked.startedAt = new Date(this.now()).toISOString();
+        // The slots tell when it started, however late the room is seen.
+        const runningMs = toMs(Math.max(0, snapshot.slot - room.startSlot.toNumber()), room);
+        tracked.startedAt = new Date(this.now() - runningMs).toISOString();
       }
       await this.persistRoomOnly(tracked, "running", null);
-      await this.parkIfStale(tracked);
+      this.startRaidLookup(tracked);
+      this.parkIfStale(tracked);
       return;
     }
 
@@ -1406,14 +1400,262 @@ export class RoomTracker {
       ) {
         tracked.bellSnapshot = snapshot;
       }
-      await this.backfillErLogs(tracked);
+      // An abandoned round reads its history once somebody settles it.
+      if (!this.isRoundOverdue(tracked)) await this.readMissedRaids(tracked);
       await this.persistEndedSnapshot(tracked, tracked.bellSnapshot);
-      await this.parkIfStale(tracked);
+      this.parkIfStale(tracked);
       return;
     }
 
     // Ended or Settled observed directly -> verify & finalize against L1.
     await this.finalizeRoomOnL1(tracked);
+  }
+
+  private recordSteal(tracked: TrackedRoom, stealCount: number, steal: StealRecord): void {
+    const key = `${steal.creatureId}:${stealCount}`;
+    if (tracked.seenStealKeys.has(key)) return;
+    tracked.seenStealKeys.add(key);
+    tracked.stealRecords.push(steal);
+    this.metrics?.recordSteal();
+  }
+
+  private isStunCounted(tracked: TrackedRoom, { seat, stunnedUntilSlot }: UnprovenTag): boolean {
+    const { msPerSlot } = tracked.lastErSnapshot?.room ?? {};
+    // A stunned player cannot raid, so two stuns of one seat are at least one stun apart.
+    const apart = TAG_STUN_DURATION_MS / (msPerSlot || 1) / 2;
+    const counted = tracked.countedStuns.get(seat) ?? [];
+    return counted.some((slot) => Math.abs(slot - stunnedUntilSlot) < apart);
+  }
+
+  private recordTag(tracked: TrackedRoom, tag: UnprovenTag, tagger: string): void {
+    if (this.isStunCounted(tracked, tag)) return;
+    const counted = tracked.countedStuns.get(tag.seat) ?? [];
+    tracked.countedStuns.set(tag.seat, [...counted, tag.stunnedUntilSlot]);
+    tracked.tagsByPlayer.set(tagger, (tracked.tagsByPlayer.get(tagger) ?? 0) + 1);
+    this.metrics?.recordTag();
+  }
+
+  /**
+   * Finds steals and tags by comparing two snapshots. A stored creature with a higher steal count
+   * was stolen by the seat that holds it, and only a tag stuns. When the snapshots leave room for
+   * more than one story, the transactions of that stretch are read instead of guessing.
+   */
+  private detectRaids(
+    tracked: TrackedRoom,
+    prev: RoomSnapshot | null,
+    next: RoomSnapshot,
+    sinceSlot: number | null,
+  ): void {
+    const room = next.room!;
+    const fromSlot = sinceSlot ?? room.startSlot.toNumber();
+    let unclear = sinceSlot === null || toMs(next.slot - fromSlot, room) > MAX_LIVE_GAP_MS;
+
+    const present = new Set<bigint>();
+    const see = (creature: CreatureRec, ownerSeat: number) => {
+      const creatureId = bnToBigInt(creature.id);
+      present.add(creatureId);
+      const known = tracked.creatureSightings.get(creatureId);
+      const { stealCount } = creature;
+      if (known && stealCount < known.stealCount) return;
+      if (stealCount > (known?.stealCount ?? 0)) {
+        const thief = room.players[ownerSeat];
+        const victim = known && room.players[known.ownerSeat];
+        if (thief && victim && known.ownerSeat !== ownerSeat && stealCount === known.stealCount + 1) {
+          this.recordSteal(tracked, stealCount, {
+            thief: thief.toBase58(),
+            victim: victim.toBase58(),
+            creatureId,
+          });
+        } else {
+          unclear = true;
+        }
+      }
+      if (known?.ownerSeat !== ownerSeat || known.stealCount !== stealCount) {
+        tracked.creatureSightings.set(creatureId, { ownerSeat, stealCount });
+      }
+    };
+    for (const [seat, base] of next.bases) {
+      for (const creature of base.state.pedestals) if (creature) see(creature, seat);
+    }
+    for (const { state } of next.players.values()) {
+      if (state.carrying && getCarryKindName(state.carrying.kind) === "stolen") {
+        see(state.carrying.creature, state.carrying.fromBase);
+      }
+    }
+
+    for (const [seat, { state: before }] of prev?.players ?? []) {
+      // Carried away and then gone: stored and sold at once, or returned and sold.
+      const carried = before.carrying;
+      const wasRaiding = carried !== null && getCarryKindName(carried.kind) === "stolen";
+      if (wasRaiding && !present.has(bnToBigInt(carried.creature.id))) unclear = true;
+
+      const after = next.players.get(seat)?.state;
+      if (!after || after.stunnedUntilSlot.lte(before.stunnedUntilSlot)) continue;
+      const tag = { seat, stunnedUntilSlot: after.stunnedUntilSlot.toNumber() };
+      const tagger = wasRaiding ? room.players[carried.fromBase] : undefined;
+      // A gap longer than a stun has room for two tags, and only the last one shows.
+      const oneTagOnly = toMs(next.slot - fromSlot, room) <= TAG_STUN_DURATION_MS;
+      if (tagger && isSeatOccupied(tagger) && after.carrying === null && oneTagOnly) {
+        this.recordTag(tracked, tag, tagger.toBase58());
+      } else {
+        tracked.unprovenTags.push(tag);
+        unclear = true;
+      }
+    }
+
+    if (unclear) this.addRaidLookup(tracked, fromSlot, next.slot);
+  }
+
+  private addRaidLookup(tracked: TrackedRoom, fromSlot: number, toSlot: number): void {
+    const readyAtMs = this.now() + LOOKUP_DELAY_MS;
+    const last = tracked.raidLookups.at(-1);
+    if (last && fromSlot <= last.toSlot) {
+      last.toSlot = Math.max(last.toSlot, toSlot);
+      last.readyAtMs = readyAtMs;
+    } else {
+      tracked.raidLookups.push({ fromSlot, toSlot, readyAtMs });
+    }
+  }
+
+  /** Reads what is missing in the background, so a running round never waits for it. */
+  private startRaidLookup(tracked: TrackedRoom): void {
+    if (tracked.raidLookup) return;
+    if (!tracked.raidLookups.some((lookup) => lookup.readyAtMs <= this.now())) return;
+    void this.trackWork(this.readMissedRaids(tracked));
+  }
+
+  /**
+   * Reads the steals and tags that the snapshots left open from ER transactions. Returns `false`
+   * when an RPC error left a gap. Transactions the ER answers with `null` are read again next time
+   * but are no gap, because it drops old history.
+   */
+  private async readMissedRaids(tracked: TrackedRoom): Promise<boolean> {
+    // One that is under way may have started before the newest entries were added.
+    await tracked.raidLookup;
+    if (tracked.raidLookups.length === 0) return true;
+    tracked.raidLookup = this.runRaidLookups(tracked).finally(() => {
+      tracked.raidLookup = null;
+    });
+    return tracked.raidLookup;
+  }
+
+  private async runRaidLookups(tracked: TrackedRoom): Promise<boolean> {
+    let complete = true;
+    // Newest first, because the ER drops old history.
+    for (const lookup of [...tracked.raidLookups].reverse()) {
+      if (this.stopping) return false;
+      const { toSlot } = lookup;
+      const isReady = lookup.readyAtMs <= this.now();
+      try {
+        if (!(await this.readRaidTransactions(tracked, lookup))) complete = false;
+        else if (isReady && lookup.toSlot === toSlot) {
+          tracked.raidLookups.splice(tracked.raidLookups.indexOf(lookup), 1);
+        }
+      } catch (err) {
+        complete = false;
+        this.logger.warn({
+          event: "watcher_er_history_read_failed",
+          roomId: tracked.roomId.toString(10),
+          error: formatError(err),
+        });
+      }
+    }
+    if (complete && tracked.raidLookups.length === 0) this.warnAboutUnprovenTags(tracked);
+    return complete;
+  }
+
+  /**
+   * Every steal and tag settles the income of all seats, so it is in the history of each base. The
+   * moves are not, which keeps that history a hundred times shorter than the one of the room.
+   */
+  private async readRaidTransactions(tracked: TrackedRoom, lookup: RaidLookup): Promise<boolean> {
+    const finality = this.connections.commitment === "finalized" ? "finalized" : "confirmed";
+    const margin = LOOKUP_MARGIN_MS / (tracked.round?.msPerSlot || 1);
+    const address = tracked.seats?.list[0]?.baseAddress ?? tracked.roomAddress;
+
+    const signatures: string[] = [];
+    let before: string | undefined;
+    for (let page = 0; page < MAX_SIGNATURE_PAGES; page++) {
+      const infos = await this.background.withErFallback((conn) =>
+        conn.getSignaturesForAddress(address, { limit: SIGNATURE_PAGE_SIZE, before }, finality),
+      );
+      this.metrics?.recordChainRead();
+      for (const { signature, slot, err } of infos) {
+        const isInside = slot >= lookup.fromSlot - margin && slot <= lookup.toSlot + margin;
+        if (err === null && isInside) signatures.push(signature);
+      }
+      const oldest = infos.at(-1);
+      if (infos.length < SIGNATURE_PAGE_SIZE || !oldest) break;
+      if (oldest.slot < lookup.fromSlot - margin) break;
+      if (signatures.length >= MAX_TRANSACTIONS_PER_LOOKUP) break;
+      before = oldest.signature;
+    }
+
+    let complete = true;
+    for (const signature of signatures.slice(0, MAX_TRANSACTIONS_PER_LOOKUP)) {
+      if (this.stopping) return false;
+      if (tracked.seenErSignatures.has(signature)) continue;
+      let tx: TransactionDetails | null;
+      try {
+        tx = await this.background.withErFallback((conn) =>
+          readTransaction(conn, signature, finality),
+        );
+      } catch (err) {
+        // Not marked as seen, so a later lookup reads it again.
+        complete = false;
+        this.logger.warn({
+          event: "watcher_er_tx_read_failed",
+          roomId: tracked.roomId.toString(10),
+          signature,
+          error: formatError(err),
+        });
+        continue;
+      }
+      if (!tx) continue;
+      tracked.seenErSignatures.add(signature);
+      if (tx.err === null) this.ingestErTransaction(tracked, tx);
+    }
+    return complete;
+  }
+
+  private ingestErTransaction(tracked: TrackedRoom, tx: TransactionDetails): void {
+    this.metrics?.recordChainRead();
+    for (const ev of parseStealEvents(tx.logs, this.programId)) {
+      if (!ev.room.equals(tracked.roomAddress)) continue;
+      this.recordSteal(tracked, ev.stealCount, {
+        thief: ev.thief.toBase58(),
+        victim: ev.victim.toBase58(),
+        creatureId: ev.creatureId,
+      });
+    }
+    const msPerSlot = tracked.round?.msPerSlot || 1;
+    for (const { carrierSeat, taggerPlayer } of parseTags(
+      tx.instructions,
+      tracked.roomPda,
+      this.programId,
+    )) {
+      const tagger = tracked.seats?.list.find(
+        (seat) => seat.playerAddress.toBase58() === taggerPlayer,
+      );
+      const stunnedUntilSlot = tx.slot + Math.ceil(TAG_STUN_DURATION_MS / msPerSlot);
+      if (!tagger) continue;
+      this.recordTag(tracked, { seat: carrierSeat, stunnedUntilSlot }, tagger.authority.toBase58());
+    }
+  }
+
+  private warnAboutUnprovenTags(tracked: TrackedRoom): void {
+    const missing = tracked.unprovenTags.filter((tag) => !this.isStunCounted(tracked, tag));
+    tracked.unprovenTags.length = 0;
+    if (missing.length === 0) return;
+    tracked.tagsIncomplete = true;
+    if (tracked.tagsWarningLogged) return;
+    tracked.tagsWarningLogged = true;
+    this.logger.warn({
+      event: "tags_not_available",
+      roomId: tracked.roomId.toString(10),
+      carrierSeat: missing[0]!.seat,
+      reason: "stun_observed_without_its_tag_transaction",
+    });
   }
 
   private registerCreaturesFromSnapshot(tracked: TrackedRoom, snapshot: RoomSnapshot): void {
@@ -1435,61 +1677,6 @@ export class RoomTracker {
         if (ped) {
           tracked.creatureRegistry.set(bnToBigInt(ped.id), ped);
         }
-      }
-    }
-  }
-
-  /**
-   * Derives tags strictly from proven state transitions:
-   * `raid.rs::tag` is the ONLY instruction in the program that writes `stunned_until_slot`,
-   * and it requires `carrier.carrying.kind == Stolen` with `from_base == tagger.base_idx`.
-   * If `stunned_until_slot` increases without a prior observed stolen carry (e.g. across a
-   * missed snapshot), tags are flagged incomplete and never guessed.
-   */
-  private detectProvenTags(
-    tracked: TrackedRoom,
-    prev: RoomSnapshot,
-    next: RoomSnapshot,
-  ): void {
-    const room = next.room ?? prev.room;
-    if (!room) return;
-
-    for (const [seat, nextPlayer] of next.players) {
-      const prevPlayer = prev.players.get(seat);
-      if (!prevPlayer) continue;
-      const prevStun = bnToBigInt(prevPlayer.state.stunnedUntilSlot);
-      const nextStun = bnToBigInt(nextPlayer.state.stunnedUntilSlot);
-      if (nextStun <= prevStun) continue;
-
-      const dedupeKey = `${seat}:${nextStun.toString(10)}`;
-      if (tracked.seenTagKeys.has(dedupeKey)) continue;
-      tracked.seenTagKeys.add(dedupeKey);
-
-      const prevCarry = prevPlayer.state.carrying;
-      if (
-        prevCarry &&
-        getCarryKindName(prevCarry.kind) === "stolen" &&
-        nextPlayer.state.carrying === null
-      ) {
-        const taggerAuthority = room.players[prevCarry.fromBase];
-        if (taggerAuthority && isSeatOccupied(taggerAuthority)) {
-          const taggerKey = taggerAuthority.toBase58();
-          tracked.tagsByPlayer.set(taggerKey, (tracked.tagsByPlayer.get(taggerKey) ?? 0) + 1);
-          this.metrics?.recordTag();
-          continue;
-        }
-      }
-
-      // Stun increased without observed stolen carry -> cannot prove who tagged.
-      tracked.tagsIncomplete = true;
-      if (!tracked.tagsWarningLogged) {
-        tracked.tagsWarningLogged = true;
-        this.logger.warn({
-          event: "tags_not_available",
-          roomId: tracked.roomId.toString(10),
-          carrierSeat: seat,
-          reason: "stun_observed_without_prior_stolen_carry_snapshot",
-        });
       }
     }
   }
@@ -1524,7 +1711,6 @@ export class RoomTracker {
           event: "stolen_creature_value_unavailable",
           roomId: tracked.roomId.toString(10),
           creatureId: record.creatureId.toString(10),
-          signature: record.signature,
           reason: "creature_not_observed_in_any_snapshot",
         });
       }
@@ -1589,7 +1775,7 @@ export class RoomTracker {
       const res = await this.store.upsertRoom(input);
       this.metrics?.recordDbWrite();
       if (res.status === "settled") {
-        await this.markRoomSettledLocally(tracked);
+        this.markRoomSettledLocally(tracked);
       } else {
         this.noteRoomWrite(tracked, res, fp, null);
       }
@@ -1654,7 +1840,7 @@ export class RoomTracker {
       const res = await this.store.saveRoomWithResults(roomInput, outcome.results);
       this.metrics?.recordDbWrite();
       if (res.status === "settled") {
-        await this.markRoomSettledLocally(tracked);
+        this.markRoomSettledLocally(tracked);
       } else {
         this.noteRoomWrite(tracked, res, roomFp, endedFp);
       }
@@ -1680,14 +1866,16 @@ export class RoomTracker {
   private async finalizeRoomOnL1(tracked: TrackedRoom): Promise<void> {
     if (this.stopping || this.settledRoomIds.has(tracked.roomId)) return;
     if (this.now() < tracked.nextSettlementAttemptAtMs) return;
+    tracked.settling = true;
+    try {
+      await this.settleFromL1(tracked);
+    } finally {
+      tracked.settling = false;
+    }
+  }
 
-    const l1Snap = await this.connections.withL1Fallback((conn) =>
-      fetchRoomSnapshot(conn, tracked.roomAddress, {
-        commitment: this.connections.commitment,
-        programId: this.programId,
-      }),
-    );
-    this.metrics?.recordChainRead();
+  private async settleFromL1(tracked: TrackedRoom): Promise<void> {
+    const l1Snap = await this.fetchL1Snapshot(tracked);
 
     if (!l1Snap.room) {
       // A missing room here can be a lagging RPC node — never abort, retry on the next poll.
@@ -1709,14 +1897,22 @@ export class RoomTracker {
     this.registerCreaturesFromSnapshot(tracked, l1Snap);
 
     // Recovers steals if the watcher missed (part of) the live round and the ER still has the logs.
-    const erLogsRead = await this.backfillErLogs(tracked);
-    if (!tracked.sawLiveEr && !tracked.tagsWarningLogged) {
+    this.getSeats(tracked, l1Snap.room);
+    const lastEr = tracked.lastErSnapshot;
+    if (!lastEr?.room) {
+      this.addRaidLookup(tracked, l1Snap.room.startSlot.toNumber(), Infinity);
+    } else if (getRoomStateName(lastEr.room.state) === "running") {
+      this.addRaidLookup(tracked, lastEr.slot, Infinity);
+    }
+    const erLogsRead = await this.readMissedRaids(tracked);
+    const hasErHistory = tracked.sawLiveEr || tracked.seenErSignatures.size > 0;
+    if (!hasErHistory && !tracked.tagsWarningLogged) {
       tracked.tagsIncomplete = true;
       tracked.tagsWarningLogged = true;
       this.logger.warn({
         event: "tags_not_available",
         roomId: tracked.roomId.toString(10),
-        reason: "settled_from_l1_without_live_er_observation",
+        reason: "settled_from_l1_without_er_history",
       });
     }
 
@@ -1880,7 +2076,7 @@ export class RoomTracker {
       const res = await this.store.saveRoomWithResults(roomInput, outcome.results);
       this.metrics?.recordDbWrite();
       if (res.status === "settled") {
-        await this.markRoomSettledLocally(tracked);
+        this.markRoomSettledLocally(tracked);
         this.logger.info({
           event: "room_settled",
           roomId: tracked.roomId.toString(10),
@@ -1954,9 +2150,10 @@ export class RoomTracker {
   /** Returns `false` when a read failed or a transaction was not available yet. */
   private async scanL1RoomHistory(tracked: TrackedRoom, l1Snap: RoomSnapshot): Promise<boolean> {
     const addressesToScan: SdkPublicKey[] = [tracked.roomAddress];
-    // If any committed steals were seen on ER, also check occupied bases for L1 commit receipts.
-    if (tracked.stealRecords.some((r) => r.committed)) {
-      for (const base of l1Snap.bases.values()) {
+    // Committed steals leave their receipts in the history of the bases.
+    const bases = [...l1Snap.bases.values()];
+    if (bases.some((base) => base.state.commitCount > 0)) {
+      for (const base of bases) {
         addressesToScan.push(base.address);
       }
     }
@@ -1968,7 +2165,7 @@ export class RoomTracker {
       if (this.stopping) break;
       let sigs: Awaited<ReturnType<ConnectionManager["l1"]["getSignaturesForAddress"]>>;
       try {
-        sigs = await this.connections.withL1Fallback((conn) =>
+        sigs = await this.background.withL1Fallback((conn) =>
           conn.getSignaturesForAddress(
             address,
             { limit: MAX_SIGNATURES_PER_BACKFILL },
@@ -1994,7 +2191,7 @@ export class RoomTracker {
         if (txError !== null || tracked.seenL1Signatures.has(signature)) continue;
         let tx: TransactionLogs | null;
         try {
-          tx = await this.connections.withL1Fallback((conn) =>
+          tx = await this.background.withL1Fallback((conn) =>
             readTransactionLogs(conn, signature, finality),
           );
         } catch (err) {
@@ -2143,7 +2340,7 @@ export class RoomTracker {
       const res = await this.store.upsertRoom(input);
       this.metrics?.recordDbWrite();
       if (res.status === "settled") {
-        await this.markRoomSettledLocally(tracked);
+        this.markRoomSettledLocally(tracked);
         this.metrics?.recordAbortedLobbyClosed();
         this.logger.info({
           event: "room_aborted",
@@ -2161,12 +2358,13 @@ export class RoomTracker {
     }
   }
 
-  private async markRoomSettledLocally(tracked: TrackedRoom): Promise<void> {
+  private markRoomSettledLocally(tracked: TrackedRoom): void {
     this.settledRoomIds.add(tracked.roomId);
     this.openDbRooms.delete(tracked.roomId);
     this.trackedRooms.delete(tracked.roomId);
     this.visits.delete(tracked.roomId);
-    await this.detachErTracking(tracked);
+    this.roomAddresses.delete(tracked.roomId);
+    this.erPoller.unwatch(tracked.roomId);
     this.syncMetrics();
   }
 

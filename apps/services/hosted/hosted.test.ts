@@ -24,6 +24,8 @@ async function startRpcStub(): Promise<string> {
     let raw = "";
     req.on("data", (chunk) => (raw += chunk));
     req.on("end", () => {
+      // The watcher also tries to open a WebSocket here.
+      if (raw === "") return void res.writeHead(404).end();
       const { id } = JSON.parse(raw) as { id: unknown };
       res.setHeader("Content-Type", "application/json");
       res.end(
@@ -125,6 +127,58 @@ describe("hosted faucet and watcher", () => {
         error: expect.stringContaining("WATCHER_PORT"),
       }),
     );
+  });
+
+  describe("with the real watcher", () => {
+    async function startWithFinisherKey(finisherKey: string | undefined) {
+      const logger = makeLogger();
+      const env = await faucetEnv();
+      const { url } = await start({
+        env: {
+          ...env,
+          ER_RPC_URL: env.SOLANA_RPC_URL,
+          WATCHER_STORE_MAX_RETRIES: "0",
+          WATCHER_FINISHER_SECRET_KEY: finisherKey,
+        },
+        logger,
+      });
+      await vi.waitFor(() =>
+        expect(logger.info).toHaveBeenCalledWith({ event: "hosted_watcher_started" }),
+      );
+      const health = await (await fetch(`${url}${WATCHER_HEALTH_PATH}`)).json();
+      expect((await fetch(`${url}/health`)).status).toBe(200);
+      const entries = [logger.info, logger.warn, logger.error].flatMap(({ mock }) =>
+        mock.calls.map(([entry]) => entry as Record<string, unknown>),
+      );
+      const finisherEvents = entries
+        .map(({ event }) => String(event))
+        .filter((event) => event.startsWith("watcher_finisher"));
+      return { health, entries, finisherEvents };
+    }
+
+    it("does not mention the finisher without a key", async () => {
+      const { health, finisherEvents } = await startWithFinisherKey(undefined);
+      expect(health).toMatchObject({
+        finisherEnabled: false,
+        counters: { roundsFinished: 0, finishErrors: 0 },
+      });
+      expect(finisherEvents).toEqual([]);
+    });
+
+    it("turns the finisher on with a valid key and never logs it", async () => {
+      const key = JSON.stringify(Array.from((await Keypair.generate()).secretKey));
+      const { health, entries, finisherEvents } = await startWithFinisherKey(key);
+      expect(health).toMatchObject({ finisherEnabled: true });
+      expect(finisherEvents).toContain("watcher_finisher_enabled");
+      expect(JSON.stringify(entries)).not.toContain(key.slice(1, 40));
+    });
+
+    it("keeps the faucet and the watcher up with a broken key", async () => {
+      const { health, entries, finisherEvents } = await startWithFinisherKey("[12,34,broken-key");
+      expect(health).toMatchObject({ finisherEnabled: false });
+      expect(finisherEvents).toEqual(["watcher_finisher_disabled"]);
+      expect(JSON.stringify(entries)).not.toContain("broken-key");
+    });
   });
 
   it("stops a watcher that failed to start and retries with growing delays until one runs", async () => {

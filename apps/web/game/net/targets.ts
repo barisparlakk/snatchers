@@ -2,7 +2,7 @@ import { beltItemPosition, getCarryKindName, stolenFromSeat, type RoomSnapshot }
 import { ARENA_CONTRACT, TAG_RANGE_PX, isInsideBase, type PointPx } from "shared";
 
 /** A little inside the program's range, because the player's own steps arrive a moment later. */
-const REACH_PX = TAG_RANGE_PX - 3;
+export const REACH_PX = TAG_RANGE_PX - 3;
 
 export type InteractTarget =
   | { readonly kind: "buy"; readonly beltSlot: number; readonly creatureId: string }

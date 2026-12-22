@@ -7,6 +7,7 @@ import {
   type CreatureStolenEvent,
 } from "sdk";
 import {
+  MAX_PLAYERS,
   MUTATIONS,
   RARITIES,
   SPECIES,
@@ -15,6 +16,7 @@ import {
   type SpeciesId,
 } from "shared";
 import { toSdkPublicKey, type SdkPublicKey } from "./config.js";
+import type { TransactionInstruction } from "./transactionLogs.js";
 
 const BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 
@@ -59,6 +61,49 @@ function getRoomDiscriminatorBytes(): Uint8Array {
 export const ROOM_DISCRIMINATOR_BYTES: Uint8Array = getRoomDiscriminatorBytes();
 /** Base58-encoded `Room` discriminator for Solana `memcmp` filters at offset 0. */
 export const ROOM_DISCRIMINATOR_B58: string = encodeBase58(ROOM_DISCRIMINATOR_BYTES);
+
+/** 8-byte discriminator of a program instruction, by its name without underscores. */
+export function getInstructionDiscriminator(name: string): Uint8Array {
+  const { instructions } = SNATCHERS_IDL as unknown as {
+    instructions: Array<{ name: string; discriminator: number[] }>;
+  };
+  const found = instructions.find((ix) => ix.name.replace(/_/g, "").toLowerCase() === name);
+  if (!found) throw new Error(`Snatchers IDL is missing the instruction ${name}`);
+  return Uint8Array.from(found.discriminator);
+}
+
+const TAG_DISCRIMINATOR = getInstructionDiscriminator("tag");
+
+/** Base58 data of `tag(carrier_base_idx)`, exactly as it appears in a transaction. */
+export function tagInstructionData(carrierSeat: number): string {
+  return encodeBase58(Uint8Array.of(...TAG_DISCRIMINATOR, carrierSeat));
+}
+
+const CARRIER_SEAT_BY_TAG_DATA = new Map(
+  Array.from({ length: MAX_PLAYERS }, (_, seat) => [tagInstructionData(seat), seat]),
+);
+
+export interface TagInstruction {
+  readonly carrierSeat: number;
+  /** Address of the tagger's `PlayerState`. */
+  readonly taggerPlayer: string;
+}
+
+/** Finds the tags of one room. The program has no event for them, so the instruction is read. */
+export function parseTags(
+  instructions: readonly TransactionInstruction[],
+  roomAddress: string,
+  programId: SdkPublicKey = SNATCHERS_PROGRAM_ID,
+): TagInstruction[] {
+  const program = programId.toBase58();
+  return instructions.flatMap(({ programId: owner, accounts, data }) => {
+    const [, room, taggerPlayer] = accounts;
+    const carrierSeat = CARRIER_SEAT_BY_TAG_DATA.get(data);
+    if (owner !== program || room !== roomAddress) return [];
+    if (carrierSeat === undefined || taggerPlayer === undefined) return [];
+    return [{ carrierSeat, taggerPlayer }];
+  });
+}
 
 /** A creature cashed out to a Metaplex Core NFT on L1 (`cash_out.rs`). */
 export interface CreatureCashedOutEvent {

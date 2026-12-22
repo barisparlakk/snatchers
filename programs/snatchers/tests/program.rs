@@ -38,6 +38,11 @@ use solana_signer::Signer;
 use solana_transaction::Transaction;
 use solana_transaction_error::TransactionError;
 
+#[path = "program/cheats.rs"]
+mod cheats;
+#[path = "program/steal.rs"]
+mod steal;
+
 const DEVNET_EU: Pubkey = pubkey!("MEUGGrYPxKk17hCr7wpT6s8dtNokZj5U2L57vjYMS8e");
 
 type TxResult = std::result::Result<(), Box<FailedTransactionMetadata>>;

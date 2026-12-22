@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_ER_RPC_URL } from "sdk";
 import {
   DEFAULT_DISCOVERY_POLL_MS,
+  DEFAULT_FINISH_GRACE_MS,
   DEFAULT_WATCHER_PORT,
   describeWatcherConfig,
   loadWatcherConfig,
@@ -27,6 +28,20 @@ describe("watcher config", () => {
     expect(cfg.erWsUrl).toBe("wss://devnet-eu.magicblock.app");
     expect(cfg.port).toBe(DEFAULT_WATCHER_PORT);
     expect(cfg.discoveryPollMs).toBe(DEFAULT_DISCOVERY_POLL_MS);
+    expect(cfg.finisherSecretKey).toBeNull();
+    expect(cfg.finishGraceMs).toBe(DEFAULT_FINISH_GRACE_MS);
+  });
+
+  it("passes the finisher key on unchecked and never describes it", () => {
+    const cfg = loadWatcherConfig({
+      SUPABASE_URL: "https://example.supabase.co",
+      SUPABASE_SERVICE_ROLE_KEY: SECRET,
+      WATCHER_FINISHER_SECRET_KEY: " broken-finisher-key ",
+      WATCHER_FINISH_GRACE_MS: "120000",
+    });
+    expect(cfg.finisherSecretKey).toBe("broken-finisher-key");
+    expect(cfg.finishGraceMs).toBe(120_000);
+    expect(JSON.stringify(describeWatcherConfig(cfg))).not.toContain("broken-finisher-key");
   });
 
   it("prefers server-side SUPABASE_URL and explicit RPC/WS overrides over NEXT_PUBLIC_", () => {

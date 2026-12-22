@@ -19,7 +19,7 @@ Every external asset used in Snatchers is listed here with its source and licens
 
 | Asset / Tool | File(s) in repo | Author / Source | License | Notes |
 |---|---|---|---|---|
-| 12 Original Snatchers Creature Sprites | `assets/creatures/svg/*.svg`, `assets/creatures/normalized/*.png`, `assets/creatures/creatures.png`, `assets/creatures/creatures.json`, `apps/web/public/creatures/*` | Snatchers Team (Original) | Project License (Original Work) | Hand-authored original vector sprites rasterized at 512×512 and normalized to 128×128 RGBA PNGs + 512×384 Phaser atlas. See `assets/creatures/ORIGINALITY.md`. |
+| 12 Original Snatchers Creature Sprites | `assets/creatures/svg/*.svg`, `assets/creatures/normalized/*.png`, `assets/creatures/creatures.png`, `assets/creatures/creatures.json`, `apps/web/public/creatures/*` | Snatchers Team (Original) | Project License (Original Work) | Original designs made with a mix of an image model and hand drawing. The vector sprites are rasterized at 512×512 and normalized to 128×128 RGBA PNGs + 512×384 Phaser atlas. See `assets/creatures/ORIGINALITY.md`. |
 | `@resvg/resvg-js-cli` (build-time rasterizer) | Invoked by `assets/pipeline/rasterize-svg.mjs` | Yisibl / resvg (`github.com/yisibl/resvg-js`) | MIT / Apache-2.0 | Free local SVG-to-PNG rasterizer used only at build time; not bundled in runtime output. |
 
 ## Audio
