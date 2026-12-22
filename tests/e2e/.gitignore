@@ -1,0 +1,3 @@
+node_modules/
+# Traces, screenshots and the burner keys of finished runs.
+.artifacts/
