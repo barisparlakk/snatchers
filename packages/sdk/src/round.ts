@@ -6,7 +6,7 @@ import {
   type MoveValidationContext,
   type PointPx,
 } from "shared";
-import type { BeltItem, PlayerStateAccount } from "./accounts.js";
+import { getRoomStateName, type BeltItem, type PlayerStateAccount } from "./accounts.js";
 import type { SnatchersClient } from "./client.js";
 import {
   buildBuyInsuranceIx,
@@ -28,6 +28,12 @@ import type { ConnectionState, RoomSnapshot, RoomSubscription } from "./subscrib
 
 /** Slots per second that the estimate may fall, so a too-early estimate corrects itself. */
 const CLOCK_DECAY_SLOTS_PER_SEC = 2;
+
+/** The crank writes the room every second, so a running round this quiet has lost its socket. */
+const SILENT_AFTER_MS = 4_000;
+/** A new socket gets longer than that before the next try. A slow phone needs the time. */
+const RECONNECT_EVERY_MS = 8_000;
+const SILENCE_CHECK_MS = 1_000;
 
 /**
  * Estimates the current ER slot between account updates. Delivery delays only make an observed
@@ -64,11 +70,7 @@ export class SlotClock {
 }
 
 /** Where a belt item is at `slot`, or null once it left the belt. Same math as `crank_tick`. */
-export function beltItemPosition(
-  item: BeltItem,
-  slot: number,
-  msPerSlot: number,
-): PointPx | null {
+export function beltItemPosition(item: BeltItem, slot: number, msPerSlot: number): PointPx | null {
   const { startPx, lengthPx } = ARENA_CONTRACT.belt;
   const rideSlots = msToSlots(CONVEYOR_RIDE_DURATION_MS, msPerSlot);
   const elapsed = Math.min(Math.max(0, slot - item.spawnSlot.toNumber()), rideSlots);
@@ -91,6 +93,9 @@ export class RoundFeed {
   private current: RoomSnapshot;
   private readonly listeners = new Set<RoundListener>();
   private subscription: RoomSubscription | undefined;
+  private watchdog: ReturnType<typeof setInterval> | undefined;
+  private lastUpdateAt = Date.now();
+  private reconnectedAt = 0;
 
   private constructor(
     readonly client: SnatchersClient,
@@ -113,6 +118,10 @@ export class RoundFeed {
     if (!initial.room) throw new Error("The room is not on the rollup");
     const feed = new RoundFeed(client, room, initial, initial.room.msPerSlot);
     feed.subscription = client.subscribeRoom(room, (next) => feed.apply(next), options);
+    feed.watchdog = setInterval(
+      () => feed.reconnectWhenSilent(options.onConnectionState),
+      SILENCE_CHECK_MS,
+    );
     return feed;
   }
 
@@ -126,11 +135,24 @@ export class RoundFeed {
   }
 
   async close(): Promise<void> {
+    clearInterval(this.watchdog);
     this.listeners.clear();
     await this.subscription?.();
   }
 
+  /** A socket can die without a close event. Then only the missing updates show it. */
+  private reconnectWhenSilent(onConnectionState: RoundFeedOptions["onConnectionState"]): void {
+    const now = Date.now();
+    if (now - this.lastUpdateAt < SILENT_AFTER_MS) return;
+    if (now - this.reconnectedAt < RECONNECT_EVERY_MS) return;
+    if (getRoomStateName(this.current.room!.state) !== "running") return;
+    this.reconnectedAt = now;
+    onConnectionState?.("disconnected");
+    this.client.connections.reconnectEr();
+  }
+
   private apply(next: RoomSnapshot): void {
+    this.lastUpdateAt = Date.now();
     // A subscription that is still loading must not hide what the first read already returned.
     if (!next.room || next.players.size < this.current.players.size) return;
     if (next.bases.size < this.current.bases.size) return;
