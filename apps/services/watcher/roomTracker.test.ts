@@ -1269,6 +1269,14 @@ describe("RoomTracker end-to-end (no network)", () => {
     await tracker.stop();
   });
 
+  it("reports degraded when the chain was never read within the lag limit", () => {
+    let nowMs = 1_700_000_000_000;
+    const metrics = new WatcherMetrics({ maxLagMs: 10_000, now: () => nowMs });
+    expect(metrics.getSnapshot()).toMatchObject({ ok: true, lagMs: null });
+    nowMs += 10_001;
+    expect(metrics.getSnapshot()).toMatchObject({ ok: false, status: "degraded", lagMs: null });
+  });
+
   it("serves /healthz with last chain read, last write, rooms tracked, lag, and 503 on degraded/stopping", async () => {
     let nowMs = 1_700_000_000_000;
     const metrics = new WatcherMetrics({ maxLagMs: 10_000, now: () => nowMs });

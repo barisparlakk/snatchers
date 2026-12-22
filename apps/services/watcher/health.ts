@@ -127,7 +127,8 @@ export class WatcherMetrics {
   getSnapshot(): WatcherHealthSnapshot {
     const nowMs = this.now();
     const lagMs = this.lastChainReadAtMs === null ? null : Math.max(0, nowMs - this.lastChainReadAtMs);
-    const lagged = lagMs !== null && lagMs > this.maxLagMs;
+    // Without any read yet, the wait since the start counts. Otherwise a dead RPC would look healthy.
+    const lagged = nowMs - (this.lastChainReadAtMs ?? this.startedAtMs) > this.maxLagMs;
     const writeFailing = this.consecutiveWriteErrors >= 3;
 
     let status: WatcherHealthSnapshot["status"] = "ok";
