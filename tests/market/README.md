@@ -75,4 +75,5 @@ node tests/market/local.mjs \
 
 Use a validator of the version devnet runs, 4.5 now. It runs the real Metaplex Core program from
 `programs/snatchers-market/tests/fixtures`. The game's `Config` is written as an account, and the
-creature is minted by Core directly. `--keep` leaves the validator running for the web app.
+creature is minted by Core directly. `--from <file>` upgrades from that `.so`, for example the one on
+devnet, instead of from a slightly changed copy. `--keep` leaves the validator running for the web app.

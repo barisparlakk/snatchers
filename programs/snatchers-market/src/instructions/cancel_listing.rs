@@ -47,12 +47,18 @@ pub fn handle(ctx: Context<CancelListing>) -> Result<()> {
     let listing_key = ctx.accounts.listing.key();
     let asset_key = ctx.accounts.asset.key();
 
-    let escrowed_asset = if asset_info.owner == &mpl_core::ID {
-        BaseAssetV1::try_from(&asset_info)
-            .ok()
-            .filter(|asset| asset.key == CoreKey::AssetV1 && asset.owner == listing_key)
-    } else {
+    // A listing without its asset is stale and only gives the deposit back. An asset that can't be
+    // read may still be in escrow, so closing the listing would lock it there for good.
+    let escrowed_asset = if asset_info.owner != &mpl_core::ID || is_burned(&asset_info)? {
         None
+    } else {
+        let asset_data =
+            BaseAssetV1::try_from(&asset_info).map_err(|_| error!(MarketError::InvalidAsset))?;
+        require!(
+            asset_data.key == CoreKey::AssetV1,
+            MarketError::InvalidAsset
+        );
+        Some(asset_data).filter(|asset| asset.owner == listing_key)
     };
 
     let stale = if let Some(asset_data) = escrowed_asset {
@@ -94,4 +100,9 @@ pub fn handle(ctx: Context<CancelListing>) -> Result<()> {
     });
 
     Ok(())
+}
+
+/// Metaplex Core keeps the account of a burned asset, with only this one byte in it.
+fn is_burned(asset: &AccountInfo) -> Result<bool> {
+    Ok(asset.try_borrow_data()?[..] == [CoreKey::Uninitialized as u8])
 }

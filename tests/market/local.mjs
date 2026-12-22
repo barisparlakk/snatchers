@@ -79,6 +79,7 @@ runMain(async () => {
   const { values: flags } = parseArgs({
     options: {
       so: { type: "string" },
+      from: { type: "string" },
       program: { type: "string" },
       validator: { type: "string", default: "solana-test-validator" },
       port: { type: "string", default: "8899" },
@@ -87,7 +88,8 @@ runMain(async () => {
   });
   if (!flags.so || !flags.program) {
     throw new Error(
-      "node tests/market/local.mjs --so <file> --program <keypair> [--validator <file>] [--keep]",
+      "node tests/market/local.mjs --so <file> --program <keypair> " +
+        "[--from <file>] [--validator <file>] [--keep]",
     );
   }
   const sdk = await loadSdk();
@@ -156,9 +158,13 @@ runMain(async () => {
     const again = await run("deploy.mjs", [...deployFlags, "--send"]);
     if (!again.includes("Nothing to do")) throw new Error("It deployed twice");
 
-    step("Upgrade to a build with one changed message, then back");
-    const other = Buffer.from(readFileSync(expandPath(flags.so)));
-    other.write("l", other.indexOf("Listing price must be"));
+    const withFirstLetter = (letter) => {
+      const so = readFileSync(expandPath(flags.so));
+      so.write(letter, so.indexOf("Listing price must be"));
+      return so;
+    };
+    step(`Upgrade to ${flags.from ?? "a build with one changed message"}, then back`);
+    const other = flags.from ? readFileSync(expandPath(flags.from)) : withFirstLetter("l");
     const upgraded = await deploy({
       ...{ connection, genesis, so: other, program, payer: wallet, authority: wallet },
       log: console.log,
@@ -168,9 +174,8 @@ runMain(async () => {
     if (!back.includes("Done (upgrade)")) throw new Error("Expected an upgrade back");
 
     step("Leftover buffer is closed");
-    other.write("X", other.indexOf("listing price must be"));
     await deploy({
-      ...{ connection, genesis, so: other, program, payer: wallet, authority: wallet },
+      ...{ connection, genesis, so: withFirstLetter("X"), program, payer: wallet, authority: wallet },
       log: (text) => {
         if (text.startsWith("  sent")) throw new Error("stop");
       },
