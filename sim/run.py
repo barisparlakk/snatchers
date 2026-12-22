@@ -37,6 +37,7 @@ from sim.engine import (  # noqa: E402
     BELT_MODES,
     DEFAULT_BELT_MODE,
     DEFAULT_DT_S,
+    INTERACT_RANGE_PX,
     RoundResult,
     simulate_round,
 )
@@ -53,15 +54,10 @@ def _init_worker(config_path_str: str, arena_path_str: str) -> None:
     _W_ARENA = load_arena_map(Path(arena_path_str))
 
 
-def _run_chunk(args: tuple[list[int], int, float, str]) -> list[RoundResult]:
-    seeds, num_players, dt, belt_mode = args
+def _run_chunk(args: tuple[list[int], dict[str, Any]]) -> list[RoundResult]:
+    seeds, options = args
     assert _W_CFG is not None and _W_ARENA is not None
-    return [
-        simulate_round(
-            _W_CFG, _W_ARENA, s, num_players=num_players, dt=dt, belt_mode=belt_mode
-        )
-        for s in seeds
-    ]
+    return [simulate_round(_W_CFG, _W_ARENA, s, **options) for s in seeds]
 
 
 def run_batch(
@@ -73,6 +69,8 @@ def run_batch(
     workers: int,
     dt: float = DEFAULT_DT_S,
     belt_mode: str = DEFAULT_BELT_MODE,
+    interact_range_px: float = INTERACT_RANGE_PX,
+    idle_seats: frozenset[int] = frozenset(),
 ) -> tuple[dict[str, Any], list[RoundResult]]:
     """Run `rounds` deterministic simulations and return (summary_dict, raw_results)."""
     if belt_mode not in BELT_MODES:
@@ -82,20 +80,22 @@ def run_batch(
 
     # Exact per-round derived seeds ensure identical output for any worker count
     seeds = [seed * 1_000_003 + i for i in range(rounds)]
+    options: dict[str, Any] = {
+        "num_players": num_players,
+        "dt": dt,
+        "belt_mode": belt_mode,
+        "interact_range_px": interact_range_px,
+        "idle_seats": idle_seats,
+    }
     t0 = time.perf_counter()
 
     if workers <= 1 or rounds < 64:
-        results = [
-            simulate_round(
-                cfg, arena, s, num_players=num_players, dt=dt, belt_mode=belt_mode
-            )
-            for s in seeds
-        ]
+        results = [simulate_round(cfg, arena, s, **options) for s in seeds]
     else:
         n_workers = min(workers, rounds)
         chunk_size = max(1, (rounds + n_workers * 4 - 1) // (n_workers * 4))
         chunks = [
-            (seeds[i : i + chunk_size], num_players, dt, belt_mode)
+            (seeds[i : i + chunk_size], options)
             for i in range(0, rounds, chunk_size)
         ]
         results = []
@@ -177,7 +177,20 @@ def main(argv: list[str] | None = None) -> int:
         "--belt-mode",
         choices=BELT_MODES,
         default=DEFAULT_BELT_MODE,
-        help="Conveyor spawn direction mode: ltr (default), alternating, or center",
+        help="Conveyor spawn direction mode: ltr (default), alternating, center, or live (what the program does)",
+    )
+    parser.add_argument(
+        "--interact-range",
+        type=float,
+        default=INTERACT_RANGE_PX,
+        help="Reach for buying, grabbing and the kiosk in px (default: 48; the program enforces 40)",
+    )
+    parser.add_argument(
+        "--idle-seats",
+        type=int,
+        nargs="*",
+        default=[],
+        help="Seats whose player never acts, e.g. --idle-seats 0",
     )
     parser.add_argument(
         "--charts-dir",
@@ -197,6 +210,8 @@ def main(argv: list[str] | None = None) -> int:
         workers=args.workers,
         dt=args.dt,
         belt_mode=args.belt_mode,
+        interact_range_px=args.interact_range,
+        idle_seats=frozenset(args.idle_seats),
     )
     print(format_summary_text(f"Config: {args.config.name}", base_summary))
 
@@ -211,6 +226,8 @@ def main(argv: list[str] | None = None) -> int:
             workers=args.workers,
             dt=args.dt,
             belt_mode=args.belt_mode,
+            interact_range_px=args.interact_range,
+            idle_seats=frozenset(args.idle_seats),
         )
         print()
         print(format_summary_text(f"Compare: {args.compare.name}", comp_summary))

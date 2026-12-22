@@ -13,9 +13,10 @@ from dataclasses import dataclass, field
 
 from sim.config import ArenaMap, BeltGeometry, GameConfig
 
-INTERACT_RANGE_PX = 48.0  # 1.5 tiles (buy / grab / kiosk interaction radius)
+INTERACT_RANGE_PX = 48.0  # 1.5 tiles (buy / grab / kiosk radius); the program enforces 40
 DEFAULT_DT_S = 0.25  # 4 Hz simulation step; exact divisor of 1s crank and 1.5s stun
-BELT_MODES: tuple[str, ...] = ("ltr", "alternating", "center")
+# "live" is what crank_tick.rs does: "center" at the belt's full speed, so a ride takes half as long.
+BELT_MODES: tuple[str, ...] = ("ltr", "alternating", "center", "live")
 DEFAULT_BELT_MODE = "ltr"
 
 
@@ -29,12 +30,17 @@ def belt_item_endpoints(
         if spawn_idx % 2 == 0:
             return (belt.start_x, belt.end_x)
         return (belt.end_x, belt.start_x)
-    if belt_mode == "center":
+    if belt_mode in ("center", "live"):
         mid_x = 0.5 * (belt.start_x + belt.end_x)
         if spawn_idx % 2 == 0:
             return (mid_x, belt.end_x)
         return (mid_x, belt.start_x)
     raise ValueError(f"Unknown belt_mode {belt_mode!r}; expected one of {BELT_MODES}")
+
+
+def belt_ride_s(cfg: GameConfig, belt_mode: str) -> float:
+    """Seconds between a spawn and the end of the belt."""
+    return cfg.ride_duration_s * (0.5 if belt_mode == "live" else 1.0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -454,6 +460,7 @@ def _intercept_belt_item(
     src_base: int,
     item: BeltItem,
     now_t: float,
+    interact_range_px: float = INTERACT_RANGE_PX,
 ) -> tuple[bool, float, float, float]:
     """Check if player can reach moving belt item before expiry.
 
@@ -463,7 +470,7 @@ def _intercept_belt_item(
     if time_left <= 0.1:
         return False, 0.0, 0.0, 0.0
 
-    ride_s = cfg.ride_duration_s
+    ride_s = item.expire_time - item.spawn_time
     dx = item.end_x - item.start_x
     frac = (now_t - item.spawn_time) / ride_s
     ix = item.start_x + (0.0 if frac < 0.0 else (1.0 if frac > 1.0 else frac)) * dx
@@ -472,7 +479,7 @@ def _intercept_belt_item(
     inv_speed = 1.0 / cfg.base_speed_px_per_sec
     for _ in range(2):
         dist = arena.path_distance(player_x, player_y, ix, iy, src_base=src_base, dst_base=-1)
-        eff_dist = dist - INTERACT_RANGE_PX * 0.75
+        eff_dist = dist - interact_range_px * 0.75
         t_est = eff_dist * inv_speed if eff_dist > 0.0 else 0.0
         if t_est >= time_left:
             return False, t_est, ix, iy
@@ -543,14 +550,22 @@ def simulate_round(
     dt: float = DEFAULT_DT_S,
     archetypes: tuple[Archetype, ...] | None = None,
     belt_mode: str = DEFAULT_BELT_MODE,
+    interact_range_px: float = INTERACT_RANGE_PX,
+    idle_seats: frozenset[int] = frozenset(),
 ) -> RoundResult:
-    """Run one complete deterministic round and return detailed telemetry."""
+    """Run one complete deterministic round and return detailed telemetry.
+
+    Players in `idle_seats` never act: they stand on their spawn with the starting cash.
+    """
     if belt_mode not in BELT_MODES:
         raise ValueError(f"Unknown belt_mode {belt_mode!r}; expected one of {BELT_MODES}")
     rng = random.Random(seed)
     n_players = cfg.max_players if num_players is None else num_players
     if n_players < 1 or n_players > cfg.base_slot_count:
         raise ValueError(f"num_players {n_players} out of range 1..{cfg.base_slot_count}")
+
+    if any(seat < 0 or seat >= n_players for seat in idle_seats):
+        raise ValueError(f"idle_seats {sorted(idle_seats)} out of range 0..{n_players - 1}")
 
     pool = list(ARCHETYPES if archetypes is None else archetypes)
     while len(pool) < n_players:
@@ -647,7 +662,7 @@ def simulate_round(
     carry_speed = cfg.carrying_speed_px_per_sec
     inv_base_speed = 1.0 / base_speed
     inv_carry_speed = 1.0 / carry_speed
-    ride_s = cfg.ride_duration_s
+    ride_s = belt_ride_s(cfg, belt_mode)
     belt_geom = arena.belt
     arena_bases = arena.bases
 
@@ -729,7 +744,7 @@ def simulate_round(
             my_geo = arena_bases[pid]
             arch = p.archetype
 
-            if t < p.stunned_until:
+            if pid in idle_seats or t < p.stunned_until:
                 continue
 
             # 2a. Door lock decision (remote activation allowed anywhere)
@@ -851,7 +866,8 @@ def simulate_round(
                     item = next((it for it in belt if it.creature.cid == p.target_belt_cid), None)
                     if item is not None and p.cash >= item.creature.price:
                         ok, _, ix, iy = _intercept_belt_item(
-                            arena, cfg, p.x, p.y, arena.base_containing_point(p.x, p.y), item, t
+                            arena, cfg, p.x, p.y, arena.base_containing_point(p.x, p.y), item, t,
+                            interact_range_px,
                         )
                         if ok:
                             p.target_x, p.target_y = ix, iy
@@ -899,7 +915,7 @@ def simulate_round(
             for item in belt:
                 c = item.creature
                 ok, travel_t, ix, iy = _intercept_belt_item(
-                    arena, cfg, p.x, p.y, src_base, item, t
+                    arena, cfg, p.x, p.y, src_base, item, t, interact_range_px
                 )
                 if not ok:
                     continue
@@ -1078,7 +1094,11 @@ def simulate_round(
                 continue
             orig_owner_idx = thief.carrying.from_base
             owner = players[orig_owner_idx]
-            if t < owner.stunned_until or t < owner.alert_react_at:
+            if (
+                orig_owner_idx in idle_seats
+                or t < owner.stunned_until
+                or t < owner.alert_react_at
+            ):
                 continue
             if cfg.only_original_owner_can_tag:
                 d_min = segment_min_distance(
@@ -1163,7 +1183,7 @@ def simulate_round(
                     frac = (t - item.spawn_time) / ride_s
                     bx, by = item.position_at_fraction(frac)
                     if (
-                        math.hypot(p.x - bx, p.y - by) <= INTERACT_RANGE_PX
+                        math.hypot(p.x - bx, p.y - by) <= interact_range_px
                         and p.cash >= item.creature.price
                     ):
                         p.cash -= item.creature.price
@@ -1190,7 +1210,7 @@ def simulate_round(
                     c = t_base.pedestals[tp]
                     if c is not None and arena.is_inside_base_interior(tb, p.x, p.y):
                         px, py = arena_bases[tb].pedestals[tp]
-                        if math.hypot(p.x - px, p.y - py) <= INTERACT_RANGE_PX:
+                        if math.hypot(p.x - px, p.y - py) <= interact_range_px:
                             t_base.pedestals[tp] = None
                             p.carrying = CarriedState(
                                 creature=c,
@@ -1209,7 +1229,7 @@ def simulate_round(
 
             elif p.intent == "kiosk_sell":
                 kx, ky = arena_bases[pid].kiosk
-                if math.hypot(p.x - kx, p.y - ky) <= INTERACT_RANGE_PX:
+                if math.hypot(p.x - kx, p.y - ky) <= interact_range_px:
                     tp = p.target_pedestal
                     my_base = bases[pid]
                     if 0 <= tp < cfg.pedestals_per_base and my_base.pedestals[tp] is not None:
@@ -1250,7 +1270,7 @@ def simulate_round(
 
             elif p.intent == "kiosk_insure" and p.carrying is None:
                 kx, ky = arena_bases[pid].kiosk
-                if math.hypot(p.x - kx, p.y - ky) <= INTERACT_RANGE_PX:
+                if math.hypot(p.x - kx, p.y - ky) <= interact_range_px:
                     tp = p.target_pedestal
                     my_base = bases[pid]
                     if (
@@ -1321,7 +1341,7 @@ def simulate_round(
 
         pr = PlayerRoundResult(
             base_idx=p.idx,
-            archetype=p.archetype.name,
+            archetype="idle" if p.idx in idle_seats else p.archetype.name,
             final_cash=p.cash,
             pedestal_bank_value=ped_bv,
             carried_bank_value=car_bv,
