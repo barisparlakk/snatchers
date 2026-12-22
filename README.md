@@ -99,7 +99,6 @@ The [devnet log](docs/devnet-logs.md) goes through one full round: 8,522 transac
 | [`docs/TASKS_SELIM.md`](docs/TASKS_SELIM.md) | Selim's task list with IDs, dependencies, acceptance criteria |
 | [`docs/DEMO_AND_SUBMISSION.md`](docs/DEMO_AND_SUBMISSION.md) | Judge flow, video script, submission checklist |
 | [`docs/HOSTING.md`](docs/HOSTING.md) | How to host the web app and the faucet, and what to set after the first deploy |
-| [`delegation/`](delegation/README.md) | T3 Code lead prompts + one self-contained worker brief per task |
 
 ## Local setup
 
