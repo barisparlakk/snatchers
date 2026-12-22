@@ -164,6 +164,7 @@ describe("classifyChainError", () => {
   it("recognises missing funds in each form Solana reports it", () => {
     for (const [err, logs] of [
       ["AccountNotFound", []],
+      ["InvalidAccountForFee", []],
       ["InsufficientFundsForFee", []],
       [{ InsufficientFundsForRent: { account_index: 0 } }, []],
       [
