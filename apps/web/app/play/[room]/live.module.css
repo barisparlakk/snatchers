@@ -62,6 +62,13 @@
   margin-top: 24px;
 }
 
+.invite {
+  margin: 16px 0 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+  user-select: all;
+}
+
 .primary,
 .secondary {
   display: inline-flex;

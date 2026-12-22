@@ -138,6 +138,32 @@ describe("runGuestLobby", () => {
     expect(empty.sent).toHaveLength(0);
   });
 
+  it("waits for friends as long as the guest wants, then starts with who is there", async () => {
+    const burner = Keypair.generate();
+    const room = makeRoom(burner.publicKey, 2);
+    const { connections, sent } = fakeChain(room);
+    let held = true;
+    let polls = 0;
+    await runGuestLobby({
+      connections,
+      burner,
+      roomId: ROOM_ID,
+      startShortAfterMs: 0,
+      waitTimeoutMs: 0,
+      pollIntervalMs: 1,
+      isHeld: () => held,
+      onProgress: () => {
+        polls += 1;
+        if (polls === 3) room.players[2] = Keypair.generate().publicKey;
+        if (polls === 4) room.players[3] = Keypair.generate().publicKey;
+        if (polls < 8) expect(sent).toEqual([]);
+        else held = false;
+      },
+    });
+    expect(polls).toBeGreaterThanOrEqual(8);
+    expect(sent.at(-1)).toEqual(["crank"]);
+  });
+
   it("sends nothing for a round that is already over", async () => {
     const burner = Keypair.generate();
     const room = makeRoom(burner.publicKey, 4);

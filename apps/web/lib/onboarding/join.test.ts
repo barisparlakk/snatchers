@@ -140,6 +140,25 @@ describe("seatPageCrew", () => {
     }
   });
 
+  it("keeps the seats free while the guest waits for friends", async () => {
+    const room = lobby(5, [someone()]);
+    room.send.mockImplementation(async (raw) => applyJoin(room, raw));
+    let held = true;
+    const crew = seatPageCrew({
+      client: new SnatchersClient({ connections: room.connections }),
+      burner: Keypair.generate(),
+      roomId: 7n,
+      storage: new MemoryStorage(),
+      graceMs: 0,
+      isHeld: () => held,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(room.send).not.toHaveBeenCalled();
+    room.current.players[1] = someone();
+    held = false;
+    expect((await crew).map((member) => member.seat)).toEqual([2, 3]);
+  });
+
   it("repairs a crew that a reload interrupted", async () => {
     const room = lobby(5, [someone()]);
     const storage = new MemoryStorage();

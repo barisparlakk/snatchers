@@ -7,6 +7,7 @@ import { Keypair } from "@solana/web3.js";
 const HOSTED_BOTS_GRACE_MS = BOT_FILL_EMPTY_SEATS_WITHIN_MS + 1_000;
 
 const JOIN_ATTEMPTS = 3;
+const HELD_POLL_MS = 250;
 
 type CrewStorage = Pick<Storage, "getItem" | "setItem">;
 
@@ -47,12 +48,17 @@ export async function seatPageCrew(options: {
   storage: CrewStorage;
   signal?: AbortSignal;
   graceMs?: number;
+  /** While this returns true, the free seats are kept for friends. */
+  isHeld?: () => boolean;
 }): Promise<CrewMember[]> {
   const { client, burner, roomId, storage, signal } = options;
   const [room] = findRoomPda(roomId);
   let crew = loadPageCrew(roomId, storage);
   if (crew.length === 0) {
     await new Promise((resolve) => setTimeout(resolve, options.graceMs ?? HOSTED_BOTS_GRACE_MS));
+    while (options.isHeld?.() && !signal?.aborted) {
+      await new Promise((resolve) => setTimeout(resolve, HELD_POLL_MS));
+    }
   }
 
   let failure: unknown;

@@ -334,7 +334,11 @@ export async function joinGuestRoom(
   }
   state = await readRoom();
   if (!isSeated()) {
-    throw new GuestOnboardingError("room", "Could not take a seat in this room", lastError);
+    throw new GuestOnboardingError(
+      "room",
+      isOpen() ? "Could not take a seat in this room" : "The round started before you got a seat",
+      lastError,
+    );
   }
   options.onProgress?.({ step: "done", label: GUEST_STEP_LABELS.done });
   return { burner, session, roomId, room };
