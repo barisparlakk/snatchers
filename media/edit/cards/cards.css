@@ -1,0 +1,63 @@
+/* Video cards. Colours come from the game's own tokens; sizes are in video pixels and never go
+   below 60px, which is about 12px when the video is 375px wide on a phone. */
+@import "../../../apps/web/app/tokens.css";
+
+@font-face {
+  font-family: "Big Shoulders Variable";
+  src: url("../../../apps/web/node_modules/@fontsource-variable/big-shoulders/files/big-shoulders-latin-wght-normal.woff2") format("woff2-variations");
+  font-weight: 100 900;
+}
+@font-face {
+  font-family: "Atkinson Hyperlegible Next Variable";
+  src: url("../../../apps/web/node_modules/@fontsource-variable/atkinson-hyperlegible-next/files/atkinson-hyperlegible-next-latin-wght-normal.woff2") format("woff2-variations");
+  font-weight: 200 800;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+html,
+body {
+  width: 1920px;
+  height: 1080px;
+  overflow: hidden;
+  background: transparent;
+}
+
+.display {
+  font-family: var(--font-display);
+  font-weight: 800;
+  line-height: 0.92;
+}
+
+/* Shipping tag: same notched end, eyelet and stamp as the game's HUD */
+.tag {
+  position: relative;
+  padding: 26px 44px 24px 92px;
+  background: var(--tag-paper);
+  color: var(--tag-ink);
+  clip-path: polygon(34px 0, 100% 0, 100% 100%, 34px 100%, 0 calc(100% - 34px), 0 34px);
+}
+.tag::before {
+  content: "";
+  position: absolute;
+  left: 32px;
+  top: 50%;
+  width: 26px;
+  height: 26px;
+  margin-top: -13px;
+  border-radius: 50%;
+  background: var(--ink);
+}
+.stamp {
+  display: inline-block;
+  padding: 6px 18px 10px;
+  border: 6px solid var(--tag-stamp);
+  border-radius: 4px;
+  color: var(--tag-stamp);
+  font-family: var(--font-display);
+  font-weight: 800;
+  line-height: 1;
+}

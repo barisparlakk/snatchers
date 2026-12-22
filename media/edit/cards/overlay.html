@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Captions and overlays</title>
+  <link rel="stylesheet" href="cards.css" />
+  <style>
+    /* The plate is nearly solid, so contrast does not depend on the footage behind it. It sits
+       above the game's bottom HUD row and inside the 10% title-safe margin. */
+    #caption {
+      position: absolute;
+      left: 50%;
+      bottom: 112px;
+      transform: translateX(-50%);
+      width: max-content;
+      max-width: 1728px;
+      padding: 14px 36px 24px;
+      background: rgb(23 22 43 / 0.94);
+      color: var(--chalk);
+      font-size: 92px;
+      line-height: 1;
+      text-align: center;
+      text-wrap: balance;
+    }
+
+    #latency {
+      position: absolute;
+      left: 50%;
+      top: 54px;
+      transform: translateX(-50%);
+      width: max-content;
+      padding: 26px 56px 32px;
+      background: var(--ink);
+      color: var(--chalk);
+      font-family: var(--font-ui);
+      font-size: 60px;
+      line-height: 1.15;
+      text-align: center;
+    }
+    #latency dl { display: flex; justify-content: center; gap: 96px; margin-top: 14px; }
+    #latency div { display: flex; align-items: baseline; gap: 24px; }
+    #latency dt { color: var(--chalk-muted); }
+    #latency dd { font-size: 176px; font-variant-numeric: tabular-nums; }
+
+    #placeholder {
+      position: absolute;
+      inset: 70px 500px auto;
+      padding: 36px 48px 44px;
+      background: var(--sodium);
+      color: var(--ink);
+      font-family: var(--font-ui);
+      font-size: 60px;
+      line-height: 1.2;
+    }
+    #placeholder h1 { font-size: 156px; }
+
+    [data-overlay] { visibility: hidden; }
+  </style>
+  <body>
+    <p id="caption" class="display" data-overlay></p>
+    <section id="latency" data-overlay>
+      <p id="route"></p>
+      <dl>
+        <div><dt>p50</dt><dd class="display" id="p50"></dd></div>
+        <div><dt>p95</dt><dd class="display" id="p95"></dd></div>
+      </dl>
+    </section>
+    <section id="placeholder" data-overlay>
+      <h1 class="display">PLACEHOLDER</h1>
+      <p id="clip" style="font-weight: 700"></p>
+      <p id="shows"></p>
+    </section>
+    <script>
+      window.show = ({ overlay, ...texts }) => {
+        for (const node of document.querySelectorAll("[data-overlay]")) {
+          node.style.visibility = node.id === overlay ? "visible" : "hidden";
+        }
+        for (const [id, text] of Object.entries(texts)) {
+          document.getElementById(id).textContent = text;
+        }
+        const node = document.getElementById(overlay);
+        if (overlay === "caption") {
+          // A wrapped caption keeps its full width; shrink the plate to the longest line
+          node.style.width = "";
+          const text = document.createRange();
+          text.selectNodeContents(node);
+          const { paddingLeft, paddingRight } = getComputedStyle(node);
+          node.style.width = `${Math.ceil(text.getBoundingClientRect().width) + 2 + parseFloat(paddingLeft) + parseFloat(paddingRight)}px`;
+        }
+        const box = node.getBoundingClientRect();
+        return { left: box.left, top: box.top, right: box.right, bottom: box.bottom };
+      };
+    </script>
+  </body>
+</html>

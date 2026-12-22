@@ -1,0 +1,4 @@
+# Footage and renders stay out of the repo; the scripts rebuild them.
+/clips/
+/build/
+/edit/latency.json

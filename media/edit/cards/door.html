@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Door cards</title>
+  <link rel="stylesheet" href="cards.css" />
+  <style>
+    /* A lockup's roller door. The edit slides the whole card up to open the yard and drops it to
+       close, so the slats and the hazard lip have to read as one door. */
+    .door {
+      position: absolute;
+      inset: 0;
+      background: repeating-linear-gradient(
+        var(--asphalt) 0 112px,
+        var(--ink) 112px 118px,
+        var(--yard-line) 118px 120px
+      );
+    }
+    .rail {
+      position: absolute;
+      inset: auto 0 0;
+      height: 196px;
+      display: flex;
+      align-items: center;
+      background: repeating-linear-gradient(-55deg, var(--sodium) 0 60px, var(--ink) 60px 120px);
+      border-top: 8px solid var(--ink);
+    }
+    .url {
+      height: 100%;
+      margin: 0 auto;
+      padding: 0 72px;
+      display: flex;
+      align-items: center;
+      background: var(--sodium);
+      color: var(--ink);
+      font-size: 132px;
+      padding-bottom: 32px;
+    }
+    .title .rail:empty { height: 96px; }
+
+    [data-card] { display: none; }
+    body[data-show="title"] .title,
+    body[data-show="end"] .title,
+    body[data-show="stack"] .stack { display: block; }
+
+    .title .word { position: absolute; left: 104px; top: 186px; font-size: 412px; color: var(--chalk); }
+    .title .line { position: absolute; left: 114px; top: 596px; font-size: 128px; color: var(--sodium); }
+    .hang {
+      position: absolute;
+      right: 128px;
+      top: 0;
+      transform-origin: 40px 0;
+      animation: hang 1.6s cubic-bezier(0.3, 0, 0.3, 1) both;
+    }
+    .hang i { position: absolute; left: 43px; top: 0; width: 5px; height: 92px; background: var(--tag-paper); }
+    .hang .tag { margin-top: 24px; }
+    .hang .stamp { font-size: 76px; transform: rotate(-3deg); }
+    @keyframes hang {
+      0% { transform: rotate(7deg); }
+      35% { transform: rotate(-3.5deg); }
+      65% { transform: rotate(3.2deg); }
+      100% { transform: rotate(2deg); }
+    }
+
+    .stack .word { position: absolute; left: 107px; top: 62px; font-size: 184px; color: var(--chalk); }
+    .stack .line { position: absolute; left: 960px; top: 74px; white-space: nowrap; font-size: 72px; line-height: 1.16; color: var(--sodium); }
+    .stack .line b { font-weight: inherit; color: var(--chalk); }
+    /* One row per slat, so the list is painted on the door instead of sitting in a box */
+    .stack .door {
+      background: repeating-linear-gradient(
+        var(--asphalt) 0 134px,
+        var(--ink) 134px 140px,
+        var(--yard-line) 140px 142px
+      ) 0 16px;
+    }
+    .rows { position: absolute; left: 110px; right: 110px; top: 300px; list-style: none; padding: 0; }
+    .rows li {
+      height: 142px;
+      display: grid;
+      grid-template-columns: 850px 1fr;
+      align-items: center;
+      animation: land 160ms cubic-bezier(0.2, 0.9, 0.3, 1) both;
+    }
+    .rows b { font-size: 106px; white-space: nowrap; color: var(--chalk); padding-bottom: 12px; }
+    .rows span { font-family: var(--font-ui); font-size: 68px; line-height: 1; color: var(--chalk); }
+    .rows li:nth-child(1) { animation-delay: 1250ms; }
+    .rows li:nth-child(2) { animation-delay: 1875ms; }
+    .rows li:nth-child(3) { animation-delay: 2500ms; }
+    .rows li:nth-child(4) { animation-delay: 3125ms; }
+    @keyframes land {
+      from { opacity: 0; transform: translateY(-26px); }
+    }
+  </style>
+  <body>
+    <main class="title" data-card>
+      <div class="door"></div>
+      <div class="hang"><i></i><div class="tag"><span class="stamp">Solana devnet</span></div></div>
+      <h1 class="word display">Snatchers</h1>
+      <p class="line display">If you carry it home, it’s yours.</p>
+      <div class="rail" id="rail"></div>
+    </main>
+
+    <main class="stack" data-card>
+      <div class="door"></div>
+      <h1 class="word display">Snatchers</h1>
+      <p class="line display">If you carry it home, it’s yours.<br /><b>Built on MagicBlock.</b></p>
+      <ul class="rows">
+        <li><b class="display">Ephemeral Rollups</b><span>Every move and every steal</span></li>
+        <li><b class="display">VRF</b><span>Rolls every creature</span></li>
+        <li><b class="display">Crank</b><span>Ticks once a second</span></li>
+        <li><b class="display">Session keys</b><span>Sign once, then play</span></li>
+      </ul>
+      <div class="rail"><div class="url display">playsnatchers.vercel.app</div></div>
+    </main>
+    <script>
+      window.show = ({ card }) => {
+        document.body.dataset.show = card;
+        if (card === "end") {
+          document.getElementById("rail").innerHTML =
+            '<div class="url display">playsnatchers.vercel.app</div>';
+        }
+      };
+    </script>
+  </body>
+</html>
