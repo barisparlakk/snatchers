@@ -46,10 +46,17 @@ function safeInset(value: number, sizePx: number): number {
   return clamp(Number.isFinite(value) ? value : 0, 0, Math.max(0, sizePx / 2 - 1));
 }
 
+/** Room at the top for the HUD and, on phones, the robbery alert under it (live.module.css). */
+function resolveArrowTop({ width, height }: ViewportSize): number {
+  if (height >= 340 && height <= 500) return 134;
+  if (width <= 640 && height > 500) return height <= 700 ? 264 : 302;
+  return Math.min(156, height * 0.3);
+}
+
 /** Insets that keep the marker clear of the HUD rows and shrink on short screens. */
 export function resolveArrowInsets(viewport: ViewportSize): EdgeInsets {
   return {
-    top: Math.min(156, viewport.height * 0.3),
+    top: resolveArrowTop(viewport),
     right: 58,
     bottom: Math.min(96, viewport.height * 0.18),
     left: 58,

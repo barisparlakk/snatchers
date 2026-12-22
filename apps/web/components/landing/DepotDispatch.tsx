@@ -1,8 +1,8 @@
 import Link from "next/link";
+import { formatCash } from "../../game/hud/format";
 import { getPlayTarget, getRoomPlayTarget } from "./playTarget";
 import {
   formatPlayerLabel,
-  formatMilliCash,
   type LandingDepotData,
 } from "./supabaseData";
 import styles from "./landing.module.css";
@@ -126,7 +126,7 @@ export function DepotDispatch({ data }: { readonly data: LandingDepotData }) {
                       </span>
                     </div>
                     <span className={styles.leaderWorth}>
-                      {formatMilliCash(entry.totalNetWorth)}
+                      {formatCash(entry.totalNetWorth)}
                     </span>
                   </li>
                 );

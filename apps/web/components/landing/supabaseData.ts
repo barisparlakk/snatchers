@@ -179,25 +179,6 @@ export function formatPlayerLabel(row: Pick<LeaderboardDailyRow, "displayName" |
   return `${key.slice(0, 4)}...${key.slice(-4)}`;
 }
 
-/**
- * Formats milli-cash, the unit the database and the program store, as whole cash with commas
- * (e.g. `1240500` -> `"1,240"`).
- */
-export function formatMilliCash(milli: number): string {
-  if (!Number.isFinite(milli)) return "0";
-  const whole = Math.trunc(Math.abs(milli) / 1000);
-  const sign = milli < 0 && whole > 0 ? "-" : "";
-  const digits = whole.toString();
-  let out = "";
-  for (let i = 0; i < digits.length; i += 1) {
-    if (i > 0 && (digits.length - i) % 3 === 0) {
-      out += ",";
-    }
-    out += digits[i];
-  }
-  return `${sign}${out}`;
-}
-
 async function fetchSupabaseRest<T>(
   url: string,
   anonKey: string,

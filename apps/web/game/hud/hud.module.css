@@ -770,6 +770,12 @@
 }
 
 @media (max-width: 559px) {
+  /* As wide as the map leaves room for, so a toast ends above the notices. */
+  .topLeftSlot,
+  .toastStack {
+    max-width: calc(100vw - 28px - clamp(98px, calc(32vw + 2px), 128px));
+  }
+
   .rightSlot {
     top: 148px;
     right: 10px;

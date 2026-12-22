@@ -1,7 +1,33 @@
+/* Above the tutorial card (24) and the map (25): these only stay for a few seconds. */
 .effects {
   position: absolute;
   inset: 0;
-  z-index: 24;
+  z-index: 26;
+}
+
+/* Portrait phones: notices start under the map, Settings and the standings. */
+@media (max-width: 640px) {
+  .effects {
+    --fx-top: 202px;
+  }
+}
+
+/* Landscape phones: under the timer, between the toasts and the standings. */
+@media (max-height: 500px) {
+  .effects {
+    --fx-top: 72px;
+    --fx-left: 238px;
+    --fx-right: calc(212px + env(safe-area-inset-right, 0px));
+  }
+}
+
+/* The smallest ones have the timer beside the cash tag, which leaves the top row free. */
+@media (max-height: 500px) and (max-width: 640px) {
+  .effects {
+    --fx-top: 10px;
+    --fx-left: 244px;
+    --fx-right: 172px;
+  }
 }
 
 .gate,
@@ -45,6 +71,18 @@
 .gateDetail {
   margin: 0;
   color: var(--chalk-muted);
+}
+
+.slowNote {
+  margin: 6px 0 0;
+  color: var(--chalk);
+  animation: settleIn 240ms ease-out;
+}
+
+@keyframes settleIn {
+  from {
+    opacity: 0;
+  }
 }
 
 /* Hazard stripes moving like the unloading line, the only motion while the room opens. */

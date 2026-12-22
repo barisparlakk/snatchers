@@ -19,6 +19,7 @@ import {
   runGuestLobby,
   seatPageCrew,
   startGuestSession,
+  type GuestProgress,
 } from "../../lib/onboarding";
 import { explorerTxUrl, type ExplorerTarget } from "../../lib/wallet/cluster";
 import type { FxBus } from "../fx/events";
@@ -39,9 +40,13 @@ const CREATOR_SETTLES_WITHIN_MS = 12_000;
 /** Two pages may finish the round at once. The slower one needs a moment to see it. */
 const SETTLED_BY_OTHERS_MS = 8_000;
 
+const SLOW_FUNDING_NOTE = "This can take up to two minutes. Just keep this page open.";
+
 export interface LiveSessionStatus {
   readonly text: string;
   readonly detail?: string;
+  /** Shown under the detail when this step takes long. */
+  readonly slowNote?: string;
   /** This guest opened the room and can still wait for friends. */
   readonly canWait?: boolean;
 }
@@ -94,8 +99,12 @@ export class LiveSession {
     const onboarding = {
       connections,
       faucetUrl: options.faucetUrl,
-      onProgress: ({ label }: { label: string }) =>
-        onStatus({ text: label, canWait: !isRoomNumber }),
+      onProgress: ({ step, label }: GuestProgress) =>
+        onStatus({
+          text: label,
+          slowNote: step === "funding" ? SLOW_FUNDING_NOTE : undefined,
+          canWait: !isRoomNumber,
+        }),
     };
     const guest = isRoomNumber
       ? await joinGuestRoom(BigInt(options.roomParam), onboarding)

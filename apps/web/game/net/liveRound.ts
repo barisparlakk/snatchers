@@ -48,6 +48,8 @@ const MAX_TOASTS = 3;
 const DROP_GUARD_MS = 1_200;
 /** How long a buy, grab or tag waits for the steps to it. They can be this late. */
 const REACH_TIMEOUT_MS = 800;
+/** A lock that was asked for longer ago than this no longer helps. */
+const LOCK_PRESS_MAX_AGE_MS = 1_500;
 /** Zero to one more step lands between the last one that was sent and the action. */
 const LANDING_LEAD_PX = MAX_STEP_PX / 2;
 /** Pause between automatic attempts to store a creature at home. */
@@ -109,6 +111,9 @@ export class LiveRound {
   private toasts: (HudToast & { readonly until: number })[] = [];
   private toastSeq = 0;
   private busy = false;
+  private locking = false;
+  /** When the player asked for a door lock that has to wait for the action in flight. */
+  private lockPressedAt: number | null = null;
   private depositing = false;
   private distancePx = 0;
   private steals = 0;
@@ -298,13 +303,41 @@ export class LiveRound {
 
   async lockDoor(): Promise<void> {
     const { seat } = this;
-    if (!seat) return;
-    await this.act(
-      () => seat.lockDoor(),
-      () => {
-        this.toast("info", `Door locked for ${DOOR_LOCK_DURATION_MS / 1000} s`);
-      },
-    );
+    if (!seat || this.locking) return;
+    if (this.busy) {
+      this.lockPressedAt = Date.now();
+      return;
+    }
+    this.locking = true;
+    try {
+      await this.act(
+        () => seat.lockDoor(),
+        () => {
+          this.toast("info", `Door locked for ${DOOR_LOCK_DURATION_MS / 1000} s`);
+        },
+        null,
+      );
+    } finally {
+      this.locking = false;
+    }
+  }
+
+  /** Locks the door if the player asked for it during the action that just ended. */
+  private lockIfAsked(): void {
+    const { seat, lockPressedAt } = this;
+    this.lockPressedAt = null;
+    if (!seat || lockPressedAt === null || this.closed || this.rang) return;
+    const { clock } = this.feed;
+    const base = this.snapshot.bases.get(this.localSeat!)?.state;
+    if (Date.now() - lockPressedAt > LOCK_PRESS_MAX_AGE_MS) {
+      this.refuse("Your door isn't locked. Try again");
+    } else if (clock.msUntil(seat.state.stunnedUntilSlot.toNumber()) > 0) {
+      this.refuse(REJECTION_TEXT.Stunned!);
+    } else if (base && clock.msUntil(base.lockReadySlot.toNumber()) > 0) {
+      this.refuse(REJECTION_TEXT.LockRecharging!);
+    } else {
+      void this.lockDoor();
+    }
   }
 
   async buyInsurance(): Promise<void> {
@@ -384,20 +417,24 @@ export class LiveRound {
     }
   }
 
-  /** `target` says where the thing to reach will be at a slot. Without it the player just stops. */
+  /**
+   * `target` says where the thing to reach will be at a slot. Without it the last steps land first,
+   * and with null it doesn't matter where the player is.
+   */
   private async act(
     send: () => Promise<string>,
     onDone: () => void,
-    target?: (slot: number) => PointPx | null,
+    target?: ((slot: number) => PointPx | null) | null,
   ): Promise<void> {
     if (this.busy || this.closed) return;
     this.busy = true;
     try {
-      if (!target) {
+      if (target === undefined) {
         await this.settleSteps();
-      } else if (!(await this.reach(target))) {
-        this.refuse(REJECTION_TEXT.NotInRange!);
-        return;
+      } else if (target) {
+        const outcome = await this.reach(target);
+        if (outcome === "missed") this.refuse(REJECTION_TEXT.NotInRange!);
+        if (outcome !== "reached") return;
       }
       await send();
       if (!this.closed) onDone();
@@ -408,6 +445,7 @@ export class LiveRound {
       this.refuse((name && REJECTION_TEXT[name]) ?? "That didn't go through. Try again");
     } finally {
       this.busy = false;
+      this.lockIfAsked();
     }
   }
 
@@ -424,25 +462,28 @@ export class LiveRound {
 
   /**
    * The chain sees the player some steps back and the target a moment later, so running past a
-   * creature needs the right moment: when the steps that were sent have reached it. False when that
-   * moment never came.
+   * creature needs the right moment: when the steps that were sent have reached it. "missed" when that
+   * moment never came, "dropped" when the round ended or a door lock can't wait.
    */
-  private async reach(target: (slot: number) => PointPx | null): Promise<boolean> {
+  private async reach(
+    target: (slot: number) => PointPx | null,
+  ): Promise<"reached" | "missed" | "dropped"> {
     const { seat, feed } = this;
     const deadline = Date.now() + REACH_TIMEOUT_MS;
-    while (Date.now() < deadline) {
+    for (;;) {
+      if (this.closed || this.rang || this.lockPressedAt !== null) return "dropped";
+      if (Date.now() >= deadline) return "missed";
       const at = this.position;
       const goal = target(feed.clock.now() + ACTION_DELAY_MS / feed.clock.msPerSlot);
-      if (!at || !seat || !goal) return false;
+      if (!at || !seat || !goal) return "missed";
       const sent = seat.mover.position;
       const leftPx = Math.hypot(at.x - sent.x, at.y - sent.y);
       const share = Math.min(1, LANDING_LEAD_PX / Math.max(1, leftPx));
       const x = sent.x + (at.x - sent.x) * share;
       const y = sent.y + (at.y - sent.y) * share;
-      if (Math.hypot(x - goal.x, y - goal.y) <= REACH_PX) return true;
+      if (Math.hypot(x - goal.x, y - goal.y) <= REACH_PX) return "reached";
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
-    return false;
   }
 
   private refuse(reason: string): void {

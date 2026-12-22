@@ -288,7 +288,7 @@ export function FxOverlay({
             </svg>
             <span className={styles.robberyText}>
               <strong className={styles.robberyHeadline}>You&apos;re being robbed</strong>
-              <span>
+              <span className={styles.robberyDetail}>
                 {crewName(robbery.thiefSeat)} has a creature worth{" "}
                 {formatCash(robbery.value * 1000)}. Tag them before they get home.
               </span>
