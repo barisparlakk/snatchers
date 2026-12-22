@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Snatchers depot status</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="styles.css" />
+    <script src="config.js" defer></script>
+    <script src="dashboard.js" defer></script>
+  </head>
+  <body>
+    <header class="bar">
+      <p class="brand">Snatchers depot status</p>
+      <button type="button" id="refresh">Refresh</button>
+    </header>
+
+    <main>
+      <section class="tag" id="verdict" aria-live="polite">
+        <span class="eyelet" aria-hidden="true"></span>
+        <h1 id="verdict-title">Loading the last checks</h1>
+        <p id="verdict-detail">Asking the database for the latest status.</p>
+      </section>
+      <p class="notice" id="notice" role="alert" hidden></p>
+      <noscript><p class="notice">This page needs JavaScript to load its numbers.</p></noscript>
+
+      <div id="board">
+        <section aria-labelledby="services-title">
+          <div class="head">
+            <h2 id="services-title">Services</h2>
+            <ul class="legend" aria-label="Hours in the strip">
+              <li><span class="key key-ok"></span>All checks passed</li>
+              <li><span class="key key-bad"></span>A check failed</li>
+              <li><span class="key key-none"></span>No checks</li>
+            </ul>
+          </div>
+          <div id="services" class="services"><p class="state">Loading</p></div>
+        </section>
+
+        <section aria-labelledby="rooms-title">
+          <h2 id="rooms-title">Rooms and players</h2>
+          <div class="pair">
+            <article data-block="rooms">
+              <h3>Rooms per day</h3>
+              <div data-body><p class="state">Loading</p></div>
+            </article>
+            <article data-block="seats">
+              <h3>Human and bot seats per day</h3>
+              <div data-body><p class="state">Loading</p></div>
+            </article>
+          </div>
+          <p class="note">
+            A room counts on the day the watcher first saw it, so rooms played before the watcher
+            started all sit on its first day. A seat counts as human unless the watcher knows it is
+            a bot, so scripted test wallets count as human.
+          </p>
+        </section>
+
+        <section aria-labelledby="latency-title">
+          <h2 id="latency-title">Response time, last 24 hours</h2>
+          <div id="latency" class="quad"><p class="state">Loading</p></div>
+          <div id="latency-table"></div>
+          <p class="note">
+            The values beside p50 and p95 belong to the latest hour with answers. Response time runs
+            from the database sending a health request until it has the whole answer, so it includes
+            the trip between the two hosts. It is not the delay a player feels on a move. The
+            watcher lag is the time since the watcher last read the chain.
+          </p>
+        </section>
+
+        <section aria-labelledby="errors-title">
+          <h2 id="errors-title">Errors per day</h2>
+          <div class="pair">
+            <article data-block="failed">
+              <h3>Service checks that failed</h3>
+              <div data-body><p class="state">Loading</p></div>
+            </article>
+            <article data-block="unsettled">
+              <h3>Rounds that never settled</h3>
+              <div data-body><p class="state">Loading</p></div>
+            </article>
+          </div>
+          <div id="errors-table"></div>
+          <p class="note">
+            A round counts as never settled when it has no final result on Solana 30 minutes after
+            the watcher first saw it. It leaves this count if it settles later.
+          </p>
+        </section>
+      </div>
+    </main>
+
+    <footer>
+      <p>
+        All days and hours are UTC. In the charts a short grey line means zero, and an empty place
+        means there is no data.
+      </p>
+    </footer>
+
+    <div id="tooltip" class="tooltip" hidden></div>
+    <p id="announce" class="sr-only" aria-live="polite"></p>
+  </body>
+</html>
