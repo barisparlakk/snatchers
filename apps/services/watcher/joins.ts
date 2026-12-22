@@ -1,23 +1,14 @@
-import { SNATCHERS_IDL, type ConnectionManager, type OccupiedSeat } from "sdk";
+import type { ConnectionManager, OccupiedSeat } from "sdk";
 import type { SdkPublicKey } from "./config.js";
-import { encodeBase58 } from "./events.js";
-import { readTransactionInstructions } from "./transactionLogs.js";
+import { encodeBase58, getInstructionDiscriminator } from "./events.js";
+import { readTransaction } from "./transactionLogs.js";
 
 const SIGNATURE_PAGE_SIZE = 1_000;
 /** A seat has a handful of transactions. More than this is spam, and the seat stays unknown. */
 const MAX_SIGNATURE_PAGES = 10;
 const MAX_JOIN_CANDIDATES = 20;
 
-function getJoinRoomDiscriminator(): Uint8Array {
-  const { instructions } = SNATCHERS_IDL as unknown as {
-    instructions: Array<{ name: string; discriminator: number[] }>;
-  };
-  const join = instructions.find((ix) => ix.name.replace(/_/g, "").toLowerCase() === "joinroom");
-  if (!join) throw new Error("Snatchers IDL is missing join_room");
-  return Uint8Array.from(join.discriminator);
-}
-
-const JOIN_ROOM_DISCRIMINATOR = getJoinRoomDiscriminator();
+const JOIN_ROOM_DISCRIMINATOR = getInstructionDiscriminator("joinroom");
 
 /** Base58 data of `join_room(base_idx)`, exactly as it appears in a transaction. */
 export function joinRoomInstructionData(baseIdx: number): string {
@@ -67,7 +58,7 @@ export async function findJoinFeePayer(
 
   for (const signature of signatures.reverse().slice(0, MAX_JOIN_CANDIDATES)) {
     const tx = await connections.withL1Fallback((conn) =>
-      readTransactionInstructions(conn, signature, commitment),
+      readTransaction(conn, signature, commitment),
     );
     if (!tx) throw new Error(`Transaction ${signature} is not available yet`);
     const joins = tx.instructions.some(

@@ -37,7 +37,8 @@ cd apps/services && pnpm exec vitest run --config watcher/vitest.config.ts
 | `WATCHER_HOST` | No | `0.0.0.0` | Bind host for `/healthz`. |
 | `WATCHER_DISCOVERY_POLL_MS` | No | `10000` | Slow L1 discovery & reconciliation interval (ms). |
 | `WATCHER_SETTLE_POLL_MS` | No | `3000` | L1 poll interval for rooms awaiting finalization (ms). |
-| `WATCHER_RESYNC_INTERVAL_MS` | No | `30000` | ER `resync()` + log backfill cadence for quiet live rooms (ms). |
+| `WATCHER_ER_POLL_MS` | No | `1000` | How often running rounds are read on the ER (ms), see [Following live rounds](#following-live-rounds). |
+| `WATCHER_RESYNC_INTERVAL_MS` | No | `30000` | How often a live room without changes is handled again, to retry a failed write or join lookup (ms). |
 | `WATCHER_MAX_ROOMS_PER_CYCLE` | No | `25` | Maximum rooms looked at per poll cycle, see [Room order](#room-order-and-parked-rooms). |
 | `WATCHER_STORE_TIMEOUT_MS` | No | `5000` | Per-request Supabase HTTP timeout (ms). |
 | `WATCHER_STORE_MAX_RETRIES` | No | `4` | Transient Supabase write retry count (exponential backoff). |
@@ -49,19 +50,32 @@ cd apps/services && pnpm exec vitest run --config watcher/vitest.config.ts
 
 ## Health endpoint and shutdown
 
-- `GET /healthz` returns JSON with `ok`, `status` (`ok | degraded | stopping`), `uptimeMs`, `lastChainReadAt`, `lastWriteAt`, `roomsTracked`, `trackedRoomIds`, `settledRoomsCount`, `finisherEnabled`, `lagMs`, `connections.{l1,er}`, and operational `counters`, with `roundsFinished` and `finishErrors` among them. Returns HTTP `200` when healthy and `503` when degraded or stopping.
+- `GET /healthz` returns JSON with `ok`, `status` (`ok | degraded | stopping`), `uptimeMs`, `lastChainReadAt`, `lastWriteAt`, `roomsTracked`, `trackedRoomIds`, `settledRoomsCount`, `finisherEnabled`, `lagMs`, `eventLoopDelayP99Ms`, `connections.{l1,er}`, and operational `counters`, with `roundsFinished` and `finishErrors` among them. Returns HTTP `200` when healthy and `503` when degraded or stopping.
+- `eventLoopDelayP99Ms` is how late the process ran, as the 99th percentile over the last one to two minutes. Everything in the process waits that long, the faucet included when both share one.
 - Logs are newline-delimited JSON with automatic scrubbing of `SUPABASE_SERVICE_ROLE_KEY` and `WATCHER_FINISHER_SECRET_KEY`.
-- On `SIGINT` or `SIGTERM`, the service marks `/healthz` as `stopping`, unsubscribes all L1/ER listeners, drains in-flight DB writes, closes the HTTP server, and exits cleanly.
+- On `SIGINT` or `SIGTERM`, the service marks `/healthz` as `stopping`, stops all L1 and ER reads, drains in-flight DB writes, closes the HTTP server, and exits cleanly.
 
 ## Lifecycle and column sources
 
 A room is written only when one of its columns changed since the last successful write. A failed write is retried on the next snapshot or poll.
 
+### Following live rounds
+
+The watcher reads all live rooms on the ER with one `getMultipleAccounts` request per second. It does not subscribe to them: a subscription sends a message for every move of every player, and no result depends on a single move. The work is the same however often the players move. Accounts whose bytes did not change are not decoded, seat addresses are derived once per room, and rooms in the lobby or after the bell are read every 3 to 5 seconds.
+
+Steals and tags come from comparing two reads. If a read leaves anything open, the watcher reads the transactions of that stretch from the history of one base. Every steal and tag is in there, but most moves are not. This covers:
+
+- a grab and its tag within the same second,
+- a stolen creature that was stored and sold within the same second,
+- more than 3 seconds between two reads, or a restart during the round.
+
+Work that can wait is spread out to 10 calls per second: join lookups, these transactions, and the L1 history of a room that settles. On the shared host each of these calls also waits up to half a second while the faucet answers a request.
+
 ### Room order and parked rooms
 
 Three fifths of a cycle go to rooms that are new or changed, one fifth to live rooms, both newest first, and one fifth to the rooms that have waited longest. Unused places go to the others, so a new room is followed at once and every room gets its turn.
 
-A room that was left behind is parked: nothing changed for 30 minutes, or its round is more than 10 minutes past its end slot and still not settled. The watcher drops its ER subscription and looks at it every 10 minutes. It follows the room again as soon as something changes. Parking never changes the saved status, so an abandoned room keeps `lobby`, `running` or `ended`.
+A room that was left behind is parked: nothing changed for 30 minutes, or its round is more than 10 minutes past its end slot and still not settled. The watcher stops reading it on the ER and looks at it every 10 minutes. It follows the room again as soon as something changes. Parking never changes the saved status, so an abandoned room keeps `lobby`, `running` or `ended`.
 
 ### Finishing abandoned rounds
 
@@ -84,7 +98,7 @@ The finisher never writes to the database. The watcher saves the result once it 
 | `status` | Monotonic lifecycle mapping: onchain `Lobby` → `lobby`, `Running` → `running`, `Settling` (ER bell rung) → `ended`, `Ended`/`Settled` (L1 `finalize_room` complete) → `settled`. Status never moves backwards and `settled` rows are never overwritten. |
 | `max_players` | `Room.max_players` (`1..6`). |
 | `humans`, `bots` | Count of occupied seats that are players / bots, see [Bots](#bots). |
-| `started_at` | Watcher UTC timestamp when `Running` is first observed (preserved across updates). |
+| `started_at` | UTC time of the start slot, counted back from the first read that shows `Running` (preserved across updates). |
 | `ended_at` | Watcher UTC timestamp when `Settling`/`Ended` or aborted closure is first observed (preserved across updates). |
 | `winner` | Rank-1 `player_pubkey` from `results` once ended/settled; `null` for open rooms or aborted lobbies. |
 | `start_slot`, `end_slot` | `Room.start_slot`, `Room.end_slot` (ER slots, serialized as decimal strings when non-zero). |
@@ -104,9 +118,9 @@ Money columns (`net_worth`, `final_cash`, `biggest_steal_value`) and `mvp_creatu
 | `rank` | `1..6`, sorted deterministically by `net_worth` desc, `steals` desc, `final_cash` desc, `player_pubkey` asc. |
 | `final_cash` | `PlayerState.cash` (plus bank value of any carried bought creature if all 6 pedestals were full at the bell). |
 | `net_worth` | `final_cash + Σ bank_value(creatures on own pedestals)` after returning carried creatures at the bell. |
-| `steals`, `stolen_from` | Deduplicated `CreatureStolen` events from ER program logs (`onLogs` + signature backfill by `(signature, eventIndex)`). |
+| `steals`, `stolen_from` | A creature on a pedestal with a higher `steal_count` than before, or `CreatureStolen` events where the reads leave a gap. Counted once per creature and `steal_count`. |
 | `biggest_steal_value` | Max bank value (milli-cash) among creatures stolen by this player, resolved from observed snapshots/pedestals. |
-| `tags` | Derived strictly when live ER state transitions prove a tag (`carrying.kind == Stolen` → `null` AND `stunned_until_slot` strictly increased; `raid.rs::tag` is the only instruction that writes `stunned_until_slot`). Never guessed; stays `0` with a warning log when unobserved. |
+| `tags` | A stolen carry that ends while `stunned_until_slot` rises (`raid.rs::tag` is the only instruction that writes it), or the `tag` instruction itself where the reads leave a gap. Never guessed; stays `0` with a warning log when neither is there. |
 | `creatures_cashed_out`, `cashed_out_assets` | Deduplicated `CreatureCashedOut` events parsed from L1 transactions for the room at settlement. |
 | `mvp_creature` | Highest-value creature owned at round end as `{ species, rarity, mutation, bank_value }` with numeric IDs (or `null` if none). |
 
@@ -135,8 +149,8 @@ Because `cash_out` empties a pedestal on L1 immediately after `finalize_room`, r
 
 ## What is not available yet
 
-- **Onchain `Tag` event**: `raid.rs::tag` does not emit an Anchor event. Tags are only recorded when the watcher observes the live ER state transition; rooms settled purely from L1 after downtime record `tags = 0` and log `tags_not_available`.
-- **Steals of a long round after downtime**: the ER backfill reads the newest 100 transactions of a room. A full round has thousands, so steals that happened while the watcher was down are mostly missing.
+- **Onchain `Tag` event**: `raid.rs::tag` does not emit an Anchor event, so tags are read from the live state or from the `tag` instruction. A round whose ER history is gone records `tags = 0` and logs `tags_not_available`.
+- **Steals of a round after a long downtime**: the watcher reads the newest 500 transactions of one base, which covers a whole round. What the ER has already dropped by then is missing.
 - **Player display names**: `display_name` is always written as `null` until a profile/name mapping exists.
 - **Post-settlement cash-out updates after `settled`**: Once a room reaches `settled`, the watcher stops tracking it and never overwrites settled rows. Tracking later `cash_out` transactions after settlement would require an additive post-settlement listener.
 - **Dedicated `aborted` room status**: The current schema constraint allows only `lobby | running | ended | settled`; aborted lobbies use `settled` with `winner = null` and no `results` rows.

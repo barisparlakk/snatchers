@@ -23,6 +23,7 @@ import {
 } from "sdk";
 import { testCarried, testCreature, testSnapshot } from "sdk/testing";
 import { toSdkPublicKey, type SdkPublicKey } from "./config.js";
+import { tagInstructionData } from "./events.js";
 import { createHealthServer, WatcherMetrics } from "./health.js";
 import { joinRoomInstructionData } from "./joins.js";
 import { createJsonLogger, type Logger } from "./logger.js";
@@ -118,7 +119,7 @@ interface FakeMessage {
 
 /**
  * In-memory fake Solana RPC + WebSocket connection matching the `@solana/web3.js` v1.98
- * surface used by `sdk` (`subscribeRoom`, `fetchRoomSnapshot`, `fetchConfig`) and `RoomTracker`.
+ * surface used by `sdk` (`fetchRoomSnapshot`, `fetchConfig`) and `RoomTracker`.
  */
 class FakeSolanaConnection {
   readonly _rpcWebSocket = new EventEmitter();
@@ -357,11 +358,27 @@ class FakeSolanaConnection {
     };
   }
 
+  /** Raw account reads, as the poller does them on the ER. */
+  async readAccounts(keys: readonly string[]) {
+    return keys.map((address) => {
+      const entry = this.accounts.get(address);
+      return entry ? { data: [entry.data.toString("base64"), "base64"] } : null;
+    });
+  }
+
   /** Refuses transactions above the requested version, like a real node. */
-  async _rpcRequest(method: string, args: [string, { maxSupportedTransactionVersion: number }]) {
+  async _rpcRequest(
+    method: string,
+    args: [string | string[], { maxSupportedTransactionVersion?: number }],
+  ) {
+    if (method === "getMultipleAccounts") {
+      const value = await this.readAccounts(args[0] as string[]);
+      return { result: { context: { slot: this.slot }, value } };
+    }
     if (method !== "getTransaction") throw new Error(`Unexpected RPC method ${method}`);
-    const tx = await this.getTransaction(args[0]);
-    if (tx && tx.version !== "legacy" && tx.version > args[1].maxSupportedTransactionVersion) {
+    const tx = await this.getTransaction(args[0] as string);
+    const highest = args[1].maxSupportedTransactionVersion ?? 0;
+    if (tx && tx.version !== "legacy" && tx.version > highest) {
       const message = `Transaction version (${tx.version}) is not supported by the requesting client`;
       return { error: { code: -32015, message } };
     }
@@ -683,6 +700,7 @@ describe("RoomTracker end-to-end (no network)", () => {
       enableTimers: false,
     });
     await tracker.start();
+    await tracker.pollLiveRooms();
     await flushMicrotasks();
 
     expect(store.rooms.get("1")?.status).toBe("lobby");
@@ -714,7 +732,7 @@ describe("RoomTracker end-to-end (no network)", () => {
         },
       },
     );
-    await seedAccounts(er, runningEr, { notify: false });
+    await seedAccounts(er, runningEr, { notify: false, slot: 1_000 });
     // On L1, ownership flips to DELEGATION_PROGRAM_ID during delegation.
     await seedAccounts(l1, { ...lobby, room: { ...lobby.room, delegationComplete: true } }, {
       owner: DELEGATION_PROGRAM_ID,
@@ -734,9 +752,10 @@ describe("RoomTracker end-to-end (no network)", () => {
       stunnedUntilSlot: new BN(1_050),
     };
     er.setAccount(runningEr.playerPdas[1]!, await encodePlayerState(taggedSeat1), { slot: 1_020 });
-    await flushMicrotasks();
+    await tracker.pollLiveRooms();
 
-    // 4. Emit a CreatureStolen event via ER logs (seat 2 steals creature #500 from seat 0, committed=true).
+    // 4. Seat 2 steals creature #500 from seat 0. The bell snapshot shows it, and because nobody
+    // looked since slot 1_020, the transactions are read too. Both must count as one steal.
     const stealSig = "5StealErSig11111111111111111111111111111111111111111111111111111";
     const stealLogs = wrapProgramLogs([
       encodeEventLog("creatureStolen", {
@@ -750,10 +769,7 @@ describe("RoomTracker end-to-end (no network)", () => {
         committed: true,
       }),
     ]);
-    er.addTransaction(stealSig, [runningEr.roomAddress], stealLogs);
-    // Duplicate delivery of the exact same ER log must be deduplicated!
-    er.addTransaction(stealSig, [runningEr.roomAddress], stealLogs);
-    await flushMicrotasks();
+    er.addTransaction(stealSig, [runningEr.roomAddress, runningEr.basePdas[0]!], stealLogs);
 
     // 5. Bell rings on ER -> RoomState::Settling (creature #500 now on seat 2's pedestal, #501 back on seat 0).
     const settlingEr = makeRoomAccounts(
@@ -772,12 +788,14 @@ describe("RoomTracker end-to-end (no network)", () => {
         },
         bases: {
           0: { pedestals: [null, taggedCreature, null, null, null, null] },
-          2: { pedestals: [stolenCreature, null, null, null, null, null] },
+          2: {
+            pedestals: [{ ...stolenCreature, stealCount: 1 }, null, null, null, null, null],
+          },
         },
       },
     );
     await seedAccounts(er, settlingEr, { slot: 7_000 });
-    await flushMicrotasks();
+    await tracker.pollLiveRooms();
 
     expect(store.rooms.get("1")?.status).toBe("ended");
     const endedResults = store.resultsForRoom(1n);
@@ -929,6 +947,7 @@ describe("RoomTracker end-to-end (no network)", () => {
         enableTimers: false,
       });
       await tracker.start();
+      await tracker.pollLiveRooms();
       await flushMicrotasks();
 
       expect(store.rooms.get("20")?.status).toBe("settled");
@@ -972,6 +991,7 @@ describe("RoomTracker end-to-end (no network)", () => {
 
     const tracker = createTracker();
     await tracker.start();
+    await tracker.pollLiveRooms();
     await flushMicrotasks();
     expect(store.rooms.get("30")?.status).toBe("lobby");
 
@@ -1028,7 +1048,7 @@ describe("RoomTracker end-to-end (no network)", () => {
     await seedAccounts(er, runningEr, { notify: false });
     er.addTransaction(
       "5BackfillStealSig11111111111111111111111111111111111111111111111",
-      [runningEr.roomAddress],
+      [runningEr.roomAddress, runningEr.basePdas[0]!],
       wrapProgramLogs([
         encodeEventLog("creatureStolen", {
           room: runningEr.roomAddress,
@@ -1062,7 +1082,7 @@ describe("RoomTracker end-to-end (no network)", () => {
       },
     );
     await seedAccounts(er, settlingEr, { slot: 6_100 });
-    await flushMicrotasks();
+    await t2.pollLiveRooms();
     expect(store.rooms.get("40")?.status).toBe("ended");
     expect(store.resultsForRoom(40n).find((r) => r.baseIdx === 1)?.steals).toBe(1);
     await t2.stop();
@@ -1096,7 +1116,7 @@ describe("RoomTracker end-to-end (no network)", () => {
     await t4.stop();
   });
 
-  it("handles WebSocket drop, reconnect resync + ER log backfill, and ignores duplicate or out-of-order updates", async () => {
+  it("finds a steal that happened while the ER did not answer, and ignores out-of-order reads", async () => {
     const { l1, er, connections, store, metrics, logger } = makeHarness();
     const roomId = 50n;
     await setConfig(l1, 51n);
@@ -1111,18 +1131,25 @@ describe("RoomTracker end-to-end (no network)", () => {
 
     const tracker = new RoomTracker({ connections, store, metrics, logger, enableTimers: false });
     await tracker.start();
+    await tracker.pollLiveRooms();
     await flushMicrotasks();
     expect(store.rooms.get("50")?.status).toBe("running");
 
-    // Simulate WebSocket drop: emit close, add a missed steal tx on ER while offline, then reopen!
-    er.emitWsClose();
+    // The ER stops answering, and a creature nobody has seen yet is stolen meanwhile.
+    const read = vi.spyOn(er, "readAccounts").mockRejectedValueOnce(RPC_429());
+    await tracker.pollLiveRooms();
     expect(metrics.getSnapshot().connections.er).toBe("disconnected");
 
-    const missedCreature = testCreature(550, { species: 3, rarity: 1, mutation: 0 }); // 84_000
+    const missedCreature = testCreature(550, {
+      species: 3,
+      rarity: 1,
+      mutation: 0,
+      stealCount: 1,
+    }); // 84_000
     const missedSig = "5MissedStealSig1111111111111111111111111111111111111111111111111";
     er.addTransaction(
       missedSig,
-      [runningEr.roomAddress],
+      [runningEr.roomAddress, runningEr.basePdas[0]!],
       wrapProgramLogs([
         encodeEventLog("creatureStolen", {
           room: runningEr.roomAddress,
@@ -1146,15 +1173,16 @@ describe("RoomTracker end-to-end (no network)", () => {
       notify: false,
     });
 
-    // Reconnect WS -> triggers resync + ER log backfill
-    er.emitWsOpen();
-    await flushMicrotasks();
+    await tracker.pollLiveRooms();
     expect(metrics.getSnapshot().connections.er).toBe("connected");
 
-    // Send an out-of-order older slot update (slot 150 < 300) with older Lobby state -> must NOT regress!
+    // An answer from an older slot (150 < 300) with the old lobby state must NOT regress!
     const staleLobbyRoom: RoomAccount = { ...runningEr.room, state: { lobby: {} } };
+    const newestSlot = er.slot;
     er.setAccount(runningEr.roomAddress, await encodeRoom(staleLobbyRoom), { slot: 150 });
-    await flushMicrotasks();
+    er.slot = 150;
+    await tracker.pollLiveRooms();
+    er.slot = newestSlot;
     expect(store.rooms.get("50")?.status).toBe("running");
 
     // Settle and verify the backfilled steal was captured exactly once
@@ -1170,7 +1198,8 @@ describe("RoomTracker end-to-end (no network)", () => {
       },
     );
     await seedAccounts(er, settlingEr, { slot: 6_200 });
-    await flushMicrotasks();
+    await tracker.pollLiveRooms();
+    expect(read).toHaveBeenCalled();
 
     const seat0 = store.resultsForRoom(50n).find((r) => r.baseIdx === 0)!;
     expect(seat0.steals).toBe(1);
@@ -1192,6 +1221,7 @@ describe("RoomTracker end-to-end (no network)", () => {
       store.down = true;
       const tracker = new RoomTracker({ connections, store, metrics, logger, enableTimers: false });
       await tracker.start();
+      await tracker.pollLiveRooms();
       await flushMicrotasks();
 
       expect(store.rooms.size).toBe(0);
@@ -1261,10 +1291,11 @@ describe("RoomTracker end-to-end (no network)", () => {
 
     const tracker = new RoomTracker({ connections, store, metrics, logger, enableTimers: false });
     await tracker.start();
+    await tracker.pollLiveRooms();
     await flushMicrotasks();
 
     await seedAccounts(er, running);
-    await flushMicrotasks();
+    await tracker.pollLiveRooms();
     expect(store.rooms.get("80")?.status).toBe("running");
     await tracker.stop();
   });
@@ -1342,21 +1373,41 @@ describe("RoomTracker database writes", () => {
     return { ...harness, running, tracker, movePlayer };
   }
 
-  it("writes a running room once while 200 snapshots only move a player", async () => {
-    const { store, metrics, tracker, movePlayer } = await startRunningRoom(100n);
+  it("does the same work however often the players move, and writes the room once", async () => {
+    const { er, store, metrics, tracker, movePlayer } = await startRunningRoom(100n);
     const upsert = vi.spyOn(store, "upsertRoom");
-    const recordChainRead = vi.spyOn(metrics, "recordChainRead");
     await tracker.start();
+    await tracker.pollLiveRooms();
     await flushMicrotasks();
 
-    recordChainRead.mockClear();
-    for (let step = 0; step < 200; step++) await movePlayer(step);
-    await flushMicrotasks();
+    const read = vi.spyOn(er, "readAccounts");
+    const recordChainRead = vi.spyOn(metrics, "recordChainRead");
+    const accounts = getSnatchersCoder().accounts;
+    const decode = vi.spyOn(accounts, "decode");
+    const derive = vi.spyOn(SNATCHERS_PROGRAM_ID.constructor as never, "findProgramAddressSync");
+    const work = [];
+    let step = 0;
+    for (const movesPerPoll of [1, 10, 100]) {
+      for (const spy of [read, recordChainRead, decode]) spy.mockClear();
+      for (let poll = 0; poll < 5; poll++) {
+        for (let move = 0; move < movesPerPoll; move++) await movePlayer(step++);
+        await tracker.pollLiveRooms();
+      }
+      await flushMicrotasks();
+      work.push([read, recordChainRead, decode].map((spy) => spy.mock.calls.length));
+    }
 
-    // Every snapshot reached the tracker, and only the first one reached the store.
-    expect(recordChainRead).toHaveBeenCalledTimes(200);
+    // One request and one decoded player per poll. Nothing listens to single moves.
+    expect(work).toEqual([[5, 5, 5], [5, 5, 5], [5, 5, 5]]);
+    expect(derive).not.toHaveBeenCalled();
+    expect(er.activeListenerCount).toBe(0);
     expect(upsert).toHaveBeenCalledTimes(1);
     expect(store.rooms.get("100")?.status).toBe("running");
+
+    // Without any change there is nothing to decode at all.
+    decode.mockClear();
+    await tracker.pollLiveRooms();
+    expect(decode).not.toHaveBeenCalled();
     await tracker.stop();
   });
 
@@ -1367,6 +1418,7 @@ describe("RoomTracker database writes", () => {
       .mockRejectedValueOnce(new Error("DB down"))
       .mockResolvedValueOnce({ applied: false, status: "lobby", reason: "concurrent_update" });
     await tracker.start();
+    await tracker.pollLiveRooms();
     await flushMicrotasks();
     expect(named("watcher_room_write_failed")).toHaveLength(1);
     expect(store.rooms.size).toBe(0);
@@ -1374,18 +1426,19 @@ describe("RoomTracker database writes", () => {
     // The finished join lookup saved again and lost the race. The next snapshot gets through.
     expect(upsert).toHaveBeenCalledTimes(2);
 
-    await movePlayer(1);
-    await movePlayer(2);
-    await movePlayer(3);
-    await flushMicrotasks();
+    for (let step = 1; step <= 3; step++) {
+      await movePlayer(step);
+      await tracker.pollLiveRooms();
+    }
     expect(store.rooms.get("101")?.status).toBe("running");
     expect(upsert).toHaveBeenCalledTimes(3);
     await tracker.stop();
   });
 
   it("saves the ended room again only when the results change, and retries a failed save", async () => {
-    const { er, store, named, running, tracker } = await startRunningRoom(102n);
+    const { er, store, clock, named, running, tracker } = await startRunningRoom(102n);
     await tracker.start();
+    await tracker.pollLiveRooms();
     await flushMicrotasks();
 
     const save = vi
@@ -1393,20 +1446,21 @@ describe("RoomTracker database writes", () => {
       .mockRejectedValueOnce(new Error("DB down"));
     const settling = { ...running, room: { ...running.room, state: { settling: {} } } };
     er.setAccount(running.roomAddress, await encodeRoom(settling.room), { slot: 6_200 });
-    await flushMicrotasks();
+    await tracker.pollLiveRooms();
     expect(named("watcher_ended_results_write_failed")).toHaveLength(1);
     expect(store.rooms.get("102")?.status).toBe("running");
 
-    for (let slot = 6_201; slot < 6_206; slot++) {
-      er.setAccount(running.basePdas[0]!, await encodeBase(running.bases[0]!), { slot });
+    // Nothing changes on the ER any more, so the quiet room is handled again on its own.
+    for (let resync = 0; resync < 5; resync++) {
+      clock.ms += 30_000;
+      await tracker.runPeriodicResync();
     }
-    await flushMicrotasks();
     expect(store.rooms.get("102")?.status).toBe("ended");
     expect(save).toHaveBeenCalledTimes(2);
 
     const richer = { ...running.players[1]!, cash: new BN(500_000) };
     er.setAccount(running.playerPdas[1]!, await encodePlayerState(richer), { slot: 6_210 });
-    await flushMicrotasks();
+    await tracker.pollLiveRooms();
     expect(save).toHaveBeenCalledTimes(3);
     expect(store.resultsForRoom(102n)[0]?.finalCashMilli).toBe(500_000n);
     await tracker.stop();
@@ -1557,6 +1611,7 @@ describe("RoomTracker missing rooms", () => {
     await seedAccounts(l1, room, { owner: DELEGATION_PROGRAM_ID, notify: false });
     const tracker = createTracker();
     await tracker.start();
+    await tracker.pollLiveRooms();
     await flushMicrotasks();
 
     l1.deleteAccount(room.roomAddress);
@@ -1786,10 +1841,10 @@ describe("RoomTracker settlement reads", () => {
   it("reads an ER steal again when its transaction could not be read", async () => {
     const { l1, er, store, ended, tracker, pollAfter, expectCorrectResult } =
       await seedCashedOutRoom(137n);
-    for (const signature of ["steal-error", "steal-null"]) {
+    for (const [index, signature] of ["steal-error", "steal-null"].entries()) {
       er.addTransaction(
         signature,
-        [ended.roomAddress],
+        [ended.roomAddress, ended.basePdas[0]!],
         wrapProgramLogs([
           encodeEventLog("creatureStolen", {
             room: ended.roomAddress,
@@ -1798,7 +1853,7 @@ describe("RoomTracker settlement reads", () => {
             toBase: 0,
             thief: ended.authorities[0]!,
             victim: ended.authorities[1]!,
-            stealCount: 1,
+            stealCount: index + 1,
             committed: false,
           }),
         ]),
@@ -1813,6 +1868,153 @@ describe("RoomTracker settlement reads", () => {
     expectCorrectResult();
     expect(store.resultsForRoom(137n)[0]?.steals).toBe(2);
     expect(l1.activeListenerCount).toBeGreaterThan(0);
+    await tracker.stop();
+  });
+});
+
+describe("RoomTracker steals and tags between two reads", () => {
+  const prize = testCreature(800, { species: 6, rarity: 2, mutation: 0 }); // 420_000
+  const free = { stunnedUntilSlot: new BN(0), carrying: null };
+  const pedestals = (creature: typeof prize | null) => ({
+    pedestals: [creature, null, null, null, null, null],
+  });
+
+  /** A running round with the prize on the base of seat 0, read once at slot 1_000. */
+  async function startRound(roomId: bigint) {
+    const harness = makeControlledHarness();
+    const { l1, er, store, clock, createTracker } = harness;
+    await setConfig(l1, roomId + 1n);
+    const round = makeRoomAccounts(roomId, { running: {} }, {
+      seats: 3,
+      delegationComplete: true,
+      startSlot: 900,
+      endSlot: 6_900,
+      bases: { 0: pedestals(prize) },
+    });
+    await seedAccounts(l1, round, { owner: DELEGATION_PROGRAM_ID, notify: false });
+    await seedAccounts(er, round, { slot: 1_000 });
+    const tracker = createTracker();
+    await tracker.start();
+    await tracker.pollLiveRooms();
+    // The first read looks at the round so far. Nothing happened in it.
+    const later = async (ms: number) => {
+      clock.ms += ms;
+      await tracker.runPeriodicResync();
+      await flushMicrotasks();
+    };
+    clock.ms += 3_000;
+    await see(1_001, {});
+    const history = vi.spyOn(er, "getSignaturesForAddress");
+
+    type SeatChange = { player?: Partial<PlayerStateAccount>; base?: Partial<BaseAccount> };
+    async function see(slot: number, seats: Record<number, SeatChange>, state = "running") {
+      const room = { ...round.room, state: { [state]: {} } as RoomAccount["state"], tick: new BN(slot) };
+      er.setAccount(round.roomAddress, await encodeRoom(room), { slot });
+      for (const [key, { player, base }] of Object.entries(seats)) {
+        const seat = Number(key);
+        Object.assign(round.players[seat]!, player);
+        Object.assign(round.bases[seat]!, base);
+        er.setAccount(round.playerPdas[seat]!, await encodePlayerState(round.players[seat]!), { slot });
+        er.setAccount(round.basePdas[seat]!, await encodeBase(round.bases[seat]!), { slot });
+      }
+      await tracker.pollLiveRooms();
+      await flushMicrotasks();
+    }
+    const addRaid = (signature: string, slot: number, logs: string[], message?: FakeMessage) => {
+      er.slot = slot - 1;
+      er.addTransaction(signature, [round.roomAddress, ...round.basePdas], logs, { message });
+    };
+    const ringBell = async (slot: number) => {
+      clock.ms += 3_000;
+      await see(slot, {}, "settling");
+      const row = (seat: number) =>
+        store.resultsForRoom(roomId).find((result) => result.baseIdx === seat)!;
+      return { row };
+    };
+    return { ...harness, round, tracker, history, see, addRaid, ringBell, later };
+  }
+
+  it("counts raids from the state alone while it sees every step", async () => {
+    const { er, history, see, ringBell, tracker } = await startRound(170n);
+    const transactions = vi.spyOn(er, "getTransaction");
+    // Seat 1 grabs and is tagged, then seat 2 steals from seat 0, and seat 1 from seat 2.
+    await see(1_100, { 0: { base: pedestals(null) }, 1: { player: { carrying: testCarried(prize, "stolen", 0, 0) } } });
+    await see(1_200, { 0: { base: pedestals(prize) }, 1: { player: { ...free, stunnedUntilSlot: new BN(1_340) } } });
+    await see(1_300, { 0: { base: pedestals(null) }, 2: { player: { carrying: testCarried(prize, "stolen", 0, 0) } } });
+    const once = { ...prize, stealCount: 1 };
+    await see(1_400, { 2: { player: free, base: pedestals(once) } });
+    await see(1_500, { 2: { base: pedestals(null) }, 1: { player: { carrying: testCarried(once, "stolen", 2, 0) } } });
+    await see(1_600, { 1: { player: { carrying: null }, base: pedestals({ ...prize, stealCount: 2 }) } });
+    const { row } = await ringBell(1_700);
+
+    expect(row(0)).toMatchObject({ steals: 0, stolenFrom: 1, tags: 1 });
+    expect(row(1)).toMatchObject({ steals: 1, stolenFrom: 0, biggestStealValueMilli: 420_000n });
+    expect(row(2)).toMatchObject({ steals: 1, stolenFrom: 1, biggestStealValueMilli: 420_000n });
+    expect(history).not.toHaveBeenCalled();
+    expect(transactions).not.toHaveBeenCalled();
+    await tracker.stop();
+  });
+
+  it("reads the transactions when a grab and its tag fall between two reads", async () => {
+    const { round, history, see, addRaid, ringBell, tracker, named } = await startRound(171n);
+    const accounts = [
+      round.authorities[0]!,
+      round.roomAddress,
+      round.playerPdas[0]!,
+      SNATCHERS_PROGRAM_ID,
+      round.basePdas[0]!,
+      round.playerPdas[1]!,
+      round.basePdas[1]!,
+    ];
+    addRaid("tag", 1_050, [], {
+      accountKeys: accounts.map((address) => address.toBase58()),
+      instructions: [
+        { programIdIndex: 3, accounts: accounts.map((_, index) => index), data: tagInstructionData(1) },
+      ],
+    });
+    await see(1_100, { 1: { player: { stunnedUntilSlot: new BN(1_200) } } });
+    const { row } = await ringBell(1_200);
+    expect(row(0)).toMatchObject({ tags: 1, steals: 0 });
+    expect(history.mock.calls.map(([address]) => String(address))).toContain(
+      round.basePdas[0]!.toBase58(),
+    );
+    expect(named("tags_not_available")).toEqual([]);
+    await tracker.stop();
+  });
+
+  it("does not guess a tag whose transaction is gone", async () => {
+    const { see, ringBell, tracker, named } = await startRound(172n);
+    await see(1_100, { 1: { player: { stunnedUntilSlot: new BN(1_200) } } });
+    const { row } = await ringBell(1_200);
+    expect([0, 1, 2].map((seat) => row(seat).tags)).toEqual([0, 0, 0]);
+    expect(named("tags_not_available")).toHaveLength(1);
+    await tracker.stop();
+  });
+
+  it("reads the transactions when a stolen creature is stored and sold at once", async () => {
+    const { round, see, addRaid, later, ringBell, tracker } = await startRound(173n);
+    await see(1_100, { 0: { base: pedestals(null) }, 1: { player: { carrying: testCarried(prize, "stolen", 0, 0) } } });
+    addRaid(
+      "deposit",
+      1_150,
+      wrapProgramLogs([
+        encodeEventLog("creatureStolen", {
+          room: round.roomAddress,
+          creatureId: prize.id,
+          fromBase: 0,
+          toBase: 1,
+          thief: round.authorities[1]!,
+          victim: round.authorities[0]!,
+          stealCount: 1,
+          committed: true,
+        }),
+      ]),
+    );
+    await see(1_200, { 1: { player: { carrying: null, cash: new BN(540_000) } } });
+    await later(30_000);
+    const { row } = await ringBell(1_300);
+    expect(row(1)).toMatchObject({ steals: 1, biggestStealValueMilli: 420_000n });
+    expect(row(0)).toMatchObject({ steals: 0, stolenFrom: 1 });
     await tracker.stop();
   });
 });
@@ -1837,6 +2039,7 @@ describe("RoomTracker final snapshot", () => {
 
     const tracker = createTracker();
     await tracker.start();
+    await tracker.pollLiveRooms();
     await flushMicrotasks();
     expect(store.rooms.get(roomId.toString(10))?.status).toBe("ended");
 
@@ -1926,36 +2129,60 @@ describe("RoomTracker undecodable rooms", () => {
   });
 });
 
-describe("RoomTracker ER subscription errors", () => {
-  it("logs an old layout on the ER once per room, and an error that comes back after a good read again", async () => {
+describe("RoomTracker ER read errors", () => {
+  it("logs an old layout on the ER once per room, and again when it comes back after a good read", async () => {
     const { l1, er, clock, named, createTracker } = makeControlledHarness();
     await setConfig(l1, 8n);
     const room = makeRoomAccounts(7n, { running: {} }, { seats: 2, delegationComplete: true, endSlot: 90 });
     await seedAccounts(l1, room, { owner: DELEGATION_PROGRAM_ID, notify: false });
     await seedAccounts(er, room, { notify: false });
-    er.setAccount(room.roomAddress, (await encodeRoom(room.room)).subarray(0, 24), { notify: false });
+    const broken = (await encodeRoom(room.room)).subarray(0, 24);
+    er.setAccount(room.roomAddress, broken);
 
     const tracker = createTracker();
-    const resync = async () => {
+    await tracker.start();
+    await tracker.pollLiveRooms();
+    await flushMicrotasks();
+    for (let i = 0; i < 4; i++) {
       clock.ms += 30_000;
       await tracker.runPeriodicResync();
-      await flushMicrotasks();
-    };
-    await tracker.start();
-    await flushMicrotasks();
-    for (let i = 0; i < 4; i++) await resync();
-    expect(named("watcher_er_subscribe_error")).toMatchObject([{ roomId: "7" }]);
+      await tracker.pollLiveRooms();
+    }
+    expect(named("watcher_er_room_unreadable")).toMatchObject([{ roomId: "7" }]);
     // It never showed a round, so the finisher does not get to see it.
     expect(tracker.getUnfinishedRounds()).toEqual([]);
 
-    const read = vi.spyOn(er, "getAccountInfoAndContext");
-    er.setAccount(room.roomAddress, await encodeRoom(room.room), { notify: false });
-    for (let outage = 1; outage <= 2; outage++) {
-      await resync();
-      read.mockRejectedValueOnce(RPC_429());
-      await resync();
-      expect(named("watcher_er_subscribe_error")).toHaveLength(1 + outage);
-    }
+    er.setAccount(room.roomAddress, await encodeRoom(room.room));
+    await tracker.pollLiveRooms();
+    expect(tracker.getUnfinishedRounds()).toMatchObject([{ roomId: 7n }]);
+    er.setAccount(room.roomAddress, broken);
+    await tracker.pollLiveRooms();
+    expect(named("watcher_er_room_unreadable")).toHaveLength(2);
+    await tracker.stop();
+  });
+
+  it("logs an outage once when it starts and once when it ends", async () => {
+    const { l1, er, metrics, named, createTracker } = makeControlledHarness();
+    await setConfig(l1, 9n);
+    const room = makeRoomAccounts(8n, { running: {} }, { seats: 2, delegationComplete: true, endSlot: 6_000 });
+    await seedAccounts(l1, room, { owner: DELEGATION_PROGRAM_ID, notify: false });
+    await seedAccounts(er, room);
+    const tracker = createTracker();
+    await tracker.start();
+    await tracker.pollLiveRooms();
+    await flushMicrotasks();
+
+    const read = vi.spyOn(er, "readAccounts").mockRejectedValue(RPC_429());
+    for (let poll = 0; poll < 3; poll++) await tracker.pollLiveRooms();
+    expect(metrics.getSnapshot().connections.er).toBe("disconnected");
+    read.mockRestore();
+    for (let poll = 0; poll < 3; poll++) await tracker.pollLiveRooms();
+    expect(metrics.getSnapshot().connections.er).toBe("connected");
+    expect(named("watcher_er_connection_state").map((entry) => entry.state)).toEqual([
+      "connected",
+      "disconnected",
+      "connected",
+    ]);
     await tracker.stop();
   });
 });
@@ -1981,6 +2208,7 @@ describe("RoomTracker unfinished rounds", () => {
 
     const tracker = createTracker();
     await tracker.start();
+    await tracker.pollLiveRooms();
     await flushMicrotasks();
     expect(named("watcher_room_parked").map((entry) => entry.roomId)).toEqual(["2", "0"]);
     expect(tracker.getUnfinishedRounds()).toMatchObject([
@@ -2141,6 +2369,7 @@ describe("RoomTracker bots seated by a guest's page", () => {
     seatPageBots(l1, bundle);
     await seedAccounts(l1, bundle, { notify: false });
     await tracker.start();
+    await tracker.pollLiveRooms();
     await flushMicrotasks();
     await tracker.runDiscoveryCycle();
     expect(store.rooms.get("168")).toMatchObject({ status: "lobby", humans: 1, bots: 3 });
@@ -2167,6 +2396,7 @@ describe("RoomTracker bots seated by a guest's page", () => {
       });
 
       await tracker.start();
+      await tracker.pollLiveRooms();
       await flushMicrotasks();
       expect(store.rooms.get("169")).toMatchObject({ humans: 4, bots: 0 });
 
@@ -2213,24 +2443,26 @@ describe("RoomTracker room limit", () => {
     await seedDelegated(harness, 40n, 130_000);
     await setConfig(l1, 41n);
 
-    const read = vi.spyOn(er, "getAccountInfo");
+    const read = vi.spyOn(l1, "getMultipleAccountsInfo");
     const visited = () =>
-      new Set(read.mock.calls.map(([address]) => address.toBase58())).size;
+      new Set(read.mock.calls.flatMap(([addresses]) => addresses).map(String)).size;
     const tracker = createTracker();
     await tracker.start();
-    await flushMicrotasks();
+    await tracker.pollLiveRooms();
     expect(store.rooms.get("40")?.status).toBe("running");
     expect(visited()).toBe(25);
 
     await tracker.runDiscoveryCycle();
-    await flushMicrotasks();
+    await tracker.pollLiveRooms();
     expect(visited()).toBe(41);
 
-    // The abandoned rooms are parked: still running in the database, without a subscription.
+    // The abandoned rooms are parked: still running in the database, and not read on the ER.
     expect(named("watcher_room_parked")).toHaveLength(40);
     expect(named("watcher_room_parked")[0]).toMatchObject({ reason: "overdue" });
     expect([...store.rooms.values()].every((room) => room.status === "running")).toBe(true);
-    expect(er.activeListenerCount).toBe(6); // room, two players, two bases and logs of room 40
+    const readOnEr = vi.spyOn(er, "readAccounts");
+    await tracker.pollLiveRooms();
+    expect(readOnEr.mock.calls.map(([keys]) => keys.length)).toEqual([5]); // only room 40
 
     // They stay out of the way until ten minutes later, when each one gets its turn again.
     read.mockClear();
@@ -2246,25 +2478,25 @@ describe("RoomTracker room limit", () => {
 
   it("gives every room a turn while more rooms are live than fit in a cycle", async () => {
     const harness = makeControlledHarness();
-    const { l1, er, store, createTracker } = harness;
+    const { l1, store, createTracker } = harness;
     for (let id = 0n; id < 40n; id++) await seedDelegated(harness, id, 130_000);
     await setConfig(l1, 40n);
     const tracker = createTracker();
     await tracker.start();
     await tracker.runDiscoveryCycle();
-    await flushMicrotasks();
+    await tracker.pollLiveRooms();
     expect(store.rooms.size).toBe(40);
 
     // A new room comes first, and the settle poll reaches all the others over a few rounds.
     await seedDelegated(harness, 40n, 130_000);
     await setConfig(l1, 41n);
     await tracker.runDiscoveryCycle();
-    await flushMicrotasks();
+    await tracker.pollLiveRooms();
     expect(store.rooms.get("40")?.status).toBe("running");
 
-    const read = vi.spyOn(er, "getAccountInfo");
+    const read = vi.spyOn(l1, "getMultipleAccountsInfo");
     for (let poll = 0; poll < 5; poll++) await tracker.pollPendingSettlements();
-    expect(new Set(read.mock.calls.map(([address]) => address.toBase58())).size).toBe(41);
+    expect(new Set(read.mock.calls.flatMap(([keys]) => keys).map(String)).size).toBe(41);
     await tracker.stop();
   });
 
@@ -2275,6 +2507,7 @@ describe("RoomTracker room limit", () => {
     await seedDelegated(harness, 0n, 6_100, { settling: {} });
     const tracker = createTracker();
     await tracker.start();
+    await tracker.pollLiveRooms();
     await flushMicrotasks();
     expect(store.rooms.get("0")?.status).toBe("ended");
     expect(named("watcher_room_parked")).toHaveLength(1);
@@ -2293,6 +2526,7 @@ describe("RoomTracker room limit", () => {
     await seedAccounts(l1, lobby, { notify: false });
     const tracker = createTracker();
     await tracker.start();
+    await tracker.pollLiveRooms();
     await flushMicrotasks();
     clock.ms += 29 * MINUTE;
     await tracker.pollPendingSettlements();
@@ -2318,6 +2552,7 @@ describe("RoomTracker room limit", () => {
     await seedAccounts(l1, makeRoomAccounts(0n, { lobby: {} }, { seats: 2 }), { notify: false });
     const tracker = createTracker();
     await tracker.start();
+    await tracker.pollLiveRooms();
     await flushMicrotasks();
     clock.ms += 30 * MINUTE;
     await tracker.pollPendingSettlements();
@@ -2337,12 +2572,13 @@ describe("RoomTracker room limit", () => {
     const round = await seedDelegated(harness, 0n, 130_000);
     const tracker = createTracker();
     await tracker.start();
+    await tracker.pollLiveRooms();
     await flushMicrotasks();
     for (let step = 0; step < 4; step++) {
       clock.ms += 20 * MINUTE;
       const moved = { ...round.players[0]!, x: 100 + step };
       er.setAccount(round.playerPdas[0]!, await encodePlayerState(moved));
-      await flushMicrotasks();
+      await tracker.pollLiveRooms();
       await tracker.pollPendingSettlements();
     }
     expect(named("watcher_room_parked")).toEqual([]);

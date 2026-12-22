@@ -1,4 +1,4 @@
-import type { RequestListener, Server } from "node:http";
+import type { RequestListener, Server, ServerResponse } from "node:http";
 import { startFaucetServer } from "../faucet/start.js";
 import { loadWatcherConfig } from "../watcher/config.js";
 import { createJsonLogger, formatError, type Logger } from "../watcher/logger.js";
@@ -31,12 +31,25 @@ function parsePort(env: NodeJS.ProcessEnv): number | undefined {
   return port;
 }
 
+/** Counts the requests that the faucet is working on. */
+class FaucetLoad {
+  private active = 0;
+
+  readonly isBusy = (): boolean => this.active > 0;
+
+  track(res: ServerResponse): void {
+    this.active++;
+    res.once("close", () => this.active--);
+  }
+}
+
 /** Answers the watcher's health path. Every other request reaches the faucet untouched. */
-function mountWatcherHealth(server: Server, supervisor: WatcherSupervisor): void {
+function mountWatcherHealth(server: Server, supervisor: WatcherSupervisor, load: FaucetLoad): void {
   const faucetListeners = server.listeners("request") as RequestListener[];
   server.removeAllListeners("request");
   server.on("request", (req, res) => {
     if (req.url?.split("?", 1)[0] !== WATCHER_HEALTH_PATH) {
+      load.track(res);
       for (const listener of faucetListeners) listener.call(server, req, res);
       return;
     }
@@ -67,13 +80,16 @@ export async function startHosted(options: HostedOptions = {}): Promise<HostedSe
   const logger = options.logger ?? createJsonLogger(secrets);
 
   const server = await startFaucetServer(env, { port: parsePort(env) });
+  const load = new FaucetLoad();
   const supervisor = new WatcherSupervisor({
-    createWatcher: options.createWatcher ?? (() => createWatcher(loadWatcherConfig(env), logger)),
+    createWatcher:
+      options.createWatcher ??
+      (() => createWatcher(loadWatcherConfig(env), logger, { isBusy: load.isBusy })),
     logger,
     describeError: (err) => formatError(err, secrets),
     retryBaseMs: options.watcherRetryBaseMs,
   });
-  mountWatcherHealth(server, supervisor);
+  mountWatcherHealth(server, supervisor, load);
   void supervisor.start();
 
   return {

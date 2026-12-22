@@ -1,3 +1,4 @@
+import { monitorEventLoopDelay } from "node:perf_hooks";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import { DEFAULT_MAX_LAG_MS } from "./config.js";
 import { formatError, jsonLogger, type Logger } from "./logger.js";
@@ -28,6 +29,11 @@ export interface WatcherHealthSnapshot {
   /** Whether this watcher also finishes rounds that nobody finished. */
   readonly finisherEnabled: boolean;
   readonly lagMs: number | null;
+  /**
+   * 99th percentile of how late the event loop ran in the last one to two minutes. Everything in
+   * the process waits that long, the faucet included. `null` until the watcher has started.
+   */
+  readonly eventLoopDelayP99Ms: number | null;
   readonly connections: {
     readonly l1: HealthConnectionState;
     readonly er: HealthConnectionState;
@@ -39,6 +45,9 @@ export interface WatcherMetricsOptions {
   readonly maxLagMs?: number;
   readonly now?: () => number;
 }
+
+const LOOP_DELAY_SAMPLE_MS = 100;
+const LOOP_DELAY_WINDOW_MS = 60_000;
 
 /**
  * In-memory health and metrics tracker backing `/healthz`.
@@ -69,10 +78,38 @@ export class WatcherMetrics {
   private roundsFinished = 0;
   private finishErrors = 0;
 
+  private loopDelay: ReturnType<typeof monitorEventLoopDelay> | null = null;
+  private loopDelayTimer: ReturnType<typeof setInterval> | null = null;
+  private lastLoopDelayP99Ms = 0;
+
   constructor(options: WatcherMetricsOptions = {}) {
     this.now = options.now ?? (() => Date.now());
     this.startedAtMs = this.now();
     this.maxLagMs = options.maxLagMs ?? DEFAULT_MAX_LAG_MS;
+  }
+
+  startEventLoopMonitor(): void {
+    if (this.loopDelay) return;
+    this.loopDelay = monitorEventLoopDelay({ resolution: LOOP_DELAY_SAMPLE_MS });
+    this.loopDelay.enable();
+    this.loopDelayTimer = setInterval(() => {
+      this.lastLoopDelayP99Ms = this.readLoopDelayP99Ms();
+      this.loopDelay?.reset();
+    }, LOOP_DELAY_WINDOW_MS);
+    this.loopDelayTimer.unref();
+  }
+
+  stopEventLoopMonitor(): void {
+    if (this.loopDelayTimer) clearInterval(this.loopDelayTimer);
+    this.loopDelay?.disable();
+    this.loopDelay = null;
+  }
+
+  /** The histogram holds the time between two samples, so an idle loop shows the sample rate. */
+  private readLoopDelayP99Ms(): number {
+    if (!this.loopDelay || this.loopDelay.count === 0) return 0;
+    const delayMs = this.loopDelay.percentile(99) / 1e6 - LOOP_DELAY_SAMPLE_MS;
+    return Math.max(0, Math.round(delayMs * 10) / 10);
   }
 
   recordChainRead(): void {
@@ -169,6 +206,9 @@ export class WatcherMetrics {
       settledRoomsCount: this.settledCount,
       finisherEnabled: this.finisherEnabled,
       lagMs,
+      eventLoopDelayP99Ms: this.loopDelay
+        ? Math.max(this.lastLoopDelayP99Ms, this.readLoopDelayP99Ms())
+        : null,
       connections: {
         l1: this.l1State,
         er: this.erState,

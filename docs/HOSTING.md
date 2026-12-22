@@ -45,7 +45,7 @@ The watcher needs no other variables of its own. If the RPC has a separate WebSo
 | Path | Answers |
 |---|---|
 | `GET /health` | The faucet: `"ok": true` when it can pay. Use this one as the host's health check and for a keep-awake cron job |
-| `GET /watcher/healthz` | The watcher: 200 when it follows the chain and saves, 503 when it does not. `finisherEnabled` says whether it finishes rounds, `counters.roundsFinished` and `counters.finishErrors` how that goes |
+| `GET /watcher/healthz` | The watcher: 200 when it follows the chain and saves, 503 when it does not. `finisherEnabled` says whether it finishes rounds, `counters.roundsFinished` and `counters.finishErrors` how that goes. `eventLoopDelayP99Ms` is how late the process runs: if it stays above a few hundred, the CPU is at its limit and payouts get slow |
 
 Do not use `/watcher/healthz` as the host's health check: the host would restart a working faucet. If
 the watcher cannot start, the faucet keeps running, the log shows `hosted_watcher_start_failed` with the
