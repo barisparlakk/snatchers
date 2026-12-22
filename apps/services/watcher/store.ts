@@ -381,7 +381,7 @@ export class SupabaseWatcherStore implements WatcherStore {
           if (err instanceof StoreRangeError) {
             throw err;
           }
-          throw new Error(`${opName} failed: ${formatError(err, this.secrets)}`);
+          break;
         }
         const delayMs = this.retryBaseMs * Math.pow(2, attempt);
         this.logger.warn({

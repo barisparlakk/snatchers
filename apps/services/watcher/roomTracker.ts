@@ -884,23 +884,20 @@ export class RoomTracker {
       );
       this.metrics?.recordChainRead();
 
-      for (const info of sigs) {
+      const pendingSigs = sigs
+        .filter((info) => info.err === null && !tracked.seenErSignatures.has(info.signature))
+        .map((info) => info.signature);
+      const txList = await this.fetchTransactionsBatch("er", pendingSigs, finality);
+      for (let i = 0; i < pendingSigs.length; i++) {
         if (this.stopping) break;
-        if (info.err !== null || tracked.seenErSignatures.has(info.signature)) continue;
-        const tx = await this.connections
-          .withErFallback((conn) =>
-            conn.getTransaction(info.signature, {
-              commitment: finality,
-              maxSupportedTransactionVersion: 0,
-            }),
-          )
-          .catch(() => null);
+        const signature = pendingSigs[i]!;
+        const tx = txList[i];
         if (!tx?.meta || tx.meta.err !== null) {
-          tracked.seenErSignatures.add(info.signature);
+          tracked.seenErSignatures.add(signature);
           continue;
         }
         const logMessages = tx.meta.logMessages ?? [];
-        this.ingestErStealLogs(tracked, info.signature, logMessages);
+        this.ingestErStealLogs(tracked, signature, logMessages);
       }
     } catch (err) {
       this.logger.warn({
@@ -1296,26 +1293,42 @@ export class RoomTracker {
     }
 
     const cashedOutRecords: CashedOutCreatureRecord[] = [];
+    const missingTraitEvents: CreatureCashedOutEvent[] = [];
+    const traitsByAsset = new Map<string, CashedOutCreatureRecord["traits"]>();
+
     for (const ev of cashedOutEvents) {
-      let traits: CashedOutCreatureRecord["traits"] = null;
       const knownRec = tracked.creatureRegistry.get(ev.creatureId);
       if (knownRec) {
-        traits = {
+        traitsByAsset.set(ev.asset.toBase58(), {
           species: knownRec.species,
           rarity: knownRec.rarity,
           mutation: knownRec.mutation,
-        };
+        });
       } else if (!presentIds.has(ev.creatureId)) {
-        traits = await this.recoverCashedOutCreatureTraits(tracked.roomId, ev);
+        missingTraitEvents.push(ev);
+      }
+    }
+
+    if (missingTraitEvents.length > 0) {
+      const recovered = await this.recoverCashedOutCreaturesBatch(
+        tracked.roomId,
+        missingTraitEvents,
+      );
+      for (const [assetKey, traits] of recovered) {
+        traitsByAsset.set(assetKey, traits);
         if (traits) {
           this.metrics?.recordCashOutRecovered();
         }
       }
+    }
+
+    for (const ev of cashedOutEvents) {
+      const assetKey = ev.asset.toBase58();
       cashedOutRecords.push({
         creatureId: ev.creatureId,
         owner: ev.owner.toBase58(),
-        asset: ev.asset.toBase58(),
-        traits,
+        asset: assetKey,
+        traits: traitsByAsset.get(assetKey) ?? null,
       });
     }
 
@@ -1420,13 +1433,19 @@ export class RoomTracker {
         .catch(() => []);
       this.metrics?.recordChainRead();
 
-      for (const info of sigs) {
-        if (this.stopping || info.err !== null || seenL1Sigs.has(info.signature)) continue;
-        seenL1Sigs.add(info.signature);
+      const pendingSigs = sigs
+        .filter((info) => info.err === null && !seenL1Sigs.has(info.signature))
+        .map((info) => {
+          seenL1Sigs.add(info.signature);
+          return info.signature;
+        });
 
+      const isRoomAddr = address.equals(tracked.roomAddress);
+      for (const signature of pendingSigs) {
+        if (this.stopping) break;
         const tx = await this.connections
           .withL1Fallback((conn) =>
-            conn.getTransaction(info.signature, {
+            conn.getTransaction(signature, {
               commitment: finality,
               maxSupportedTransactionVersion: 0,
             }),
@@ -1436,54 +1455,119 @@ export class RoomTracker {
         const logs = tx.meta.logMessages ?? [];
 
         if (isL1CommitOrFinalizeLog(logs, this.programId, this.delegationProgramId)) {
-          tracked.commitSignatures.add(info.signature);
+          tracked.commitSignatures.add(signature);
         }
 
         const cashOuts = parseCreatureCashedOut(logs, this.programId);
         for (let idx = 0; idx < cashOuts.length; idx++) {
           const ev = cashOuts[idx]!;
           if (!ev.room.equals(tracked.roomAddress)) continue;
-          const dedupeKey = `${info.signature}:${idx}`;
+          const dedupeKey = `${signature}:${idx}`;
           if (tracked.seenCashOutKeys.has(dedupeKey)) continue;
           tracked.seenCashOutKeys.add(dedupeKey);
           tracked.cashOutEvents.set(ev.asset.toBase58(), ev);
+        }
+
+        // Signatures are returned newest-first; once we reach lobby setup on the Room PDA,
+        // all older transactions predate delegation and cannot be finalize_room or cash_out.
+        if (
+          isRoomAddr &&
+          logs.some(
+            (line) =>
+              line.includes("Instruction: DelegateRoom") ||
+              line.includes("Instruction: CreateRoom"),
+          )
+        ) {
+          break;
         }
       }
     }
   }
 
-  private async recoverCashedOutCreatureTraits(
+  private async fetchTransactionsBatch(
+    layer: "l1" | "er",
+    signatures: readonly string[],
+    finality: "confirmed" | "finalized",
+  ): Promise<Array<{ meta?: { err: unknown; logMessages?: string[] | null } | null } | null>> {
+    if (signatures.length === 0) return [];
+    const results: Array<{ meta?: { err: unknown; logMessages?: string[] | null } | null } | null> =
+      [];
+    const runWithFallback = <T>(
+      fn: (c: ConnectionManager["l1"]) => Promise<T>,
+    ): Promise<T> =>
+      layer === "l1"
+        ? this.connections.withL1Fallback((c) => fn(c))
+        : this.connections.withErFallback((c) => fn(c));
+
+    for (const sig of signatures) {
+      if (this.stopping) break;
+      const tx = await runWithFallback((c) =>
+        c.getTransaction(sig, {
+          commitment: finality,
+          maxSupportedTransactionVersion: 0,
+        }),
+      ).catch(() => null);
+      results.push(tx);
+    }
+    return results;
+  }
+
+  private async recoverCashedOutCreaturesBatch(
     roomId: bigint,
-    event: CreatureCashedOutEvent,
-  ): Promise<CashedOutCreatureRecord["traits"]> {
+    events: readonly CreatureCashedOutEvent[],
+  ): Promise<Map<string, CashedOutCreatureRecord["traits"]>> {
+    const out = new Map<string, CashedOutCreatureRecord["traits"]>();
+    const assets = events.map((ev) => ev.asset);
     try {
-      const info = await this.connections.withL1Fallback((conn) =>
-        conn.getAccountInfo(event.asset, this.connections.commitment),
+      const infos = await this.connections.withL1Fallback((conn) =>
+        conn.getMultipleAccountsInfo(assets, this.connections.commitment),
       );
       this.metrics?.recordChainRead();
-      if (!info) return null;
-      const attrs = decodeCoreAssetAttributes(info.data);
-      const traits = creatureTraitsFromAttributes(attrs);
-      if (traits) {
-        this.logger.info({
-          event: "cashed_out_creature_recovered",
+      for (let i = 0; i < events.length; i++) {
+        const ev = events[i]!;
+        const info = infos[i];
+        const assetKey = ev.asset.toBase58();
+        if (!info) {
+          out.set(assetKey, null);
+          continue;
+        }
+        try {
+          const attrs = decodeCoreAssetAttributes(info.data);
+          const traits = creatureTraitsFromAttributes(attrs);
+          out.set(assetKey, traits);
+          if (traits) {
+            this.logger.info({
+              event: "cashed_out_creature_recovered",
+              roomId: roomId.toString(10),
+              creatureId: ev.creatureId.toString(10),
+              asset: assetKey,
+              traits,
+            });
+          }
+        } catch (err) {
+          out.set(assetKey, null);
+          this.logger.warn({
+            event: "cashed_out_creature_recovery_failed",
+            roomId: roomId.toString(10),
+            creatureId: ev.creatureId.toString(10),
+            asset: assetKey,
+            error: formatError(err),
+          });
+        }
+      }
+    } catch (err) {
+      for (const ev of events) {
+        out.set(ev.asset.toBase58(), null);
+        this.logger.warn({
+          event: "cashed_out_creature_recovery_failed",
           roomId: roomId.toString(10),
-          creatureId: event.creatureId.toString(10),
-          asset: event.asset.toBase58(),
-          traits,
+          creatureId: ev.creatureId.toString(10),
+          asset: ev.asset.toBase58(),
+          error: formatError(err),
         });
       }
-      return traits;
-    } catch (err) {
-      this.logger.warn({
-        event: "cashed_out_creature_recovery_failed",
-        roomId: roomId.toString(10),
-        creatureId: event.creatureId.toString(10),
-        asset: event.asset.toBase58(),
-        error: formatError(err),
-      });
-      return null;
     }
+    return out;
   }
 
   /**

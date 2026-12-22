@@ -1,0 +1,109 @@
+# Snatchers Room Watcher
+
+Off-chain indexer service (`apps/services/watcher`) that discovers onchain Snatchers rooms on Solana L1, follows delegated rounds on the MagicBlock Ephemeral Rollup (ER), and writes monotonic room and round-result rows into Supabase (`public.rooms` and `public.results`).
+
+## Running
+
+Build and start from the repository root:
+
+```bash
+pnpm install --frozen-lockfile
+pnpm build
+SUPABASE_URL="https://<project>.supabase.co" \
+SUPABASE_SERVICE_ROLE_KEY="<service-role-key>" \
+pnpm --filter services start:watcher
+```
+
+Run the watcher unit test suite (offline, no network or Docker required):
+
+```bash
+pnpm --filter services test
+# or directly:
+cd apps/services && pnpm exec vitest run --config watcher/vitest.config.ts
+```
+
+## Environment variables
+
+| Variable | Required | Default / fallback | Description |
+|---|---|---|---|
+| `SUPABASE_URL` | Yes* | `NEXT_PUBLIC_SUPABASE_URL` | Supabase REST base URL (`http(s)://...`). |
+| `SUPABASE_SERVICE_ROLE_KEY` | Yes | — | Service-role key for writing base tables under RLS. Never logged or included in errors. |
+| `SOLANA_RPC_URL` | No | `NEXT_PUBLIC_SOLANA_RPC_URL` → `https://api.devnet.solana.com` | Solana L1 RPC endpoint. |
+| `SOLANA_WS_URL` | No | `NEXT_PUBLIC_SOLANA_WS_URL` → derived from `SOLANA_RPC_URL` | Solana L1 WebSocket endpoint. |
+| `ER_RPC_URL` | No | `NEXT_PUBLIC_ER_RPC_URL` → `https://devnet-eu.magicblock.app` | MagicBlock ER RPC endpoint. |
+| `ER_WS_URL` | No | `NEXT_PUBLIC_ER_WS_URL` → derived from `ER_RPC_URL` / default | MagicBlock ER WebSocket endpoint. |
+| `SNATCHERS_PROGRAM_ID` | No | `NEXT_PUBLIC_SNATCHERS_PROGRAM_ID` → SDK program ID | Snatchers game program address. |
+| `WATCHER_PORT` | No | `4002` | HTTP port for `/healthz`. |
+| `WATCHER_HOST` | No | `0.0.0.0` | Bind host for `/healthz`. |
+| `WATCHER_DISCOVERY_POLL_MS` | No | `10000` | Slow L1 discovery & reconciliation interval (ms). |
+| `WATCHER_SETTLE_POLL_MS` | No | `3000` | L1 poll interval for rooms awaiting finalization (ms). |
+| `WATCHER_RESYNC_INTERVAL_MS` | No | `30000` | ER `resync()` + log backfill cadence for quiet live rooms (ms). |
+| `WATCHER_MAX_ROOMS_PER_CYCLE` | No | `25` | Maximum rooms reconciled per poll cycle (bounded work). |
+| `WATCHER_STORE_TIMEOUT_MS` | No | `5000` | Per-request Supabase HTTP timeout (ms). |
+| `WATCHER_STORE_MAX_RETRIES` | No | `4` | Transient Supabase write retry count (exponential backoff). |
+| `WATCHER_STORE_RETRY_BASE_MS` | No | `250` | Base retry backoff delay (ms). |
+| `WATCHER_RPC_TIMEOUT_MS` | No | `15000` | RPC timeout setting (ms). |
+| `WATCHER_MAX_LAG_MS` | No | `60000` | Chain-read lag threshold before `/healthz` reports `degraded` (`503`). |
+
+## Health endpoint and shutdown
+
+- `GET /healthz` returns JSON with `ok`, `status` (`ok | degraded | stopping`), `uptimeMs`, `lastChainReadAt`, `lastWriteAt`, `roomsTracked`, `trackedRoomIds`, `settledRoomsCount`, `lagMs`, `connections.{l1,er}`, and operational `counters`. Returns HTTP `200` when healthy and `503` when degraded or stopping.
+- Logs are newline-delimited JSON with automatic scrubbing of `SUPABASE_SERVICE_ROLE_KEY`.
+- On `SIGINT` or `SIGTERM`, the service marks `/healthz` as `stopping`, unsubscribes all L1/ER listeners, drains in-flight DB writes, closes the HTTP server, and exits cleanly.
+
+## Lifecycle and column sources
+
+### `public.rooms`
+
+| Column | Source |
+|---|---|
+| `id` | `Room.id` (u64 validated against PostgreSQL `bigint` max `2^63 - 1`, serialized as decimal string). |
+| `room_pda` | Derived `["room", id_le_bytes]` PDA (base58). |
+| `status` | Monotonic lifecycle mapping: onchain `Lobby` → `lobby`, `Running` → `running`, `Settling` (ER bell rung) → `ended`, `Ended`/`Settled` (L1 `finalize_room` complete) → `settled`. Status never moves backwards and `settled` rows are never overwritten. |
+| `max_players` | `Room.max_players` (`1..6`). |
+| `humans`, `bots` | Count of occupied seats with `PlayerState.is_bot == false` / `true`. |
+| `started_at` | Watcher UTC timestamp when `Running` is first observed (preserved across updates). |
+| `ended_at` | Watcher UTC timestamp when `Settling`/`Ended` or aborted closure is first observed (preserved across updates). |
+| `winner` | Rank-1 `player_pubkey` from `results` once ended/settled; `null` for open rooms or aborted lobbies. |
+| `start_slot`, `end_slot` | `Room.start_slot`, `Room.end_slot` (ER slots, serialized as decimal strings when non-zero). |
+| `commit_signatures` | Deduplicated Solana L1 settlement/commit transaction signatures (`finalize_room` and ER→L1 commit callbacks, capped at 50). |
+
+### `public.results`
+
+Money columns (`net_worth`, `final_cash`, `biggest_steal_value`) and `mvp_creature.bank_value` are **milli-cash** (`1000 = 1 cash`), computed with integer `BigInt` arithmetic from `packages/shared` constants matching `docs/GAME_DESIGN.md` §2, §6, §11 and `programs/snatchers/src/constants.rs`.
+
+| Column | Source |
+|---|---|
+| `room_id` | `Room.id` (`rooms` is always written before `results`). |
+| `player_pubkey` | `PlayerState.authority` / occupied seat pubkey in `Room.players`. |
+| `display_name` | `null` (no onchain name registry exists yet). |
+| `base_idx` | Occupied seat index `0..5` (drives seat colors in web UI). |
+| `is_bot` | `PlayerState.is_bot`. |
+| `rank` | `1..6`, sorted deterministically by `net_worth` desc, `steals` desc, `final_cash` desc, `player_pubkey` asc. |
+| `final_cash` | `PlayerState.cash` (plus bank value of any carried bought creature if all 6 pedestals were full at the bell). |
+| `net_worth` | `final_cash + Σ bank_value(creatures on own pedestals)` after returning carried creatures at the bell. |
+| `steals`, `stolen_from` | Deduplicated `CreatureStolen` events from ER program logs (`onLogs` + signature backfill by `(signature, eventIndex)`). |
+| `biggest_steal_value` | Max bank value (milli-cash) among creatures stolen by this player, resolved from observed snapshots/pedestals. |
+| `tags` | Derived strictly when live ER state transitions prove a tag (`carrying.kind == Stolen` → `null` AND `stunned_until_slot` strictly increased; `raid.rs::tag` is the only instruction that writes `stunned_until_slot`). Never guessed; stays `0` with a warning log when unobserved. |
+| `creatures_cashed_out`, `cashed_out_assets` | Deduplicated `CreatureCashedOut` events parsed from L1 transactions for the room at settlement. |
+| `mvp_creature` | Highest-value creature owned at round end as `{ species, rarity, mutation, bank_value }` with numeric IDs (or `null` if none). |
+
+### Aborted lobbies
+
+When an expired lobby is aborted and closed on L1 (`abort_room` + `finalize_room` closes the `Room` account), the watcher transitions its `public.rooms` row to `status = 'settled'`, `winner = null`, `ended_at = <now>`, with **zero rows in `public.results`**:
+- Open-room queries on the landing page (`status=in.(lobby,running)`) exclude it immediately.
+- Leaderboard views (`leaderboard_all_time`, `leaderboard_daily`) join `public.results`, so zero result rows cause zero leaderboard pollution.
+- Because `settled` is monotonically terminal, a stale `lobby` write from another watcher instance cannot resurrect the closed room.
+
+### Post-settlement `cash_out` handling
+
+Because `cash_out` empties a pedestal on L1 immediately after `finalize_room`, results prefer the last pre-cash-out ER `Settling` state (with carried creatures returned) and cross-check it against L1. If the service was down and only sees L1 after a player has already cashed out, it parses `CreatureCashedOut` from L1 logs, reads the minted Metaplex Core asset's `Attributes` plugin (`Species`, `Rarity`, `Mutation`) to recover exact bank value and MVP candidacy, and logs `net_worth_incomplete` if an asset cannot be read rather than guessing.
+
+## What is not available yet
+
+- **Onchain `Tag` event**: `raid.rs::tag` does not emit an Anchor event. Tags are only recorded when the watcher observes the live ER state transition; rooms settled purely from L1 after downtime record `tags = 0` and log `tags_not_available`.
+- **Player display names**: `display_name` is always written as `null` until a profile/name mapping exists.
+- **Post-settlement cash-out updates after `settled`**: Once a room reaches `settled`, the watcher stops tracking it and never overwrites settled rows. Tracking later `cash_out` transactions after settlement would require an additive post-settlement listener.
+- **Dedicated `aborted` room status**: The current schema constraint allows only `lobby | running | ended | settled`; aborted lobbies use `settled` with `winner = null` and no `results` rows.
+- **Stolen creature value when sold while offline**: `CreatureStolen` carries `creature_id` rather than traits; if a creature is bought, stolen, and sold to the bank while the watcher is down, its steal count is still backfilled from ER logs when available, while `biggest_steal_value` cannot include it and logs `stolen_creature_value_unavailable`.
+- **Bot seat filler / judge guarantees (B-16 part 2)**: Lives separately in `apps/bots`.
