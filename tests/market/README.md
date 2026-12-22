@@ -33,8 +33,12 @@ again after a program change.
 node tests/market/deploy.mjs \
   --so tests/market/.artifacts/snatchers_market.so \
   --program ~/.config/snatchers/snatchers-market-keypair.json \
-  --payer ~/.config/snatchers/test-wallet-devnet.json
+  --payer ~/.config/snatchers/test-wallet-devnet.json \
+  --authority ~/.config/snatchers/market-authority-devnet.json
 ```
+
+The market runs on devnet at `6zYuE4cn78CebrK7JYd3nuXL5oornweJQqzF8sfRD867`. Its upgrade authority is
+`HLSsZNAM5u9CQVonXB4JQy8fi2nnzHYXnFrHw5CMYCJV`, which has its own key.
 
 Read the plan, then run it again with `--send`. The payer becomes the upgrade authority unless
 `--authority <keypair>` names another one, which must then sign every later upgrade.
