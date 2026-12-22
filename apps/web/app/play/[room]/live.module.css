@@ -47,6 +47,18 @@
   color: var(--chalk-muted);
 }
 
+.slowNote {
+  margin: 6px 0 0;
+  color: var(--chalk);
+  animation: settleIn 240ms ease-out;
+}
+
+@keyframes settleIn {
+  from {
+    opacity: 0;
+  }
+}
+
 /* Hazard stripes moving like the unloading line, the only motion while the room opens. */
 .belt {
   display: block;

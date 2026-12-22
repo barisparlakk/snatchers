@@ -19,6 +19,7 @@ import { Arena3DProvider, type Arena3DContextValue } from "./Arena3DContext";
 import { ArenaOverlays } from "./ArenaOverlays";
 import { InviteFriends } from "./InviteFriends";
 import { RoundOver } from "./RoundOver";
+import { SlowNote } from "./SlowNote";
 import "@/game/render3d/labels3d.css";
 import styles from "./play.module.css";
 import live from "./live.module.css";
@@ -42,6 +43,7 @@ type Phase =
       readonly kind: "opening";
       readonly text: string;
       readonly detail?: string;
+      readonly slowNote?: string;
       readonly canWait?: boolean;
     }
   | { readonly kind: "playing" }
@@ -290,6 +292,7 @@ export function LivePlayClient({ roomId, explorer, faucetUrl }: LivePlayClientPr
             <p className={live.gateDetail}>
               {phase.detail ?? "Solana devnet, free to play, no wallet needed."}
             </p>
+            {phase.slowNote ? <SlowNote key={phase.text} text={phase.slowNote} /> : null}
             {phase.canWait ? <InviteFriends url={inviteUrl} isHeld={isHeld} onHold={hold} /> : null}
             <span className={live.belt} aria-hidden="true" />
           </section>

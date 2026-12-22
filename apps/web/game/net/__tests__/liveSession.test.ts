@@ -2,8 +2,15 @@ import { Keypair } from "@solana/web3.js";
 import type { RoomAccount, SnatchersClient } from "sdk";
 import { testSnapshot } from "sdk/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createFxBus } from "../../fx/events";
 import type { LiveRound } from "../liveRound";
-import { LiveSession } from "../liveSession";
+import { LiveSession, type LiveSessionStatus } from "../liveSession";
+
+const { startGuestSession } = vi.hoisted(() => ({ startGuestSession: vi.fn() }));
+vi.mock("../../../lib/onboarding", async (original) => ({
+  ...(await original<object>()),
+  startGuestSession,
+}));
 
 /** A session at the bell, on the page of the creator or of another player. */
 function sessionAtBell(options: { isCreator: boolean }) {
@@ -68,5 +75,35 @@ describe("settling a round", () => {
       throw new Error("RoundNotSettling");
     });
     await expect(session.settle()).resolves.toBeUndefined();
+  });
+});
+
+describe("opening a round", () => {
+  it("has a word of patience for the devnet SOL only", async () => {
+    startGuestSession.mockImplementation(async ({ onProgress }) => {
+      onProgress({ step: "burner", label: "Creating your guest key" });
+      onProgress({ step: "funding", label: "Getting devnet SOL" });
+      onProgress({ step: "session", label: "Opening a game session" });
+      throw new Error("far enough");
+    });
+    const statuses: LiveSessionStatus[] = [];
+    const opened = LiveSession.start({
+      roomParam: "lobby",
+      explorer: { rpcUrl: "http://localhost:1" } as never,
+      faucetUrl: undefined,
+      bus: createFxBus(),
+      signal: new AbortController().signal,
+      onStatus: (status) => statuses.push(status),
+      isHeld: () => false,
+      onRoom: () => undefined,
+      onConnectionState: () => undefined,
+      onBell: () => undefined,
+    });
+    await expect(opened).rejects.toThrow("far enough");
+    expect(statuses.map(({ slowNote }) => slowNote)).toEqual([
+      undefined,
+      expect.stringContaining("up to two minutes"),
+      undefined,
+    ]);
   });
 });
