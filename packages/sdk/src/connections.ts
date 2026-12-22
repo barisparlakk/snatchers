@@ -83,6 +83,23 @@ export function isRetriableRpcError(err: unknown): boolean {
 }
 
 /**
+ * Closes the socket behind `connection` with an error code. web3.js then forgets its subscriptions
+ * and stops by itself once nothing listens. Its own `close()` would keep waiting for the old server.
+ */
+function dropSocket(connection: Connection): void {
+  const client = (
+    connection as unknown as {
+      _rpcWebSocket?: { socket?: { close?: (code: number) => void } };
+    }
+  )._rpcWebSocket;
+  try {
+    client?.socket?.close?.(4000);
+  } catch {
+    // It never opened, or it is closed already.
+  }
+}
+
+/**
  * Manages Solana L1 and MagicBlock Ephemeral Rollup (ER) RPC + WebSocket
  * connections with ordered RPC fallback lists.
  */
@@ -96,6 +113,7 @@ export class ConnectionManager {
   private activeL1Index = 0;
   private activeErIndex = 0;
   private readonly erChangeListeners = new Set<(connection: Connection) => void>();
+  private readonly createErConnection: (endpoint: ErEndpoint) => Connection;
 
   constructor(config: ConnectionManagerConfig = {}) {
     this.commitment = config.commitment ?? "confirmed";
@@ -134,12 +152,9 @@ export class ConnectionManager {
       return factory(rpcUrl, connConfig);
     });
 
-    this.erConnections = this.erEndpoints.map((entry) =>
-      factory(entry.rpcUrl, {
-        commitment: this.commitment,
-        wsEndpoint: entry.wsUrl,
-      }),
-    );
+    this.createErConnection = (entry) =>
+      factory(entry.rpcUrl, { commitment: this.commitment, wsEndpoint: entry.wsUrl });
+    this.erConnections = this.erEndpoints.map(this.createErConnection);
   }
 
   /** Current active Solana L1 connection. */
@@ -177,6 +192,19 @@ export class ConnectionManager {
   /** Rotates the active ER endpoint to the next entry in the ordered fallback list. */
   rotateEr(): Connection {
     this.setActiveEr((this.activeErIndex + 1) % this.erConnections.length);
+    return this.er;
+  }
+
+  /**
+   * Replaces the active ER connection with a new one to the same endpoint, and moves subscriptions
+   * to it. For a WebSocket that died without a close event, for example when a phone switches from
+   * Wi-Fi to mobile data.
+   */
+  reconnectEr(): Connection {
+    const previous = this.er;
+    this.erConnections[this.activeErIndex] = this.createErConnection(this.getActiveErEndpoint());
+    for (const listener of [...this.erChangeListeners]) listener(this.er);
+    dropSocket(previous);
     return this.er;
   }
 

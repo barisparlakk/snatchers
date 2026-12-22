@@ -1,5 +1,5 @@
 import { BN } from "@coral-xyz/anchor";
-import { Keypair, type Connection } from "@solana/web3.js";
+import { Keypair } from "@solana/web3.js";
 import { ARENA_CONTRACT } from "shared";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -52,7 +52,7 @@ describe("beltItemPosition", () => {
 });
 
 describe("RoundFeed and SeatClient", () => {
-  async function openRound(initial: RoomSnapshot) {
+  async function openRound(initial: RoomSnapshot, onConnectionState?: (state: string) => void) {
     let publish: (next: RoomSnapshot) => void = () => undefined;
     const mover = { confirm: vi.fn(), stop: vi.fn(), push: vi.fn() };
     const client = {
@@ -63,9 +63,11 @@ describe("RoundFeed and SeatClient", () => {
       }),
       createMoveSender: vi.fn(() => mover),
       sendAndConfirmEr: vi.fn(async () => "signature"),
-      connections: {} as Connection,
+      connections: { reconnectEr: vi.fn() },
     };
-    const feed = await RoundFeed.open(client as unknown as SnatchersClient, initial.roomAddress);
+    const feed = await RoundFeed.open(client as unknown as SnatchersClient, initial.roomAddress, {
+      onConnectionState,
+    });
     return { feed, client, mover, publish: (next: RoomSnapshot) => publish(next) };
   }
 
@@ -81,6 +83,37 @@ describe("RoundFeed and SeatClient", () => {
     expect(seen).toHaveBeenCalledWith(next, expect.objectContaining({ slot: 1_000 }));
   });
 
+  it("opens a new connection when a running round goes quiet", async () => {
+    vi.useFakeTimers();
+    try {
+      const states: string[] = [];
+      const { feed, client, publish } = await openRound(testSnapshot(), (state) =>
+        states.push(state),
+      );
+      const { reconnectEr } = client.connections;
+      vi.advanceTimersByTime(3_000);
+      publish(testSnapshot({ slot: 1_300 }));
+      vi.advanceTimersByTime(3_000);
+      expect(reconnectEr).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(2_000);
+      expect(reconnectEr).toHaveBeenCalledTimes(1);
+      expect(states).toEqual(["disconnected"]);
+      vi.advanceTimersByTime(6_000);
+      expect(reconnectEr).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(3_000);
+      expect(reconnectEr).toHaveBeenCalledTimes(2);
+
+      // After the bell the room stays quiet, and that is fine.
+      publish(testSnapshot({ slot: 9_000, room: { state: { ended: {} } } }));
+      vi.advanceTimersByTime(60_000);
+      expect(reconnectEr).toHaveBeenCalledTimes(2);
+      await feed.close();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("refuses a room that isn't on the rollup", async () => {
     await expect(openRound({ ...testSnapshot(), room: null })).rejects.toThrow("not on the rollup");
   });
@@ -93,7 +126,10 @@ describe("RoundFeed and SeatClient", () => {
 
     const lockUntilSlot = new BN(4_000);
     publish(
-      testSnapshot({ players: { 0: { x: 321, y: 123, carrying: stolen } }, bases: { 1: { lockUntilSlot } } }),
+      testSnapshot({
+        players: { 0: { x: 321, y: 123, carrying: stolen } },
+        bases: { 1: { lockUntilSlot } },
+      }),
     );
     expect(mover.confirm).toHaveBeenLastCalledWith(321, 123);
     expect(seat.moveContext()).toMatchObject({ carrying: true });

@@ -36,6 +36,27 @@ describe("ConnectionManager", () => {
     expect(deriveWsUrl("http://127.0.0.1:7799")).toBe("ws://127.0.0.1:7799");
   });
 
+  it("replaces a dead ER connection and tells subscribers", () => {
+    const closed: number[] = [];
+    const manager = new ConnectionManager({
+      createConnection: (endpoint) =>
+        ({
+          endpoint,
+          _rpcWebSocket: { socket: { close: (code: number) => closed.push(code) } },
+        }) as unknown as Connection,
+    });
+    const dead = manager.er;
+    const moved = vi.fn();
+    manager.onErChange(moved);
+
+    const fresh = manager.reconnectEr();
+    expect(fresh).not.toBe(dead);
+    expect(manager.er).toBe(fresh);
+    expect(manager.getActiveErEndpoint().rpcUrl).toBe(DEFAULT_ER_RPC_URL);
+    expect(moved).toHaveBeenCalledWith(fresh);
+    expect(closed).toEqual([4000]);
+  });
+
   it("falls back through ordered RPC list on transport errors and promotes the healthy endpoint", async () => {
     const manager = new ConnectionManager({
       l1Endpoints: ["https://l1-primary.test", "https://l1-backup.test"],
