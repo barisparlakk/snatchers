@@ -26,7 +26,7 @@ If any row fails on a fresh browser, we're not at G6.
 | 40–50 | "Stolen! View on Solana" → explorer page with the commit | "…cross your line and ownership flips onchain." |
 | 50–62 | Split-screen: 6 players moving, latency overlay p50/p95 | "Real-time on MagicBlock Ephemeral Rollups. No wallet pop-ups." |
 | 62–75 | Results → cash out → NFT in Phantom → listed on market | "Keep what you snatched. Trade it. It's yours." |
-| 75–85 | Stack slide: ER · VRF · Crank · Session Keys · Magic Actions (· PER if shipped) + URL | "Snatchers. If you carry it home, it's yours." |
+| 75–85 | Stack slide: ER · VRF · Crank · Session Keys + URL | "Snatchers. If you carry it home, it's yours." |
 
 Record from a scripted demo room (fixed bot seed) so the beats happen on cue; keep one
 unscripted take as backup proof.

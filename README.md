@@ -12,7 +12,7 @@ purchase, tag and steal is a transaction on a MagicBlock Ephemeral Rollup.
 
 ## How a round works
 
-1. **Join.** A guest gets a burner wallet, some devnet SOL and a session key. No wallet pop-ups.
+1. **Join.** A guest gets a burner wallet, some devnet SOL and a session key. No wallet pop-ups. Play against bots right away, or keep the room open and send friends the link.
 2. **Buy.** Creatures ride the belt from the center to both ends. VRF rolls each one's species, rarity and mutation.
 3. **Earn.** A creature on a pedestal pays its owner every second until the bell.
 4. **Steal.** Enter a base, grab a creature, get home. The owner can tag the thief on the way: the creature goes back and the thief is stunned.
@@ -24,7 +24,7 @@ purchase, tag and steal is a transaction on a MagicBlock Ephemeral Rollup.
 | Piece | What it does here | Code |
 |---|---|---|
 | Ephemeral Rollup | Holds the room, six players and six bases for the whole round. Movement, purchases, tags and steals run here without fees. | [`delegate.rs`](programs/snatchers/src/instructions/delegate.rs), [`move_player.rs`](programs/snatchers/src/instructions/move_player.rs), [`raid.rs`](programs/snatchers/src/instructions/raid.rs) |
-| Commits to Solana | A completed steal commits the thief's and the victim's base to Solana while the round goes on. The end of the round returns all accounts. | [`deposit.rs`](programs/snatchers/src/instructions/deposit.rs), [`end_round.rs`](programs/snatchers/src/instructions/end_round.rs) |
+| Commits to Solana | A completed steal commits the thief's and the victim's base to Solana while the round goes on, for the first ten steals of each base. The end of the round returns all accounts. | [`deposit.rs`](programs/snatchers/src/instructions/deposit.rs), [`end_round.rs`](programs/snatchers/src/instructions/end_round.rs) |
 | Hydra crank | Ticks once a second: belt, income and the final bell. The room pays for its own crank and closes it when the round ends. | [`crank_tick.rs`](programs/snatchers/src/instructions/crank_tick.rs) |
 | VRF | Rolls every creature on the belt. Without an answer the belt waits. It never falls back to a weaker source. | [`vrf.rs`](programs/snatchers/src/instructions/vrf.rs) |
 | Session keys | Sign every action in a round, so the wallet signs once. | [`session/`](packages/sdk/src/session), [`onboarding/`](apps/web/lib/onboarding) |
@@ -51,7 +51,7 @@ flowchart LR
   crank --> room
   vrf -- creature rolls --> room
   base -- delegate --> room
-  room -- "commit on every steal, return at the bell" --> base
+  room -- "commit the first 10 steals per base, return all at the bell" --> base
   base -- cash_out --> nft
   nft -- list, buy --> market
 ```
@@ -94,6 +94,7 @@ The [devnet log](docs/devnet-logs.md) goes through one full round: 8,522 transac
 | [`docs/TASKS_BARIS.md`](docs/TASKS_BARIS.md) | Barış's task list with IDs, dependencies, acceptance criteria |
 | [`docs/TASKS_SELIM.md`](docs/TASKS_SELIM.md) | Selim's task list with IDs, dependencies, acceptance criteria |
 | [`docs/DEMO_AND_SUBMISSION.md`](docs/DEMO_AND_SUBMISSION.md) | Judge flow, video script, submission checklist |
+| [`docs/HOSTING.md`](docs/HOSTING.md) | How to host the web app and the faucet, and what to set after the first deploy |
 | [`delegation/`](delegation/README.md) | T3 Code lead prompts + one self-contained worker brief per task |
 
 ## Local setup
