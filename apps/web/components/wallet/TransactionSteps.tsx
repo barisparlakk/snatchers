@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { AccountKind } from "../../lib/wallet/account";
 import { explorerTxUrl, type ChainConfig } from "../../lib/wallet/cluster";
 import type { TxOutcome, TxStage } from "../../lib/wallet/send";
-import { FAILURE_MESSAGES, STAGE_MESSAGES } from "./txMessages";
+import { failureMessage, stageMessage } from "./txMessages";
 import styles from "./wallet.module.css";
 
 interface TransactionStepsProps {
+  readonly account: AccountKind;
   readonly confirmLabel: string;
   readonly successTitle: string;
   readonly successDetail: string;
@@ -49,17 +51,26 @@ export function TransactionSteps(props: TransactionStepsProps) {
   };
 
   if (phase.name === "review") {
+    // No wallet asks a guest again, so a second Enter must not confirm by accident.
+    const isGuest = props.account === "guest";
     return (
       <>
         {props.children}
+        {isGuest && (
+          <p className={styles.confirmNote}>
+            Your guest account signs this as soon as you confirm. No wallet opens to ask again.
+          </p>
+        )}
         <div className={styles.dialogActions}>
-          <button type="button" className={styles.primaryButton} onClick={run} autoFocus>
+          <button type="button" className={styles.primaryButton} onClick={run} autoFocus={!isGuest}>
             {props.confirmLabel}
           </button>
           <button
             type="button"
             className={styles.secondaryButton}
             onClick={props.onBack ?? props.close}
+            autoFocus={isGuest}
+            data-initial-focus={isGuest || undefined}
           >
             {props.onBack ? "Change price" : "Not now"}
           </button>
@@ -74,14 +85,14 @@ export function TransactionSteps(props: TransactionStepsProps) {
         {props.children}
         <div ref={result} tabIndex={-1} className={styles.txStatus} role="status">
           <span className={styles.txBar} aria-hidden="true" />
-          {STAGE_MESSAGES[phase.stage]}
+          {stageMessage(phase.stage, props.account)}
         </div>
       </>
     );
   }
 
   const { outcome } = phase;
-  const failure = outcome.ok ? null : FAILURE_MESSAGES[outcome.kind];
+  const failure = outcome.ok ? null : failureMessage(outcome.kind, props.account);
   const link =
     outcome.signature && props.config ? explorerTxUrl(outcome.signature, props.config) : null;
   return (

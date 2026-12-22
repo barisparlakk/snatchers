@@ -1,6 +1,13 @@
+import type { AccountKind } from "../../lib/wallet/account";
 import type { TxFailureKind, TxStage } from "../../lib/wallet/send";
 
-export const STAGE_MESSAGES: Readonly<Record<TxStage, string>> = {
+/** Where creatures and SOL end up, in the words of the account that acts. */
+export const ACCOUNT_NAMES: Readonly<Record<AccountKind, string>> = {
+  guest: "your guest account",
+  wallet: "your wallet",
+};
+
+const STAGE_MESSAGES: Readonly<Record<TxStage, string>> = {
   checking: "Checking with Solana before your wallet opens.",
   approving: "Approve the transaction in your wallet.",
   confirming: "Sent. Waiting for Solana to confirm it.",
@@ -13,7 +20,7 @@ interface FailureMessage {
   readonly canRetry: boolean;
 }
 
-export const FAILURE_MESSAGES: Readonly<Record<TxFailureKind, FailureMessage>> = {
+const FAILURE_MESSAGES: Readonly<Record<TxFailureKind, FailureMessage>> = {
   rejected: {
     title: "You declined it",
     detail: "Nothing was sent.",
@@ -81,3 +88,35 @@ export const FAILURE_MESSAGES: Readonly<Record<TxFailureKind, FailureMessage>> =
     canRetry: false,
   },
 };
+
+/** A guest has no wallet app: nothing opens and nothing can be unlocked. */
+const GUEST_STAGES: Partial<Record<TxStage, string>> = {
+  checking: "Checking with Solana before anything is signed.",
+  approving: "Signing with your guest account.",
+};
+
+const GUEST_FAILURES: Partial<Record<TxFailureKind, FailureMessage>> = {
+  "account-changed": {
+    title: "This guest account is gone",
+    detail: "Nothing was sent. This browser no longer holds its key, so reload the page.",
+    canRetry: false,
+  },
+  wallet: {
+    title: "Your guest account couldn't sign",
+    detail: "Nothing was sent. Reload the page and try again.",
+    canRetry: true,
+  },
+  "insufficient-funds": {
+    ...FAILURE_MESSAGES["insufficient-funds"],
+    detail:
+      "Your guest account can't cover the amount and the network fee. Add devnet SOL and try again.",
+  },
+};
+
+export function stageMessage(stage: TxStage, account: AccountKind): string {
+  return (account === "guest" ? GUEST_STAGES[stage] : undefined) ?? STAGE_MESSAGES[stage];
+}
+
+export function failureMessage(kind: TxFailureKind, account: AccountKind): FailureMessage {
+  return (account === "guest" ? GUEST_FAILURES[kind] : undefined) ?? FAILURE_MESSAGES[kind];
+}

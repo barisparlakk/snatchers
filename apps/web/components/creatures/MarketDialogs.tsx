@@ -6,16 +6,22 @@ import type { TransactionSigner } from "sdk";
 import type { MarketListing } from "../../lib/assets/listings";
 import { formatLamports, parseSolToLamports, SOL_PARSE_MESSAGES } from "../../lib/assets/sol";
 import type { CreatureSource, MarketAction } from "../../lib/assets/source";
+import type { AccountKind } from "../../lib/wallet/account";
 import { shortAddress, type ChainConfig } from "../../lib/wallet/cluster";
 import type { TxOutcome } from "../../lib/wallet/send";
 import { Dialog } from "../wallet/Dialog";
 import { TransactionSteps } from "../wallet/TransactionSteps";
+import { ACCOUNT_NAMES } from "../wallet/txMessages";
 import wallet from "../wallet/wallet.module.css";
 import { Docket } from "./FreightRack";
 import styles from "./creatures.module.css";
 
 /** The signer is kept from the moment of opening, so an account switch can't change who acts. */
-export type OpenDialog = { readonly name: string; readonly signer: TransactionSigner } & (
+export type OpenDialog = {
+  readonly name: string;
+  readonly signer: TransactionSigner;
+  readonly account: AccountKind;
+} & (
   | { readonly kind: "list"; readonly asset: PublicKey }
   | { readonly kind: "buy" | "cancel"; readonly item: MarketListing }
 );
@@ -37,11 +43,13 @@ const TITLES = {
 /** List, buy or cancel. Always acts on the price it shows, never on a refreshed one. */
 export function MarketDialog(props: MarketDialogProps) {
   const { dialog } = props;
+  const holder = ACCOUNT_NAMES[dialog.account];
   const [running, setRunning] = useState(false);
   const [priceLamports, setPriceLamports] = useState<bigint | null>(null);
   const [priceText, setPriceText] = useState("");
 
   const steps = (action: MarketAction, close: () => void) => ({
+    account: dialog.account,
     config: props.config,
     submit: (onStage: Parameters<CreatureSource["submit"]>[2]) =>
       props.source.submit(dialog.signer, action, onStage),
@@ -96,7 +104,7 @@ export function MarketDialog(props: MarketDialogProps) {
               {...steps({ kind: "buy", listing }, close)}
               confirmLabel={`Buy for ${price}`}
               successTitle="Bought"
-              successDetail={`${dialog.name} is in your wallet.`}
+              successDetail={`${dialog.name} is in ${holder}.`}
             >
               <Docket
                 lines={[
@@ -116,8 +124,8 @@ export function MarketDialog(props: MarketDialogProps) {
             successTitle="Listing cancelled"
             successDetail={
               problem
-                ? "The listing is closed and its deposit is back in your wallet."
-                : `${dialog.name} is back in your wallet.`
+                ? `The listing is closed and its deposit is back in ${holder}.`
+                : `${dialog.name} is back in ${holder}.`
             }
           >
             <Docket
@@ -129,7 +137,7 @@ export function MarketDialog(props: MarketDialogProps) {
             <p className={styles.dialogNote}>
               {problem
                 ? "The market no longer holds this creature. Cancelling returns your deposit."
-                : "The creature and your deposit come back to your wallet."}
+                : `The creature and your deposit come back to ${holder}.`}
             </p>
           </TransactionSteps>
         );

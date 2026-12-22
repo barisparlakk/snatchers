@@ -17,6 +17,9 @@ import {
   type SessionStorage,
 } from "sdk";
 import { Keypair, type PublicKey } from "@solana/web3.js";
+import { BURNER_STORAGE_KEY, browserStorage, readBurner } from "./burner";
+
+export { BURNER_STORAGE_KEY };
 
 /** Steps shown in the guest progress UI, in order. */
 export type GuestStep = "burner" | "funding" | "session" | "room" | "done";
@@ -34,8 +37,6 @@ export const GUEST_STEP_LABELS: Record<GuestStep, string> = {
   room: "Opening a room with bots",
   done: "Entering the depot",
 };
-
-export const BURNER_STORAGE_KEY = "snatchers:guest-burner";
 
 /**
  * What the burner pays for each step, fees included. Measured on devnet with program upgrade #6
@@ -114,24 +115,13 @@ export class GuestOnboardingError extends Error {
   }
 }
 
-function browserStorage(): SessionStorage | undefined {
-  try {
-    return (globalThis as { localStorage?: SessionStorage }).localStorage ?? undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 /** Loads the guest burner from storage or creates one. Storage failures fall back to a page-only key. */
 export function loadOrCreateBurner(
   storage: SessionStorage | undefined = browserStorage(),
 ): Keypair {
-  try {
-    const raw = storage?.getItem(BURNER_STORAGE_KEY);
-    if (raw) return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(raw) as number[]));
-  } catch {
-    // Corrupt or unreadable entry: replace it below.
-  }
+  const stored = readBurner(storage);
+  if (stored) return stored;
+  // Nothing stored, or a corrupt entry: replace it.
   const burner = Keypair.generate();
   try {
     storage?.setItem(BURNER_STORAGE_KEY, JSON.stringify(Array.from(burner.secretKey)));

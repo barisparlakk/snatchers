@@ -167,6 +167,11 @@ export function RoundOver({ session }: RoundOverProps) {
           })}
         </ul>
       ) : null}
+      {Object.values(cashOuts).some(({ state }) => state === "done") ? (
+        <Link className={live.link} href="/me">
+          See or sell it in My creatures
+        </Link>
+      ) : null}
 
       <div className={live.actions}>
         <button
