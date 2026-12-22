@@ -10,7 +10,7 @@ import {
   type RoomAccount,
   type SnatchersClient,
 } from "sdk";
-import { playCrew, type CrewMember } from "../runner/index.js";
+import { freeSeats, playCrew, type CrewMember } from "../runner/index.js";
 
 const POLL_MS = 1_000;
 /** Rooms opened shortly before a restart still get their bots. */
@@ -117,14 +117,13 @@ async function takeSeats(
   log: Log,
 ): Promise<CrewMember[]> {
   const taken = state.players.filter(isSeatOccupied);
-  const free = state.players.flatMap((key, seat) => (isSeatOccupied(key) ? [] : [seat]));
   const spare = keys.filter((key) => !taken.some((other) => other.equals(key.publicKey)));
   const crew = state.players.flatMap((authority, seat): CrewMember[] => {
     const keypair = keys.find((key) => key.publicKey.equals(authority));
     return keypair ? [{ seat, keypair }] : [];
   });
   const [room] = findRoomPda(roomId);
-  const joins = free
+  const joins = freeSeats(state.players)
     .slice(0, Math.max(0, state.maxPlayers - taken.length))
     .flatMap((seat, index): CrewMember[] => {
       const keypair = spare[index];

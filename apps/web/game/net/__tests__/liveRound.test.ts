@@ -9,6 +9,15 @@ import { LiveRound } from "../liveRound";
 const home = ARENA_CONTRACT.bases[0]!;
 
 async function openRound(initial: RoomSnapshot) {
+  const start = initial.players.get(0)!.state;
+  /** `position` is the last step that has left for the chain. */
+  const mover = {
+    position: { x: start.x, y: start.y },
+    confirm() {},
+    stop() {},
+    push() {},
+    reset() {},
+  };
   let publish: (next: RoomSnapshot) => void = () => undefined;
   const sent = vi.fn(async () => "signature");
   const getSignaturesForAddress = vi.fn(async () => [{ signature: "l1-commit" }]);
@@ -18,7 +27,7 @@ async function openRound(initial: RoomSnapshot) {
       publish = cb;
       return Object.assign(async () => undefined, { resync: async () => undefined });
     },
-    createMoveSender: () => ({ confirm() {}, stop() {}, push() {}, reset() {} }),
+    createMoveSender: () => mover,
     sendAndConfirmEr: sent,
     connections: {
       reconnectEr: vi.fn(),
@@ -40,6 +49,7 @@ async function openRound(initial: RoomSnapshot) {
   });
   return {
     round,
+    mover,
     sent,
     events,
     onBell,
@@ -146,6 +156,39 @@ describe("LiveRound", () => {
     await round.interact();
     expect(sent).not.toHaveBeenCalled();
     expect(toasts()[0]).toBe("Pebblehog costs 900 cash");
+  });
+
+  describe("a purchase next to the belt", () => {
+    const { startPx } = ARENA_CONTRACT.belt;
+    const besideItem = async () => {
+      const item = testBeltItem(testCreature(8), { position: 300 });
+      const at = { x: startPx.x + 300, y: startPx.y };
+      const opened = await openRound(
+        testSnapshot({ players: { 0: at }, room: { conveyor: [item, null, null, null, null] } }),
+      );
+      // The player ran here faster than the steps could leave.
+      opened.mover.position = { x: at.x - 120, y: at.y };
+      return { ...opened, at };
+    };
+
+    it("waits until the steps to it have left", async () => {
+      const { round, mover, sent, at, events } = await besideItem();
+      void round.interact();
+      await vi.advanceTimersByTimeAsync(200);
+      expect(sent).not.toHaveBeenCalled();
+      mover.position = { x: at.x - 20, y: at.y };
+      await vi.advanceTimersByTimeAsync(40);
+      expect(sent).toHaveBeenCalledTimes(1);
+      expect(events).toContainEqual({ type: "buy" });
+    });
+
+    it("isn't sent when the creature gets away", async () => {
+      const { round, sent, toasts } = await besideItem();
+      void round.interact();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(sent).not.toHaveBeenCalled();
+      expect(toasts()[0]).toBe("Too far away");
+    });
   });
 
   it("ends the round itself when the crank never rings the bell", async () => {

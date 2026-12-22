@@ -94,6 +94,12 @@ export interface MeView {
   readonly depositCrossingCreatureId?: number | null;
 }
 
+/** Where the program will see the bot when its next action counts, and how long after `slot`. */
+export interface ActionReach {
+  readonly from: PointPx;
+  readonly delaySec: number;
+}
+
 export interface PlayerView {
   readonly seat: number;
   readonly position: PointPx;
@@ -125,6 +131,8 @@ export interface WorldView {
   readonly msPerSlot: number;
   readonly roundEndSlot: number;
   readonly roundStartSlot?: number;
+  /** Set by a runner that walks ahead of the chain. Without it the brain measures its own delay. */
+  readonly reach?: ActionReach;
   readonly me: MeView;
   readonly players: readonly PlayerView[];
   readonly bases: readonly BaseView[];
@@ -183,6 +191,8 @@ export interface ScriptedGuarantees {
   readonly raidHumanBeforeMs?: number;
   /** Always chase and tag a human player who stole from this bot. */
   readonly chaseHumanThief?: boolean;
+  /** A human thief runs this long before the chase and the tags begin. Default 0. */
+  readonly humanHeadStartMs?: number;
   /** Strongly contest Legendary spawns on the conveyor belt. */
   readonly contestLegendary?: boolean;
 }
@@ -218,6 +228,8 @@ export interface BrainOptions {
   readonly guarantees?: ScriptedGuarantees;
   /** Optional override for the brain's assumed interaction range (defaults to `TAG_RANGE_PX = 40`). */
   readonly interactRangePx?: number;
+  /** How long the bot leaves the belt alone after it stored a purchase. Default: not at all. */
+  readonly shopPauseMs?: number;
 }
 
 export interface BotBrain {

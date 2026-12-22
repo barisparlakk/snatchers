@@ -50,13 +50,26 @@ export async function joinCrew(options: {
   if (failed) throw failed.reason;
 }
 
-/** The first bot goes for the human early, and two of them fight over legendaries. */
-function guaranteesFor(position: number): ScriptedGuarantees {
+/** A bot with a good aim leaves a new player no chance to get away with a first raid. */
+const HUMAN_HEAD_START_MS = 4_000;
+
+/** Role 0 goes for the human early, and two bots fight over legendaries. */
+function guaranteesFor(role: number): ScriptedGuarantees {
   return {
-    raidHumanBeforeMs: position === 0 ? 75_000 : undefined,
+    raidHumanBeforeMs: role === 0 ? 75_000 : undefined,
     chaseHumanThief: true,
-    contestLegendary: position < 2,
+    humanHeadStartMs: HUMAN_HEAD_START_MS,
+    contestLegendary: role < 2,
   };
+}
+
+/**
+ * Deals the roles by seat and moves them on by one with every room, so the hard bot isn't always
+ * the same neighbour. The same crew gets the same roles again after a reload.
+ */
+export function crewRoles(roomId: number, seats: readonly number[]): Map<number, number> {
+  const sorted = [...seats].sort((a, b) => a - b);
+  return new Map(sorted.map((seat, index) => [seat, (index + roomId) % sorted.length]));
 }
 
 /** Plays every crew seat of a running round. Stops at the bell, or when the result is called. */
@@ -67,19 +80,20 @@ export function playCrew(
 ): () => void {
   const roomId = Number(feed.snapshot.roomId ?? 0n);
   const botSeats = new Set(crew.map(({ seat }) => seat));
-  const bots = crew.map(
-    ({ seat, keypair }, position) =>
-      new BotPlayer({
-        ...options,
-        feed,
-        seat,
-        signer: createKeypairSigner(keypair),
-        difficulty: BOT_DIFFICULTIES[(position + 1) % BOT_DIFFICULTIES.length]!,
-        seed: roomId * 6 + seat,
-        guarantees: guaranteesFor(position),
-        botSeats,
-      }),
-  );
+  const roles = crewRoles(roomId, [...botSeats]);
+  const bots = crew.map(({ seat, keypair }) => {
+    const role = roles.get(seat)!;
+    return new BotPlayer({
+      ...options,
+      feed,
+      seat,
+      signer: createKeypairSigner(keypair),
+      difficulty: BOT_DIFFICULTIES[(role + 1) % BOT_DIFFICULTIES.length]!,
+      seed: roomId * 6 + seat,
+      guarantees: guaranteesFor(role),
+      botSeats,
+    });
+  });
   let stopped = false;
   const stop = () => {
     if (stopped) return;

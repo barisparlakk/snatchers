@@ -84,6 +84,13 @@ describe("RemoteTrack", () => {
     expect(track.pose(5_000)).toMatchObject({ x: 120, y: 100 });
   });
 
+  it("expects a rival to keep going", () => {
+    const track = new RemoteTrack();
+    expect(track.ahead(200)).toBeNull();
+    for (let step = 0; step < 4; step++) track.push(1_000 + step * 100, 100 + step * 15, 80);
+    expect(track.ahead(200)).toEqual({ x: 175, y: 80 });
+  });
+
   it("starts walking late after a pause instead of sliding across it", () => {
     const track = new RemoteTrack();
     track.push(1_000, 100, 100);

@@ -45,6 +45,7 @@ export {
 export {
   actionTargetKey,
   createRng,
+  type ActionReach,
   type BaseView,
   type BeltItemView,
   type BotBrain,
