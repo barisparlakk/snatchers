@@ -2,6 +2,8 @@
 
 > **If you carry it home, it's yours. Onchain.**
 
+**[Play it now](https://playsnatchers.vercel.app)** on Solana devnet. Press "Play as guest": no wallet, no sign-up, works on a phone.
+
 A real-time multiplayer raiding game on Solana. Up to six players share one arena for five minutes.
 Buy creatures off a conveyor and park them on your pedestals, where they earn cash every second.
 Then run into a rival's base, grab one of theirs and carry it home. When you cross your own door
@@ -17,7 +19,7 @@ purchase, tag and steal is a transaction on a MagicBlock Ephemeral Rollup.
 3. **Earn.** A creature on a pedestal pays its owner every second until the bell.
 4. **Steal.** Enter a base, grab a creature, get home. The owner can tag the thief on the way: the creature goes back and the thief is stunned.
 5. **Defend.** Lock your door, or insure a pedestal.
-6. **Keep.** After the bell, turn your creatures into Metaplex Core NFTs and trade them on the market page.
+6. **Keep.** After the bell, turn your creatures into Metaplex Core NFTs. A market program and page for trading them are built, but the program isn't deployed yet.
 
 ## How each MagicBlock piece is used
 
@@ -43,7 +45,7 @@ flowchart LR
   subgraph l1 [Solana devnet]
     base[Room and bases]
     nft[Metaplex Core NFTs]
-    market[snatchers-market]
+    market[snatchers-market<br/>not deployed yet]
   end
   web -- "moves at 10 Hz, buy, grab, tag" --> room
   bots -- same instructions --> room
@@ -53,7 +55,7 @@ flowchart LR
   base -- delegate --> room
   room -- "commit the first 10 steals per base, return all at the bell" --> base
   base -- cash_out --> nft
-  nft -- list, buy --> market
+  nft -. list, buy .-> market
 ```
 
 ## Live on devnet
