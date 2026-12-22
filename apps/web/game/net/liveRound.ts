@@ -34,7 +34,7 @@ import type { MoveVector } from "../input/types";
 import type { BaseRenderState, CreatureRenderState, PlayerRenderState } from "../render/types";
 import { hudModel, seatName } from "./hudModel";
 import { RemoteTrack } from "./remoteTrack";
-import { bankValue, roundEvents, speciesName } from "./roundEvents";
+import { bankValue, creatureName, roundEvents } from "./roundEvents";
 import { freePedestal, insuranceTarget, interactTarget, tagTarget } from "./targets";
 
 /** Local and confirmed position may differ this much for this long before the client gives in. */
@@ -219,14 +219,14 @@ export class LiveRound {
         const item = this.snapshot.room!.conveyor[target.beltSlot]!;
         const cash = Number(seat.state.cash.toString());
         if (cash < item.creature.price * 1000) {
-          this.refuse(`${speciesName(item.creature)} costs ${item.creature.price} cash`);
+          this.refuse(`${creatureName(item.creature)} costs ${item.creature.price} cash`);
           return;
         }
         await this.act(
           () => seat.buy(target.beltSlot, target.creatureId),
           () => {
             this.options.bus.emit({ type: "buy" });
-            this.toast("info", `Bought ${speciesName(item.creature)}. Carry it home`);
+            this.toast("info", `Bought ${creatureName(item.creature)}. Carry it home`);
           },
         );
         return;
@@ -240,7 +240,7 @@ export class LiveRound {
           () => seat.grab(target.seat, target.pedestalIdx),
           () => {
             this.options.bus.emit({ type: "grab" });
-            this.toast("steal", `You grabbed ${speciesName(creature)}. Get it over your line!`);
+            this.toast("steal", `You grabbed ${creatureName(creature)}. Get it over your line!`);
           },
         );
         return;
@@ -252,7 +252,7 @@ export class LiveRound {
           () => {
             this.options.bus.emit({ type: "sell" });
             if (creature) {
-              this.toast("info", `Sold ${speciesName(creature)} for ${bankValue(creature)} cash`);
+              this.toast("info", `Sold ${creatureName(creature)} for ${bankValue(creature)} cash`);
             }
           },
         );
@@ -311,7 +311,7 @@ export class LiveRound {
     await this.act(
       () => seat.buyInsurance(pedestal),
       () => {
-        if (creature) this.toast("info", `${speciesName(creature)} is insured`);
+        if (creature) this.toast("info", `${creatureName(creature)} is insured`);
       },
     );
   }
@@ -335,7 +335,7 @@ export class LiveRound {
         () => {
           this.steals += 1;
           const when = committed ? "Writing it to Solana…" : "Solana gets it at the bell";
-          this.toast("steal", `${speciesName(creature)} is yours. ${when}`);
+          this.toast("steal", `${creatureName(creature)} is yours. ${when}`);
           if (before) void this.celebrate(base.address, before, bankValue(creature));
           else this.options.bus.emit({ type: "stealSuccess", value: bankValue(creature) });
         },
@@ -459,7 +459,7 @@ export class LiveRound {
       for (const { seatIndex, state } of next.players.values()) {
         if (seatIndex === this.localSeat) continue;
         if (state.carrying?.creature.id.toString() !== id) continue;
-        this.toast("stolen", `${seatName(seatIndex)} grabbed your ${speciesName(creature)}`);
+        this.toast("stolen", `${seatName(seatIndex)} grabbed your ${creatureName(creature)}`);
       }
     }
     for (const [seat, { state }] of next.bases) {
@@ -469,7 +469,7 @@ export class LiveRound {
         if (!creature || had[index] || !creature.stealCount) continue;
         const carried: Carried | null | undefined = previous.players.get(seat)?.state.carrying;
         if (carried?.fromBase !== this.localSeat) continue;
-        this.toast("stolen", `${seatName(seat)} got away with your ${speciesName(creature)}`);
+        this.toast("stolen", `${seatName(seat)} got away with your ${creatureName(creature)}`);
       }
     }
   }
