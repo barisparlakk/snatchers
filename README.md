@@ -83,8 +83,8 @@ The [devnet log](docs/devnet-logs.md) goes through one full round: 8,522 transac
 
 | Person | Owns |
 |---|---|
-| **Barış Parlak** | Game client (Three.js 3D arena), real-time netcode, bots (A* + behaviour state machine), economy simulation, art pipeline, Supabase backend, infra, demo video; Anchor: bot seats + `snatchers-market` program; landing, results, my-creatures and market pages |
-| **Mehmet Selim Suna** | Game Anchor program, all MagicBlock integration (ER, VRF, crank, session keys), TypeScript SDK, wallet/burner onboarding, error handling, devnet deployment, security review |
+| **Barış Parlak** | Game client (Three.js 3D arena), bots (A* + behaviour state machine), economy simulation, art pipeline, Supabase backend, infra, demo video; Anchor: bot seats + `snatchers-market` program; landing, results, my-creatures and market pages |
+| **Mehmet Selim Suna** | Game Anchor program, all MagicBlock integration (ER, VRF, crank, session keys), TypeScript SDK, real-time netcode, wallet/burner onboarding, error handling, devnet deployment, security review |
 
 ## Docs
 
