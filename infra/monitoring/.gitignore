@@ -1,0 +1,2 @@
+# Holds the project URL and key of one deployment. Copy config.example.js to create it.
+config.js
