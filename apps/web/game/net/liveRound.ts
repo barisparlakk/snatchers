@@ -1,3 +1,4 @@
+import { ACTION_DELAY_MS } from "bots";
 import { ComputeBudgetProgram, type PublicKey } from "@solana/web3.js";
 import {
   MAX_SPONSORED_COMMITS,
@@ -22,6 +23,7 @@ import {
   DOOR_LOCK_DURATION_MS,
   LOCK_COUNTDOWN_THRESHOLD_MS,
   LocalMovementController,
+  MAX_STEP_PX,
   isInsideBase,
   type MutationId,
   type PointPx,
@@ -35,7 +37,7 @@ import type { BaseRenderState, CreatureRenderState, PlayerRenderState } from "..
 import { hudModel, seatName } from "./hudModel";
 import { RemoteTrack } from "./remoteTrack";
 import { bankValue, creatureName, roundEvents } from "./roundEvents";
-import { freePedestal, insuranceTarget, interactTarget, tagTarget } from "./targets";
+import { REACH_PX, freePedestal, insuranceTarget, interactTarget, tagTarget } from "./targets";
 
 /** Local and confirmed position may differ this much for this long before the client gives in. */
 const MAX_DRIFT_PX = 160;
@@ -44,6 +46,10 @@ const TOAST_MS = 5_000;
 const MAX_TOASTS = 3;
 /** A second press of E right after a purchase must not throw the creature away. */
 const DROP_GUARD_MS = 1_200;
+/** How long a buy, grab or tag waits for the steps to it. They can be this late. */
+const REACH_TIMEOUT_MS = 800;
+/** Zero to one more step lands between the last one that was sent and the action. */
+const LANDING_LEAD_PX = MAX_STEP_PX / 2;
 /** Pause between automatic attempts to store a creature at home. */
 const STORE_RETRY_MS = 1_000;
 const L1_COMMIT_TIMEOUT_MS = 15_000;
@@ -228,6 +234,7 @@ export class LiveRound {
             this.options.bus.emit({ type: "buy" });
             this.toast("info", `Bought ${creatureName(item.creature)}. Carry it home`);
           },
+          (slot) => beltItemPosition(item, slot, this.snapshot.room!.msPerSlot),
         );
         return;
       }
@@ -242,6 +249,7 @@ export class LiveRound {
             this.options.bus.emit({ type: "grab" });
             this.toast("steal", `You grabbed ${creatureName(creature)}. Get it over your line!`);
           },
+          () => ARENA_CONTRACT.bases[target.seat]!.pedestals[target.pedestalIdx]!.px,
         );
         return;
       }
@@ -284,6 +292,7 @@ export class LiveRound {
       () => {
         this.toast("info", `You tagged ${seatName(thief)}. It's back home`);
       },
+      () => this.tracks.get(thief)?.ahead(ACTION_DELAY_MS) ?? null,
     );
   }
 
@@ -375,11 +384,21 @@ export class LiveRound {
     }
   }
 
-  private async act(send: () => Promise<string>, onDone: () => void): Promise<void> {
+  /** `target` says where the thing to reach will be at a slot. Without it the player just stops. */
+  private async act(
+    send: () => Promise<string>,
+    onDone: () => void,
+    target?: (slot: number) => PointPx | null,
+  ): Promise<void> {
     if (this.busy || this.closed) return;
     this.busy = true;
     try {
-      await this.settleSteps();
+      if (!target) {
+        await this.settleSteps();
+      } else if (!(await this.reach(target))) {
+        this.refuse(REJECTION_TEXT.NotInRange!);
+        return;
+      }
       await send();
       if (!this.closed) onDone();
     } catch (error) {
@@ -401,6 +420,29 @@ export class LiveRound {
       if (!at || !state || Math.hypot(at.x - state.x, at.y - state.y) <= 3) return;
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
+  }
+
+  /**
+   * The chain sees the player some steps back and the target a moment later, so running past a
+   * creature needs the right moment: when the steps that were sent have reached it. False when that
+   * moment never came.
+   */
+  private async reach(target: (slot: number) => PointPx | null): Promise<boolean> {
+    const { seat, feed } = this;
+    const deadline = Date.now() + REACH_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+      const at = this.position;
+      const goal = target(feed.clock.now() + ACTION_DELAY_MS / feed.clock.msPerSlot);
+      if (!at || !seat || !goal) return false;
+      const sent = seat.mover.position;
+      const leftPx = Math.hypot(at.x - sent.x, at.y - sent.y);
+      const share = Math.min(1, LANDING_LEAD_PX / Math.max(1, leftPx));
+      const x = sent.x + (at.x - sent.x) * share;
+      const y = sent.y + (at.y - sent.y) * share;
+      if (Math.hypot(x - goal.x, y - goal.y) <= REACH_PX) return true;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    return false;
   }
 
   private refuse(reason: string): void {
