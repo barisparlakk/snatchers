@@ -311,7 +311,7 @@
         if (row === known.at(-1) && fits) {
           const text = svg("text", {
             class: "value",
-            x: Math.min(x + barWidth / 2, width - 18),
+            x: Math.min(x + barWidth / 2, width - format(sum).length * 4),
             y: y(sum) - 6,
             "text-anchor": "middle",
           });
