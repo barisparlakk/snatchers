@@ -62,9 +62,9 @@ interface ValidateMoveCase {
 
 // Reference arena coordinates from packages/shared/map/arena.json:
 // - Plaza center: (960, 640)
-// - Base 0 (top-left): outer x=256..512 y=96..288, interior x=288..480 y=128..256, door x=352..416 y=256..288, line y=272
+// - Base 0 (top-left): outer x=160..416 y=96..288, interior x=192..384 y=128..256, door x=256..320 y=256..288, line y=272
 // - Base 1 (top-mid):  outer x=832..1088 y=96..288, interior x=864..1056 y=128..256, door x=928..992 y=256..288, line y=272
-// - Base 3 (bot-left): outer x=256..512 y=992..1184, interior x=288..480 y=1024..1152, door x=352..416 y=992..1024, line y=1008
+// - Base 3 (bot-left): outer x=160..416 y=992..1184, interior x=192..384 y=1024..1152, door x=256..320 y=992..1024, line y=1008
 
 const VALIDATE_MOVE_CASES: readonly ValidateMoveCase[] = [
   // --- Stunned ---
@@ -213,39 +213,39 @@ const VALIDATE_MOVE_CASES: readonly ValidateMoveCase[] = [
     expected: { ok: false, reason: "InWall" },
   },
   {
-    name: "allows stepping flush outside base 0 west wall (x = 255)",
-    from: { x: 240, y: 192 },
-    to: { x: 255, y: 192 },
+    name: "allows stepping flush outside base 0 west wall (x = 159)",
+    from: { x: 144, y: 192 },
+    to: { x: 159, y: 192 },
     expected: { ok: true },
   },
   {
-    name: "rejects stepping 1 px into base 0 west wall (x = 256)",
-    from: { x: 255, y: 192 },
-    to: { x: 256, y: 192 },
+    name: "rejects stepping 1 px into base 0 west wall (x = 160)",
+    from: { x: 159, y: 192 },
+    to: { x: 160, y: 192 },
     expected: { ok: false, reason: "InWall" },
   },
   {
-    name: "allows stepping to base 0 door left edge tile (x = 352, y = 287)",
-    from: { x: 352, y: 288 },
-    to: { x: 352, y: 287 },
+    name: "allows stepping to base 0 door left edge tile (x = 256, y = 287)",
+    from: { x: 256, y: 288 },
+    to: { x: 256, y: 287 },
     expected: { ok: true },
   },
   {
-    name: "rejects stepping into base 0 door jamb left wall (x = 351, y = 287)",
-    from: { x: 351, y: 288 },
-    to: { x: 351, y: 287 },
+    name: "rejects stepping into base 0 door jamb left wall (x = 255, y = 287)",
+    from: { x: 255, y: 288 },
+    to: { x: 255, y: 287 },
     expected: { ok: false, reason: "InWall" },
   },
   {
-    name: "allows stepping to base 0 door right edge tile (x = 415, y = 287)",
-    from: { x: 415, y: 288 },
-    to: { x: 415, y: 287 },
+    name: "allows stepping to base 0 door right edge tile (x = 319, y = 287)",
+    from: { x: 319, y: 288 },
+    to: { x: 319, y: 287 },
     expected: { ok: true },
   },
   {
-    name: "rejects stepping into base 0 door jamb right wall (x = 416, y = 287)",
-    from: { x: 416, y: 288 },
-    to: { x: 416, y: 287 },
+    name: "rejects stepping into base 0 door jamb right wall (x = 320, y = 287)",
+    from: { x: 320, y: 288 },
+    to: { x: 320, y: 287 },
     expected: { ok: false, reason: "InWall" },
   },
   {
@@ -406,8 +406,8 @@ const VALIDATE_MOVE_CASES: readonly ValidateMoveCase[] = [
   // --- Bottom Base 3 (door.line.y1 = 1008, inwardNormal.y = +1) ---
   {
     name: "allows entering unlocked rival bottom base across door line",
-    from: { x: 384, y: 1007 },
-    to: { x: 384, y: 1008 },
+    from: { x: 288, y: 1007 },
+    to: { x: 288, y: 1008 },
     ctx: {
       playerBaseIndex: 0,
       bases: [{ baseIndex: 3, active: true, locked: false }],
@@ -416,8 +416,8 @@ const VALIDATE_MOVE_CASES: readonly ValidateMoveCase[] = [
   },
   {
     name: "allows stepping flush outside locked rival bottom base door line (y = 1007)",
-    from: { x: 384, y: 995 },
-    to: { x: 384, y: 1007 },
+    from: { x: 288, y: 995 },
+    to: { x: 288, y: 1007 },
     ctx: {
       playerBaseIndex: 0,
       bases: [{ baseIndex: 3, active: true, locked: true }],
@@ -426,8 +426,8 @@ const VALIDATE_MOVE_CASES: readonly ValidateMoveCase[] = [
   },
   {
     name: "rejects crossing locked rival bottom base door line inward (y: 1007 -> 1008)",
-    from: { x: 384, y: 1007 },
-    to: { x: 384, y: 1008 },
+    from: { x: 288, y: 1007 },
+    to: { x: 288, y: 1008 },
     ctx: {
       playerBaseIndex: 0,
       bases: [{ baseIndex: 3, active: true, locked: true }],
@@ -436,8 +436,8 @@ const VALIDATE_MOVE_CASES: readonly ValidateMoveCase[] = [
   },
   {
     name: "rejects jumping straight into locked rival bottom base interior (y: 1000 -> 1025)",
-    from: { x: 384, y: 1000 },
-    to: { x: 384, y: 1025 },
+    from: { x: 288, y: 1000 },
+    to: { x: 288, y: 1025 },
     ctx: {
       playerBaseIndex: 0,
       bases: [{ baseIndex: 3, active: true, locked: true }],
@@ -446,8 +446,8 @@ const VALIDATE_MOVE_CASES: readonly ValidateMoveCase[] = [
   },
   {
     name: "allows entering OWN locked bottom base",
-    from: { x: 384, y: 1007 },
-    to: { x: 384, y: 1008 },
+    from: { x: 288, y: 1007 },
+    to: { x: 288, y: 1008 },
     ctx: {
       playerBaseIndex: 3,
       bases: [{ baseIndex: 3, active: true, locked: true }],
@@ -456,8 +456,8 @@ const VALIDATE_MOVE_CASES: readonly ValidateMoveCase[] = [
   },
   {
     name: "allows intruder already inside locked bottom base to exit outward",
-    from: { x: 384, y: 1008 },
-    to: { x: 384, y: 1007 },
+    from: { x: 288, y: 1008 },
+    to: { x: 288, y: 1007 },
     ctx: {
       playerBaseIndex: 0,
       bases: [{ baseIndex: 3, active: true, locked: true }],
@@ -642,8 +642,8 @@ describe("LocalMovementController speed, diagonal normalization, and wall/door s
   });
 
   it("snaps flush to a wall and slides smoothly along it instead of sticking", () => {
-    // Base 0 west wall starts at x = 256 (tiles x=8, y=3..8 -> px y=96..287)
-    const ctrl = new LocalMovementController(253, 180);
+    // Base 0 west wall starts at x = 160 (tiles x=5, y=3..8 -> px y=96..287)
+    const ctrl = new LocalMovementController(157, 180);
 
     for (let i = 0; i < 30; i += 1) {
       const prev = ctrl.getPosition();
@@ -655,8 +655,8 @@ describe("LocalMovementController speed, diagonal normalization, and wall/door s
     }
 
     const finalPos = ctrl.getPosition();
-    // Should reach flush against x = 255 and slide noticeably downward in Y
-    expect(finalPos.x).toBe(255);
+    // Should reach flush against x = 159 and slide noticeably downward in Y
+    expect(finalPos.x).toBe(159);
     expect(finalPos.y).toBeGreaterThan(240);
   });
 
@@ -694,7 +694,7 @@ describe("LocalMovementController speed, diagonal normalization, and wall/door s
 
   it("slides along the valid axis at a door corner instead of cutting the wall or sticking", () => {
     const door = ARENA_CONTRACT.bases[0]!.door.pxRect;
-    // Outer-left corner: (351, 288) -> 1 px diagonal candidate (352, 287) is rejected by crossesWall
+    // Outer-left corner: (255, 288) -> 1 px diagonal candidate (256, 287) is rejected by crossesWall
     const startOuter = createLocalMovementState(door.x - 1, door.y + door.h);
     const singleStep = stepLocalMovement(startOuter, { x: 1, y: -1 }, 6);
     expect(singleStep.blockedReason).toBe("InWall");
@@ -721,7 +721,7 @@ describe("LocalMovementController speed, diagonal normalization, and wall/door s
     expect(enterCtrl.getPosition().x).toBeGreaterThanOrEqual(door.x);
     expect(enterCtrl.getPosition().y).toBeLessThan(door.y);
 
-    // Exiting Base 0 diagonally from inner doorway pixel (352, 287) falls back to y-only first
+    // Exiting Base 0 diagonally from inner doorway pixel (256, 287) falls back to y-only first
     const startInner = createLocalMovementState(door.x, door.y + door.h - 1);
     const exitSingle = stepLocalMovement(startInner, { x: -1, y: 1 }, 6);
     expect(exitSingle.blockedReason).toBe("InWall");
@@ -765,19 +765,19 @@ describe("crossesWall and program-order parity", () => {
   });
 
   it("allows diagonals crossing a corner between two free tiles", () => {
-    // Between Base 0 door tiles (11,8) & (12,8) and plaza tiles (11,9) & (12,9)
-    expect(validateMove({ x: 383, y: 287 }, { x: 384, y: 288 })).toEqual({ ok: true });
+    // Between Base 0 door tiles (8,8) & (9,8) and plaza tiles (8,9) & (9,9)
+    expect(validateMove({ x: 287, y: 287 }, { x: 288, y: 288 })).toEqual({ ok: true });
     // Open plaza tile boundary corner
     expect(validateMove({ x: 959, y: 639 }, { x: 960, y: 640 })).toEqual({ ok: true });
   });
 
   it("allows straight moves along wall edges", () => {
     // Horizontal along Base 0 south wall (y = 288 just below wall row ty = 8)
-    expect(validateMove({ x: 330, y: 288 }, { x: 355, y: 288 })).toEqual({ ok: true });
-    // Vertical along Base 0 left door jamb (x = 352 directly east of wall (10,8))
-    expect(validateMove({ x: 352, y: 288 }, { x: 352, y: 260 })).toEqual({ ok: true });
-    // Vertical along Base 0 right door jamb (x = 415 directly west of wall (13,8))
-    expect(validateMove({ x: 415, y: 288 }, { x: 415, y: 260 })).toEqual({ ok: true });
+    expect(validateMove({ x: 234, y: 288 }, { x: 259, y: 288 })).toEqual({ ok: true });
+    // Vertical along Base 0 left door jamb (x = 256 directly east of wall (7,8))
+    expect(validateMove({ x: 256, y: 288 }, { x: 256, y: 260 })).toEqual({ ok: true });
+    // Vertical along Base 0 right door jamb (x = 319 directly west of wall (10,8))
+    expect(validateMove({ x: 319, y: 288 }, { x: 319, y: 260 })).toEqual({ ok: true });
   });
 
   it("enforces program check order: stunned -> dest wall -> max step -> crosses wall -> base lock -> rolling window", () => {
@@ -795,16 +795,16 @@ describe("crossesWall and program-order parity", () => {
     // Max step takes precedence over crossesWall (and base lock)
     expect(
       validateMove(
-        { x: 351, y: 288 },
-        { x: 352, y: 255 }, // distSq = 1 + 33^2 = 1090 > 1024, dest in interior (free)
+        { x: 255, y: 288 },
+        { x: 256, y: 255 }, // distSq = 1 + 33^2 = 1090 > 1024, dest in interior (free)
       ),
     ).toEqual({ ok: false, reason: "TooFast" });
 
     // crossesWall takes precedence over DoorLocked
     expect(
       validateMove(
-        { x: 351, y: 288 },
-        { x: 352, y: 272 }, // crosses jamb (10,8) and crosses Base 0 door line y=272
+        { x: 255, y: 288 },
+        { x: 256, y: 272 }, // crosses jamb (7,8) and crosses Base 0 door line y=272
         {
           playerBaseIndex: 1,
           bases: [{ baseIndex: 0, active: true, locked: true }],
@@ -829,92 +829,92 @@ describe("crossesWall and program-order parity", () => {
   });
 
   it("matches Rust midpoint branch when distSq > tileSize^2", () => {
-    // (351, 255) -> (351, 289): distSq = 34^2 = 1156 > 1024, midpoint = (351, 272) in wall (10,8)
-    expect(crossesWall({ x: 351, y: 255 }, { x: 351, y: 289 }, 34 * 34)).toBe(true);
-    // (352, 255) -> (352, 289): distSq = 34^2 = 1156 > 1024, midpoint = (352, 272) in door (11,8)
-    expect(crossesWall({ x: 352, y: 255 }, { x: 352, y: 289 }, 34 * 34)).toBe(false);
-    // Odd sum rounds down like Rust u16::midpoint: floor((351 + 352) / 2) = 351 (wall)
-    expect(crossesWall({ x: 351, y: 255 }, { x: 352, y: 289 }, 1 + 34 * 34)).toBe(true);
-    // floor((352 + 353) / 2) = 352 (door)
-    expect(crossesWall({ x: 352, y: 255 }, { x: 353, y: 289 }, 1 + 34 * 34)).toBe(false);
+    // (255, 255) -> (255, 289): distSq = 34^2 = 1156 > 1024, midpoint = (255, 272) in wall (7,8)
+    expect(crossesWall({ x: 255, y: 255 }, { x: 255, y: 289 }, 34 * 34)).toBe(true);
+    // (256, 255) -> (256, 289): distSq = 34^2 = 1156 > 1024, midpoint = (256, 272) in door (8,8)
+    expect(crossesWall({ x: 256, y: 255 }, { x: 256, y: 289 }, 34 * 34)).toBe(false);
+    // Odd sum rounds down like Rust u16::midpoint: floor((255 + 256) / 2) = 255 (wall)
+    expect(crossesWall({ x: 255, y: 255 }, { x: 256, y: 289 }, 1 + 34 * 34)).toBe(true);
+    // floor((256 + 257) / 2) = 256 (door)
+    expect(crossesWall({ x: 256, y: 255 }, { x: 257, y: 289 }, 1 + 34 * 34)).toBe(false);
   });
 
   // Hand-computed segments around Base 0 door:
-  // door tiles (11,8) & (12,8) => px x=352..415, y=256..287
-  // left jamb wall (10,8) => x=320..351, y=256..287
-  // right jamb wall (13,8) => x=416..447, y=256..287
-  // interior row ty=7 (y=224..255) and plaza row ty=9 (y=288..319) are free across tx=10..13.
+  // door tiles (8,8) & (9,8) => px x=256..319, y=256..287
+  // left jamb wall (7,8) => x=224..255, y=256..287
+  // right jamb wall (10,8) => x=320..351, y=256..287
+  // interior row ty=7 (y=224..255) and plaza row ty=9 (y=288..319) are free across tx=7..10.
   const DOOR_CORNER_CASES: readonly ValidateMoveCase[] = [
     {
-      name: "outer-left 1px diagonal: yCross=0 < xCross=1 -> checks wall (10,8) -> InWall",
-      from: { x: 351, y: 288 },
-      to: { x: 352, y: 287 },
+      name: "outer-left 1px diagonal: yCross=0 < xCross=1 -> checks wall (7,8) -> InWall",
+      from: { x: 255, y: 288 },
+      to: { x: 256, y: 287 },
       expected: { ok: false, reason: "InWall" },
     },
     {
-      name: "outer-left wide diagonal: xCross=3 < yCross=6 -> checks free (11,9) -> ok",
-      from: { x: 351, y: 290 },
-      to: { x: 354, y: 287 },
+      name: "outer-left wide diagonal: xCross=3 < yCross=6 -> checks free (8,9) -> ok",
+      from: { x: 255, y: 290 },
+      to: { x: 258, y: 287 },
       expected: { ok: true },
     },
     {
-      name: "outer-left exact corner tie: xCross=2 == yCross=2 -> checks (11,9) & wall (10,8) -> InWall",
-      from: { x: 351, y: 289 },
-      to: { x: 353, y: 287 },
+      name: "outer-left exact corner tie: xCross=2 == yCross=2 -> checks (8,9) & wall (7,8) -> InWall",
+      from: { x: 255, y: 289 },
+      to: { x: 257, y: 287 },
       expected: { ok: false, reason: "InWall" },
     },
     {
-      name: "outer-left steep diagonal: yCross=4 < xCross=9 -> checks wall (10,8) -> InWall",
-      from: { x: 349, y: 289 },
-      to: { x: 353, y: 286 },
+      name: "outer-left steep diagonal: yCross=4 < xCross=9 -> checks wall (7,8) -> InWall",
+      from: { x: 253, y: 289 },
+      to: { x: 257, y: 286 },
       expected: { ok: false, reason: "InWall" },
     },
     {
-      name: "outer-left exit from jamb edge: xCross=0 < yCross=1 -> checks wall (10,8) -> InWall",
-      from: { x: 352, y: 287 },
-      to: { x: 351, y: 289 },
+      name: "outer-left exit from jamb edge: xCross=0 < yCross=1 -> checks wall (7,8) -> InWall",
+      from: { x: 256, y: 287 },
+      to: { x: 255, y: 289 },
       expected: { ok: false, reason: "InWall" },
     },
     {
-      name: "outer-left exit clearing jamb: yCross=3 < xCross=4 -> checks free (11,9) -> ok",
-      from: { x: 354, y: 287 },
-      to: { x: 351, y: 289 },
+      name: "outer-left exit clearing jamb: yCross=3 < xCross=4 -> checks free (8,9) -> ok",
+      from: { x: 258, y: 287 },
+      to: { x: 255, y: 289 },
       expected: { ok: true },
     },
     {
-      name: "outer-right exact 0==0 corner tie: checks (12,9) & wall (13,8) -> InWall",
-      from: { x: 416, y: 288 },
-      to: { x: 415, y: 287 },
+      name: "outer-right exact 0==0 corner tie: checks (9,9) & wall (10,8) -> InWall",
+      from: { x: 320, y: 288 },
+      to: { x: 319, y: 287 },
       expected: { ok: false, reason: "InWall" },
     },
     {
-      name: "outer-right wide diagonal: xCross=3 < yCross=6 -> checks free (12,9) -> ok",
-      from: { x: 417, y: 290 },
-      to: { x: 414, y: 287 },
+      name: "outer-right wide diagonal: xCross=3 < yCross=6 -> checks free (9,9) -> ok",
+      from: { x: 321, y: 290 },
+      to: { x: 318, y: 287 },
       expected: { ok: true },
     },
     {
-      name: "inner-left corner tie entering door: xCross=2 == yCross=2 -> checks (11,7) & wall (10,8) -> InWall",
-      from: { x: 351, y: 255 },
-      to: { x: 353, y: 257 },
+      name: "inner-left corner tie entering door: xCross=2 == yCross=2 -> checks (8,7) & wall (7,8) -> InWall",
+      from: { x: 255, y: 255 },
+      to: { x: 257, y: 257 },
       expected: { ok: false, reason: "InWall" },
     },
     {
-      name: "inner-left shallow diagonal entering door: xCross=2 < yCross=3 -> checks free (11,7) -> ok",
-      from: { x: 351, y: 255 },
-      to: { x: 354, y: 257 },
+      name: "inner-left shallow diagonal entering door: xCross=2 < yCross=3 -> checks free (8,7) -> ok",
+      from: { x: 255, y: 255 },
+      to: { x: 258, y: 257 },
       expected: { ok: true },
     },
     {
-      name: "inner-right corner tie exiting door into base: xCross=2 == yCross=2 -> checks wall (13,8) -> InWall",
-      from: { x: 415, y: 257 },
-      to: { x: 417, y: 255 },
+      name: "inner-right corner tie exiting door into base: xCross=2 == yCross=2 -> checks wall (10,8) -> InWall",
+      from: { x: 319, y: 257 },
+      to: { x: 321, y: 255 },
       expected: { ok: false, reason: "InWall" },
     },
     {
-      name: "inner-right diagonal clearing jamb into base: yCross=3 < xCross=4 -> checks free (12,7) -> ok",
-      from: { x: 414, y: 257 },
-      to: { x: 417, y: 255 },
+      name: "inner-right diagonal clearing jamb into base: yCross=3 < xCross=4 -> checks free (9,7) -> ok",
+      from: { x: 318, y: 257 },
+      to: { x: 321, y: 255 },
       expected: { ok: true },
     },
   ];

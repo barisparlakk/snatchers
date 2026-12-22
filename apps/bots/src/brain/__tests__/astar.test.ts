@@ -82,7 +82,11 @@ describe("A* pathfinding on arena grid", () => {
 
     // Path between two other points avoids locked base doors completely
     const mask = encodeBlockedBases([0, 1, 2, 3, 4, 5]);
-    const acrossPlaza = findPath({ x: 384, y: 304 }, { x: 1536, y: 304 }, { blockedBasesMask: mask });
+    const acrossPlaza = findPath(
+      { x: ARENA_CONTRACT.bases[0]!.spawn.x, y: 304 },
+      { x: ARENA_CONTRACT.bases[2]!.spawn.x, y: 304 },
+      { blockedBasesMask: mask },
+    );
     expect(acrossPlaza).not.toBeNull();
     for (const t of acrossPlaza!.tiles) {
       expect(isTileBlocked(grid, t.x, t.y, mask)).toBe(false);
@@ -90,12 +94,12 @@ describe("A* pathfinding on arena grid", () => {
   });
 
   it("snaps start and goal inside walls to the nearest free tile", () => {
-    // Top-left perimeter wall (0, 0) and a base wall tile (8, 3)
+    // Top-left perimeter wall (0, 0) and the corner of base 0 (5, 3)
     const wallStart: PointPx = { x: 8, y: 8 };
-    const baseWallGoal: PointPx = { x: 8 * 32 + 10, y: 3 * 32 + 10 };
+    const baseWallGoal: PointPx = { x: 5 * 32 + 10, y: 3 * 32 + 10 };
 
     expect(isWallTile(0, 0, ARENA_CONTRACT)).toBe(true);
-    expect(isWallTile(8, 3, ARENA_CONTRACT)).toBe(true);
+    expect(isWallTile(5, 3, ARENA_CONTRACT)).toBe(true);
 
     const path = findPath(wallStart, baseWallGoal);
     expect(path).not.toBeNull();

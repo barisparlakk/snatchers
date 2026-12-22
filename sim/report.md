@@ -4,7 +4,7 @@ Monte-Carlo economy analysis and parameter tuning proposal for **Snatchers**, re
 
 > **Contract note:** `packages/shared/game-config.json` is untouched. All proposed parameter changes are written to [`sim/proposed-game-config.json`](./proposed-game-config.json) and validated against [`packages/shared/game-config.schema.json`](../packages/shared/game-config.schema.json) and the semantic invariants in [`packages/shared/codegen/validate.ts`](../packages/shared/codegen/validate.ts).
 
-> **Status (B-28):** the proposed config has since been shipped, so `game-config.json` now holds the "Proposed" values and the commands below give the "Proposed" column. "Baseline" is the config before the tuning (`git show 949f83d:packages/shared/game-config.json`). Sections 2 to 5 use a belt that starts at the left end, while the game's belt starts in the middle. [`balance-pass.md`](./balance-pass.md) has numbers with the live settings and a comparison with live rounds.
+> **Status (B-28):** the proposed config has since been shipped, so `game-config.json` now holds the "Proposed" values and the commands below give the "Proposed" column. "Baseline" is the config before the tuning (`git show 949f83d:packages/shared/game-config.json`). Sections 2 to 5 use a belt that starts at the left end, while the game's belt starts in the middle. [`balance-pass.md`](./balance-pass.md) has numbers with the live settings and a comparison with live rounds. All positions, distances and results here are for the map before the corner bases moved 3 tiles outward, see section 7 there.
 
 ---
 

@@ -88,9 +88,9 @@ describe("10 Hz validated steering", () => {
   });
 
   it("slides along the open axis when a straight diagonal step hits a wall or locked door", () => {
-    // Standing just below top-base-0 wall (y = 292 is plaza, y = 287 is wall at x = 336)
-    const from: PointPx = { x: 336, y: 292 };
-    const waypoint: PointPx = { x: 384, y: 250 }; // diagonal up-right across wall corner
+    // Standing just below top-base-0 wall (y = 292 is plaza, y = 287 is wall at x = 240)
+    const from: PointPx = { x: 240, y: 292 };
+    const waypoint: PointPx = { x: 288, y: 250 }; // diagonal up-right across wall corner
     const ctx: MoveValidationContext = {
       playerBaseIndex: 1,
       carrying: false,
