@@ -100,14 +100,20 @@ class Recorder {
     await this.attach("timeline.txt", stripVTControlCharacters(this.lines.join("\n")));
     const durationSec = Math.round((Date.now() - this.startedAt) / 1000);
     await logRun({ ...this.run, status, durationSec });
+    const { room = "-", faucetSec = "-", resultsSec = "-", signature = "-" } = this.run;
     console.log(
-      `room ${String(this.run.room ?? "-")} ${status} in ${durationSec} s, mint ${String(this.run.signature ?? "-")}`,
+      `room ${room} ${status} in ${durationSec} s, faucet ${faucetSec} s, results ${resultsSec} s, mint ${signature}`,
     );
   }
 
   private requestEnded(request: Request, outcome = "answered"): void {
     const ms = Date.now() - (this.pending.get(request) ?? Date.now());
     this.pending.delete(request);
+    if (request.method() === "POST" && request.url().endsWith("/faucet")) {
+      this.run.faucetSec = Number((ms / 1000).toFixed(1));
+      this.log(`page: faucet ${outcome} after ${(ms / 1000).toFixed(1)} s`);
+      return;
+    }
     if (ms < SLOW_REQUEST_MS) return;
     this.log(`page: ${outcome} after ${(ms / 1000).toFixed(1)} s: ${request.method()} ${request.url()}`);
   }
@@ -273,6 +279,7 @@ async function playGuestRound(page: Page, recorder: Recorder): Promise<void> {
   await step("the results page shows the round", async () => {
     const title = page.getByRole("heading", { level: 1 });
     const says = page.locator("main");
+    const openedAt = Date.now();
     let shown = "";
     await poll(
       `/results/${room} doesn't show a winner`,
@@ -285,6 +292,7 @@ async function playGuestRound(page: Page, recorder: Recorder): Promise<void> {
       },
       3_000,
     );
+    recorder.run.resultsSec = Number(((Date.now() - openedAt) / 1000).toFixed(1));
   });
 
   await step("the page logged no errors", async () => {
