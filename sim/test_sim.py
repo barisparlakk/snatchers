@@ -11,6 +11,7 @@ import json
 import unittest
 from pathlib import Path
 
+from sim.balance_pass import CORNERS_EMPTY_SEATS, describe, live_groups
 from sim.config import (
     DEFAULT_ARENA_PATH,
     DEFAULT_CONFIG_PATH,
@@ -29,9 +30,11 @@ from sim.engine import (
     _intercept_belt_item,
     _step_player_with_walls,
     belt_item_endpoints,
+    belt_ride_s,
     segment_min_distance,
     simulate_round,
 )
+from sim.run import run_batch
 
 PROPOSED_CONFIG_PATH = Path(__file__).resolve().parent / "proposed-game-config.json"
 
@@ -267,8 +270,6 @@ class TestMechanicsAndPhysics(unittest.TestCase):
         self.assertGreater(total_bought, 0)
 
     def test_parallel_workers_match_single_worker_bit_for_bit(self) -> None:
-        from sim.run import run_batch
-
         s1, _ = run_batch(
             DEFAULT_CONFIG_PATH, DEFAULT_ARENA_PATH, rounds=20, seed=101, num_players=6, workers=1
         )
@@ -405,8 +406,6 @@ class TestBeltDirectionModes(unittest.TestCase):
             self.assertTrue(self.belt.px_rect.contains(c_ix, c_iy))
 
     def test_simulate_round_and_parallel_determinism_for_all_belt_modes(self) -> None:
-        from sim.run import run_batch
-
         for mode in BELT_MODES:
             r1 = simulate_round(self.cfg, self.arena, seed=42, num_players=6, belt_mode=mode)
             r2 = simulate_round(self.cfg, self.arena, seed=42, num_players=6, belt_mode=mode)
@@ -443,6 +442,92 @@ class TestBeltDirectionModes(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             simulate_round(self.cfg, self.arena, seed=42, num_players=6, belt_mode="invalid")
+
+
+class TestLiveSettings(unittest.TestCase):
+    def setUp(self) -> None:
+        self.cfg = load_game_config(DEFAULT_CONFIG_PATH, DEFAULT_SCHEMA_PATH, validate=True)
+        self.arena = load_arena_map(DEFAULT_ARENA_PATH)
+
+    def test_live_belt_starts_in_the_middle_at_full_speed(self) -> None:
+        belt = self.arena.belt
+        full_speed = belt.length_px / self.cfg.ride_duration_s
+        for spawn_idx in range(4):
+            start_x, end_x = belt_item_endpoints(belt, "live", spawn_idx)
+            self.assertEqual((start_x, end_x), belt_item_endpoints(belt, "center", spawn_idx))
+            self.assertAlmostEqual(abs(end_x - start_x) / belt_ride_s(self.cfg, "live"), full_speed)
+
+    def test_idle_seats_never_act_and_the_rest_play_on(self) -> None:
+        res = simulate_round(
+            self.cfg, self.arena, seed=5, num_players=4, belt_mode="live", idle_seats=frozenset({0})
+        )
+        idle, *others = res.players
+        self.assertEqual(idle.archetype, "idle")
+        self.assertEqual(idle.net_worth, self.cfg.starting_cash)
+        self.assertEqual((idle.buys, idle.grabs, idle.tags_made, idle.locks_used), (0, 0, 0, 0))
+        for player in others:
+            self.assertGreater(player.net_worth, self.cfg.starting_cash)
+        with self.assertRaises(ValueError):
+            simulate_round(self.cfg, self.arena, seed=5, num_players=4, idle_seats=frozenset({4}))
+
+    def test_live_settings_do_not_depend_on_worker_count(self) -> None:
+        summaries = []
+        for workers in (1, 2):
+            summary, _ = run_batch(
+                DEFAULT_CONFIG_PATH,
+                DEFAULT_ARENA_PATH,
+                rounds=64,
+                seed=9,
+                workers=workers,
+                num_players=6,
+                belt_mode="live",
+                interact_range_px=40.0,
+                idle_seats=CORNERS_EMPTY_SEATS,
+            )
+            summary["meta"].pop("elapsed_s")
+            summary["meta"].pop("ms_per_round")
+            summaries.append(summary)
+        self.assertEqual(*summaries)
+
+    def test_live_rounds_are_grouped_by_what_happened(self) -> None:
+        def result(room_id: int, base: int, is_bot: bool, cash: int, worth: int) -> dict[str, object]:
+            return {
+                "room_id": room_id,
+                "base_idx": base,
+                "is_bot": is_bot,
+                "final_cash": cash,
+                "net_worth": worth,
+            }
+
+        export = {
+            "rooms": [
+                {"id": 1, "status": "settled"},
+                {"id": 2, "status": "settled"},
+                {"id": 3, "status": "settled"},
+                {"id": 4, "status": "ended"},
+                {"id": 5, "status": "lobby"},
+            ],
+            "results": [
+                result(1, 0, False, 120_000, 134_000),
+                result(1, 1, True, 500_000, 900_000),
+                result(2, 0, False, 120_000, 120_000),
+                result(2, 1, True, 500_000, 900_000),
+                result(3, 0, False, 120_000, 120_000),
+                result(3, 1, False, 120_000, 120_000),
+                result(4, 0, False, 90_000, 200_000),
+                result(4, 1, True, 120_000, 120_000),
+            ],
+        }
+        groups = live_groups(export, starting_cash=120.0)
+        self.assertEqual({name: len(rounds) for name, rounds in groups.items()}, {
+            "active": 1,
+            "idle_human": 1,
+            "no_bots": 1,
+            "unsettled": 1,
+        })
+        stats = describe(groups["active"])
+        self.assertEqual(stats["net worth, median"], 517.0)
+        self.assertAlmostEqual(stats["top / bottom"], 900 / 134)
 
 
 if __name__ == "__main__":
