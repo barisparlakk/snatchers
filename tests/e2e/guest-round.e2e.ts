@@ -157,7 +157,7 @@ async function playGuestRound(page: Page, recorder: Recorder): Promise<void> {
   await step("guest lands on the site and presses Play as guest", async () => {
     await page.goto("/");
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-    await page.getByRole("link", { name: "Play as guest" }).click();
+    await page.getByRole("link", { name: "Play as guest" }).first().click();
     await expect(page).toHaveURL(/\/play\//);
   });
 
