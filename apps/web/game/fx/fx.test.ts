@@ -174,6 +174,22 @@ describe("computeEdgeArrow", () => {
   });
 });
 
+describe("the marker for a thief above the screen", () => {
+  it.each([
+    { width: 375, height: 667, alertBottom: 242 },
+    { width: 390, height: 844, alertBottom: 278 },
+    { width: 667, height: 375, alertBottom: 114 },
+    { width: 844, height: 390, alertBottom: 114 },
+  ])("stays under the robbery alert at $width x $height", ({ width, height, alertBottom }) => {
+    const viewport = { width, height };
+    const above = { x: width / 2, y: -400, onScreen: false };
+    const arrow = computeEdgeArrow(above, viewport, resolveArrowInsets(viewport));
+    // The marker is 40px tall and centered on its point.
+    expect(arrow.y - 20).toBeGreaterThanOrEqual(alertBottom);
+    expect(arrow.y).toBeLessThan(height / 2);
+  });
+});
+
 describe("isValidExplorerUrl", () => {
   it("allows only full https URLs", () => {
     expect(

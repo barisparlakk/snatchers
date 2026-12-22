@@ -1,6 +1,6 @@
 /* Effects over the arena. Sits above the HUD (z-index 20) and never takes input,
    apart from the explorer link. Notices stack under the HUD's top row; set
-   --fx-top on a parent to move the stack. */
+   --fx-top, --fx-left and --fx-right on a parent to move the stack. */
 
 .overlay {
   --fx-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
@@ -36,12 +36,18 @@
 .stack {
   position: absolute;
   top: var(--fx-top, 88px);
-  left: 16px;
-  right: 16px;
+  left: var(--fx-left, 16px);
+  right: var(--fx-right, 16px);
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
+}
+
+/* The HUD is gone after the bell, so the middle of the screen is free. */
+.stack:has(.bell) {
+  left: 16px;
+  right: 16px;
 }
 
 /* Exits: every notice fades, faster than it came in. */
@@ -97,6 +103,7 @@
 
 .thiefArrow {
   position: absolute;
+  z-index: 1;
   top: 0;
   left: 0;
   display: flex;
@@ -377,8 +384,8 @@
 @media (max-width: 640px) {
   .stack {
     top: var(--fx-top, 96px);
-    left: 10px;
-    right: 10px;
+    left: var(--fx-left, 10px);
+    right: var(--fx-right, 10px);
   }
 
   .slip {
@@ -399,6 +406,58 @@
 
   .stamp,
   .taggedTag .stamp {
+    font-size: var(--text-title);
+  }
+}
+
+/* Small phones: the player stands right under the notices, so those stay flat. The toast next to
+   the alert says who took what. */
+@media (max-width: 640px) and (max-height: 700px), (max-height: 500px) {
+  .robberyDetail {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .tag {
+    padding: 8px 10px 8px 26px;
+  }
+
+  .tag .tagBarcode {
+    display: none;
+  }
+
+  .stealRow {
+    gap: 10px;
+  }
+
+  .stealRow .stamp {
+    font-size: var(--text-lead);
+  }
+
+  .stealValue {
+    font-size: var(--text-title);
+  }
+
+  .explorerLink {
+    font-size: var(--text-small);
+  }
+}
+
+@media (max-height: 500px) {
+  .robberyAlert svg {
+    display: none;
+  }
+
+  .legendary {
+    padding: 6px 12px 8px;
+  }
+
+  .legendaryName,
+  .countdownDigits {
     font-size: var(--text-title);
   }
 }
