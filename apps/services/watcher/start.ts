@@ -17,7 +17,11 @@ export interface Watcher {
 export function createWatcher(
   config: WatcherConfig,
   logger: Logger,
-  options: { store?: WatcherStore } = {},
+  options: {
+    readonly store?: WatcherStore;
+    /** True while the process has something more urgent to do, so work that can wait waits. */
+    readonly isBusy?: () => boolean;
+  } = {},
 ): Watcher {
   const metrics = new WatcherMetrics({ maxLagMs: config.maxLagMs });
 
@@ -47,8 +51,10 @@ export function createWatcher(
     programId: config.programId,
     discoveryPollMs: config.discoveryPollMs,
     settlePollMs: config.settlePollMs,
+    erPollMs: config.erPollMs,
     resyncIntervalMs: config.resyncIntervalMs,
     maxRoomsPerCycle: config.maxRoomsPerCycle,
+    isBusy: options.isBusy,
   });
 
   let finisher: RoundFinisher | null = null;
@@ -82,6 +88,7 @@ export function createWatcher(
   return {
     metrics,
     async start() {
+      metrics.startEventLoopMonitor();
       if (config.finisherSecretKey !== null) finisher = await createFinisher(config.finisherSecretKey);
       if (stopped) return;
       // The first pass over all rooms can take minutes. The finisher sees each room as it is found.
@@ -91,6 +98,7 @@ export function createWatcher(
     async stop() {
       stopped = true;
       await Promise.all([finisher?.stop(), tracker.stop()]);
+      metrics.stopEventLoopMonitor();
     },
   };
 }

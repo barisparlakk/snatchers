@@ -24,6 +24,7 @@ export const DEFAULT_WATCHER_PORT = 4002;
 export const DEFAULT_WATCHER_HOST = "0.0.0.0";
 export const DEFAULT_DISCOVERY_POLL_MS = 10_000;
 export const DEFAULT_SETTLE_POLL_MS = 3_000;
+export const DEFAULT_ER_POLL_MS = 1_000;
 export const DEFAULT_RESYNC_INTERVAL_MS = 30_000;
 export const DEFAULT_MAX_ROOMS_PER_CYCLE = 25;
 export const DEFAULT_STORE_TIMEOUT_MS = 5_000;
@@ -46,6 +47,7 @@ export interface WatcherConfig {
   readonly supabaseServiceRoleKey: string;
   readonly discoveryPollMs: number;
   readonly settlePollMs: number;
+  readonly erPollMs: number;
   readonly resyncIntervalMs: number;
   readonly maxRoomsPerCycle: number;
   readonly storeTimeoutMs: number;
@@ -184,6 +186,7 @@ export function loadWatcherConfig(env: NodeJS.ProcessEnv = process.env): Watcher
     supabaseServiceRoleKey,
     discoveryPollMs: parsePositiveInt(env, "WATCHER_DISCOVERY_POLL_MS", DEFAULT_DISCOVERY_POLL_MS),
     settlePollMs: parsePositiveInt(env, "WATCHER_SETTLE_POLL_MS", DEFAULT_SETTLE_POLL_MS),
+    erPollMs: parsePositiveInt(env, "WATCHER_ER_POLL_MS", DEFAULT_ER_POLL_MS),
     resyncIntervalMs: parsePositiveInt(
       env,
       "WATCHER_RESYNC_INTERVAL_MS",
@@ -225,6 +228,7 @@ export function describeWatcherConfig(config: WatcherConfig): Record<string, unk
     supabaseUrl: config.supabaseUrl,
     discoveryPollMs: config.discoveryPollMs,
     settlePollMs: config.settlePollMs,
+    erPollMs: config.erPollMs,
     resyncIntervalMs: config.resyncIntervalMs,
     maxRoomsPerCycle: config.maxRoomsPerCycle,
     storeTimeoutMs: config.storeTimeoutMs,

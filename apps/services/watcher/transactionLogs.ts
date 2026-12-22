@@ -18,8 +18,8 @@ export interface TransactionInstruction {
   readonly data: string;
 }
 
-export interface TransactionInstructions {
-  readonly err: unknown;
+export interface TransactionDetails extends TransactionLogs {
+  readonly slot: number;
   readonly feePayer: string;
   /** Top-level instructions, then the inner ones of program calls. */
   readonly instructions: readonly TransactionInstruction[];
@@ -32,6 +32,7 @@ interface CompiledInstruction {
 }
 
 interface RpcTransaction {
+  readonly slot?: number;
   readonly meta?: {
     readonly err: unknown;
     readonly logMessages?: string[] | null;
@@ -84,12 +85,12 @@ export async function readTransactionLogs(
   return meta ? { err: meta.err, logs: meta.logMessages ?? [] } : null;
 }
 
-/** Reads the fee payer and every instruction of one transaction. */
-export async function readTransactionInstructions(
+/** Reads the logs, the fee payer and every instruction of one transaction. */
+export async function readTransaction(
   connection: L1Connection,
   signature: string,
   commitment: ReadCommitment,
-): Promise<TransactionInstructions | null> {
+): Promise<TransactionDetails | null> {
   const tx = await fetchTransaction(connection, signature, commitment);
   const feePayer = tx?.transaction?.message.accountKeys[0];
   if (!tx?.meta || !tx.transaction || feePayer === undefined) return null;
@@ -106,7 +107,9 @@ export async function readTransactionInstructions(
     ...(tx.meta.innerInstructions ?? []).flatMap((inner) => inner.instructions),
   ];
   return {
+    slot: tx.slot ?? 0,
     err: tx.meta.err,
+    logs: tx.meta.logMessages ?? [],
     feePayer,
     instructions: compiled.map((ix) => ({
       programId: keys[ix.programIdIndex] ?? "",
