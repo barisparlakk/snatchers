@@ -12,6 +12,7 @@ export default defineConfig({
   fullyParallel: false,
   retries: 0,
   forbidOnly: true,
+  reportSlowTests: null,
   reporter: [["list"], ["html", { outputFolder: ".artifacts/report", open: "never" }]],
   use: {
     baseURL: process.env.E2E_BASE_URL ?? "https://playsnatchers.vercel.app",

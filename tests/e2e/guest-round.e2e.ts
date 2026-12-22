@@ -1,4 +1,5 @@
 import { writeFile } from "node:fs/promises";
+import { stripVTControlCharacters } from "node:util";
 import { expect, test, type Page, type Request, type TestInfo } from "@playwright/test";
 import type { RoundFeed } from "../../packages/sdk/dist/index.js";
 import { ARTIFACTS_DIR, BURNER_STORAGE_KEY, logRun, saveCashout } from "./artifacts.ts";
@@ -18,6 +19,8 @@ import { playUntilBell } from "./strategy.ts";
 
 const ROUND_STARTS_WITHIN_MS = 120_000;
 const FIRST_CREATURE_WITHIN_MS = 120_000;
+/** The watcher saves a settled round to the database a few seconds later. */
+const RESULTS_WITHIN_MS = 90_000;
 /** The game's own requests take well under a second. */
 const SLOW_REQUEST_MS = 5_000;
 
@@ -94,7 +97,7 @@ class Recorder {
       const chain = this.feed && describeRoom(this.feed.snapshot, this.feed.clock.now());
       await this.attach("chain-state.json", JSON.stringify(chain ?? "no room yet", null, 2));
     }
-    await this.attach("timeline.txt", this.lines.join("\n"));
+    await this.attach("timeline.txt", stripVTControlCharacters(this.lines.join("\n")));
     const durationSec = Math.round((Date.now() - this.startedAt) / 1000);
     await logRun({ ...this.run, status, durationSec });
     console.log(
@@ -268,11 +271,20 @@ async function playGuestRound(page: Page, recorder: Recorder): Promise<void> {
   });
 
   await step("the results page shows the round", async () => {
-    const title = page.getByRole("heading", { level: 1, name: `wins room ${room}` });
-    await expect(async () => {
-      await page.goto(`/results/${room}`);
-      await expect(title).toBeVisible({ timeout: 2_000 });
-    }).toPass({ timeout: 90_000, intervals: [3_000] });
+    const title = page.getByRole("heading", { level: 1 });
+    const says = page.locator("main");
+    let shown = "";
+    await poll(
+      `/results/${room} doesn't show a winner`,
+      RESULTS_WITHIN_MS,
+      async () => {
+        await page.goto(`/results/${room}`);
+        const text = (await says.innerText()).split("\n").filter(Boolean).slice(0, 3).join(" / ");
+        if (text !== shown) log(`results page says: ${(shown = text)}`);
+        return (await title.innerText()).endsWith(`wins room ${room}`);
+      },
+      3_000,
+    );
   });
 
   await step("the page logged no errors", async () => {
