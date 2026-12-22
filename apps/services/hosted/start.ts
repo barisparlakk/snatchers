@@ -60,7 +60,10 @@ function mountWatcherHealth(server: Server, supervisor: WatcherSupervisor): void
  */
 export async function startHosted(options: HostedOptions = {}): Promise<HostedServices> {
   const env = options.env ?? process.env;
-  const secrets = [env.SUPABASE_SERVICE_ROLE_KEY ?? ""];
+  const secrets = [
+    env.SUPABASE_SERVICE_ROLE_KEY ?? "",
+    env.WATCHER_FINISHER_SECRET_KEY?.trim() ?? "",
+  ];
   const logger = options.logger ?? createJsonLogger(secrets);
 
   const server = await startFaucetServer(env, { port: parsePort(env) });

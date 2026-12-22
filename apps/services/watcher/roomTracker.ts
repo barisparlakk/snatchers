@@ -34,6 +34,7 @@ import {
   parseStealEvents,
   type CreatureCashedOutEvent,
 } from "./events.js";
+import type { UnfinishedRound } from "./finisher.js";
 import type { WatcherMetrics } from "./health.js";
 import { findJoinFeePayer } from "./joins.js";
 import { formatError, jsonLogger, type Logger } from "./logger.js";
@@ -150,6 +151,10 @@ interface TrackedRoom {
   lastChangeAtMs: number;
   /** Last lifecycle state seen on each layer. The two can differ while a room moves between them. */
   readonly lifecycleKeys: { l1: string | null; er: string | null };
+  /** Timing of the round once it started, from any layer. */
+  round: { readonly endSlot: bigint; readonly msPerSlot: number } | null;
+  /** ER subscription errors logged since the last good snapshot. */
+  readonly loggedErErrors: Set<string>;
   /** The last database write did not go through. */
   saveFailed: boolean;
 
@@ -335,6 +340,15 @@ export class RoomTracker {
 
   getSettledRoomIds(): bigint[] {
     return [...this.settledRoomIds];
+  }
+
+  /** Started rounds that have not ended on L1, parked ones included, newest first. */
+  getUnfinishedRounds(): UnfinishedRound[] {
+    return [...this.trackedRooms.values()]
+      .flatMap(({ roomId, roomAddress, round, endedOnL1 }) =>
+        round && !endedOnL1 ? [{ roomId, roomAddress, ...round }] : [],
+      )
+      .sort((a, b) => (a.roomId > b.roomId ? -1 : 1));
   }
 
   /**
@@ -1020,6 +1034,8 @@ export class RoomTracker {
       endedOnL1: false,
       lastChangeAtMs: this.now(),
       lifecycleKeys: { l1: null, er: null },
+      round: null,
+      loggedErErrors: new Set(),
       saveFailed: false,
       creatureRegistry: new Map(),
       seenStealKeys: new Set(),
@@ -1053,6 +1069,7 @@ export class RoomTracker {
       tracked.sawLobby = true;
     } else {
       tracked.everAdvancedPastLobby = true;
+      tracked.round = { endSlot: bnToBigInt(room.endSlot), msPerSlot: room.msPerSlot };
     }
   }
 
@@ -1148,10 +1165,14 @@ export class RoomTracker {
         programId: this.programId,
         emitInitial: true,
         onError: (err) => {
+          // A room with an old layout fails on every resync, so repeats are not logged.
+          const error = formatError(err);
+          if (tracked.loggedErErrors.has(error)) return;
+          tracked.loggedErErrors.add(error);
           this.logger.warn({
             event: "watcher_er_subscribe_error",
             roomId: tracked.roomId.toString(10),
-            error: formatError(err),
+            error,
           });
         },
         onConnectionState: (state) => {
@@ -1343,6 +1364,7 @@ export class RoomTracker {
       return;
     }
 
+    tracked.loggedErErrors.clear();
     this.noteRoomSighting(tracked, snapshot.room, "er");
     // Somebody is playing. Re-reads of the same accounts are no sign of life.
     if (snapshot.updatedKind !== "initial" && snapshot.updatedKind !== "resync") {

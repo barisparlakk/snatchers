@@ -1926,6 +1926,79 @@ describe("RoomTracker undecodable rooms", () => {
   });
 });
 
+describe("RoomTracker ER subscription errors", () => {
+  it("logs an old layout on the ER once per room, and an error that comes back after a good read again", async () => {
+    const { l1, er, clock, named, createTracker } = makeControlledHarness();
+    await setConfig(l1, 8n);
+    const room = makeRoomAccounts(7n, { running: {} }, { seats: 2, delegationComplete: true, endSlot: 90 });
+    await seedAccounts(l1, room, { owner: DELEGATION_PROGRAM_ID, notify: false });
+    await seedAccounts(er, room, { notify: false });
+    er.setAccount(room.roomAddress, (await encodeRoom(room.room)).subarray(0, 24), { notify: false });
+
+    const tracker = createTracker();
+    const resync = async () => {
+      clock.ms += 30_000;
+      await tracker.runPeriodicResync();
+      await flushMicrotasks();
+    };
+    await tracker.start();
+    await flushMicrotasks();
+    for (let i = 0; i < 4; i++) await resync();
+    expect(named("watcher_er_subscribe_error")).toMatchObject([{ roomId: "7" }]);
+    // It never showed a round, so the finisher does not get to see it.
+    expect(tracker.getUnfinishedRounds()).toEqual([]);
+
+    const read = vi.spyOn(er, "getAccountInfoAndContext");
+    er.setAccount(room.roomAddress, await encodeRoom(room.room), { notify: false });
+    for (let outage = 1; outage <= 2; outage++) {
+      await resync();
+      read.mockRejectedValueOnce(RPC_429());
+      await resync();
+      expect(named("watcher_er_subscribe_error")).toHaveLength(1 + outage);
+    }
+    await tracker.stop();
+  });
+});
+
+describe("RoomTracker unfinished rounds", () => {
+  it("lists started rounds until they end on L1, newest first, parked or not", async () => {
+    const { l1, er, named, createTracker } = makeControlledHarness();
+    await setConfig(l1, 5n);
+    const seed = async (roomId: bigint, state: RoomAccount["state"], endSlot: number) => {
+      const room = makeRoomAccounts(roomId, state, { seats: 2, delegationComplete: true, endSlot });
+      await seedAccounts(l1, room, { owner: DELEGATION_PROGRAM_ID, notify: false });
+      await seedAccounts(er, room, { notify: false });
+    };
+    await seed(0n, { settling: {} }, 6_000);
+    await seed(1n, { lobby: {} }, 0);
+    await seed(2n, { running: {} }, 7_000);
+    await seed(3n, { running: {} }, 130_000);
+    // Back on L1, but nobody sent `finalize_room`.
+    await seedAccounts(l1, makeRoomAccounts(4n, { settling: {} }, { seats: 2, endSlot: 8_000 }), {
+      notify: false,
+    });
+    er.slot = 100_000;
+
+    const tracker = createTracker();
+    await tracker.start();
+    await flushMicrotasks();
+    expect(named("watcher_room_parked").map((entry) => entry.roomId)).toEqual(["2", "0"]);
+    expect(tracker.getUnfinishedRounds()).toMatchObject([
+      { roomId: 4n, endSlot: 8_000n },
+      { roomId: 3n, endSlot: 130_000n },
+      { roomId: 2n, endSlot: 7_000n },
+      { roomId: 0n, endSlot: 6_000n },
+    ]);
+
+    await seedAccounts(l1, makeRoomAccounts(2n, { ended: {} }, { seats: 2, endSlot: 7_000 }), {
+      notify: false,
+    });
+    await tracker.runDiscoveryCycle();
+    expect(tracker.getUnfinishedRounds().map(({ roomId }) => roomId)).toEqual([4n, 3n, 0n]);
+    await tracker.stop();
+  });
+});
+
 describe("RoomTracker bots seated by a guest's page", () => {
   const noFlags = { 0: { isBot: false }, 1: { isBot: false }, 2: { isBot: false }, 3: { isBot: false } };
 
