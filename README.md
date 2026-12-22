@@ -19,7 +19,7 @@ purchase, tag and steal is a transaction on a MagicBlock Ephemeral Rollup.
 3. **Earn.** A creature on a pedestal pays its owner every second until the bell.
 4. **Steal.** Enter a base, grab a creature, get home. The owner can tag the thief on the way: the creature goes back and the thief is stunned.
 5. **Defend.** Lock your door, or insure a pedestal.
-6. **Keep.** After the bell, turn your creatures into Metaplex Core NFTs. A market program and page for trading them are built, but the program isn't deployed yet.
+6. **Keep.** After the bell, turn your creatures into Metaplex Core NFTs. The [market](https://playsnatchers.vercel.app/market) is its own program on devnet: list one for SOL, or buy one from another player.
 
 ## How each MagicBlock piece is used
 
@@ -45,7 +45,7 @@ flowchart LR
   subgraph l1 [Solana devnet]
     base[Room and bases]
     nft[Metaplex Core NFTs]
-    market[snatchers-market<br/>not deployed yet]
+    market[snatchers-market]
   end
   web -- "moves at 10 Hz, buy, grab, tag" --> room
   bots -- same instructions --> room
@@ -63,11 +63,13 @@ flowchart LR
 | | |
 |---|---|
 | Game program | [`DksrHYcu5MKkbMowXK4XRD5ZWLgSiEBTR2rnTnS9VQry`](https://explorer.solana.com/address/DksrHYcu5MKkbMowXK4XRD5ZWLgSiEBTR2rnTnS9VQry?cluster=devnet) |
+| Market program | [`6zYuE4cn78CebrK7JYd3nuXL5oornweJQqzF8sfRD867`](https://explorer.solana.com/address/6zYuE4cn78CebrK7JYd3nuXL5oornweJQqzF8sfRD867?cluster=devnet) |
 | Steal committed to Solana | [`4B9PmQXR…AbWx5N`](https://explorer.solana.com/tx/4B9PmQXRfyR11NbUFReufA4rbXBran2BGMGr33emqMvY7tzNVj46VERRaktscodQtdu972fau4dwHQk7UjAbWx5N?cluster=devnet) |
 | A steal on the rollup | [`4eZnMM2F…GQc79Q`](https://explorer.solana.com/tx/4eZnMM2FwbSF8whwaTT69insbXRdbMFN9dBcgjhJau73vfLcznc2qq7V6bHJyYpbr2CPSgtT1vTDg34XXHGQc79Q?cluster=custom&customUrl=https%3A%2F%2Fdevnet-eu.magicblock.app) |
 | Crank tick | [`55PZ9oMY…L4SvMT`](https://explorer.solana.com/tx/55PZ9oMYL2iud6sw6NneLU6941vcZ4L9JZCz9aTuA6nhrW35GpLAfMJ7EDyAtSAuzwtxYgBKhWnyAjheT9L4SvMT?cluster=custom&customUrl=https%3A%2F%2Fdevnet-eu.magicblock.app) |
 | VRF callback | [`en7rQjKC…wPLcPF`](https://explorer.solana.com/tx/en7rQjKC5qZqdTxfxhA4DQvCgAxLACyp7PVyRritbthbu23J4hy7MytUvYnP7sZC3uvbawsfRRtpgDdnfwPLcPF?cluster=custom&customUrl=https%3A%2F%2Fdevnet-eu.magicblock.app) |
 | Cash-out as NFT | [`3VGsuVBP…pCQ4Xd`](https://explorer.solana.com/tx/3VGsuVBPV7r2Zb5RrF6XkMaDf1jyHUHA1HGQkbTdgyYyecZKpJwnNzWUAxpYpcDgN3voutpf9Zy1dPKNgPpCQ4Xd?cluster=devnet) |
+| Creature sold on the market | [`jgjZ4SEf…2VVY7H`](https://explorer.solana.com/tx/jgjZ4SEfdMV1v1aUiaLhQmmq82GYA8WcGxSqgexQcNu5YHvxg6DrGYBep3NgAyPb8Q25p2ZrB63KYMLwF2VVY7H?cluster=devnet) |
 
 The [devnet log](docs/devnet-logs.md) goes through one full round: 8,522 transactions on the rollup and 26 on Solana in five minutes.
 
@@ -97,7 +99,6 @@ The [devnet log](docs/devnet-logs.md) goes through one full round: 8,522 transac
 | [`docs/TASKS_SELIM.md`](docs/TASKS_SELIM.md) | Selim's task list with IDs, dependencies, acceptance criteria |
 | [`docs/DEMO_AND_SUBMISSION.md`](docs/DEMO_AND_SUBMISSION.md) | Judge flow, video script, submission checklist |
 | [`docs/HOSTING.md`](docs/HOSTING.md) | How to host the web app and the faucet, and what to set after the first deploy |
-| [`delegation/`](delegation/README.md) | T3 Code lead prompts + one self-contained worker brief per task |
 
 ## Local setup
 
