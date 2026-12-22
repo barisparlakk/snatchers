@@ -1,0 +1,21 @@
+{
+  "name": "snatchers-e2e",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Plays a full guest round against the live game, from the landing page to a minted NFT",
+  "type": "module",
+  "packageManager": "pnpm@10.34.9",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "e2e": "PLAYWRIGHT_FORCE_ASYNC_LOADER=1 playwright test",
+    "report": "playwright show-report .artifacts/report",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "@types/node": "24.19.5",
+    "typescript": "6.0.3"
+  }
+}
