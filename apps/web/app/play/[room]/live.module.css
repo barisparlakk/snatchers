@@ -202,3 +202,12 @@
     transform: translateX(-50%);
   }
 }
+
+/* Held sideways, the joystick has that corner too, so this sits right of the round timer. */
+@media (min-width: 641px) and (max-height: 480px) {
+  .settings {
+    left: calc(50% + 72px);
+    top: 12px;
+    bottom: auto;
+  }
+}

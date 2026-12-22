@@ -283,6 +283,15 @@
   }
 }
 
+/* ---------------- Phone held sideways: one row under the standings ---------------- */
+
+@media (min-width: 641px) and (max-height: 480px) {
+  .actionCluster {
+    flex-direction: row-reverse;
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .actionButton {
     transition: none;

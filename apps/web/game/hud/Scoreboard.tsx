@@ -6,7 +6,8 @@ import { formatCash } from "./format";
 import styles from "./hud.module.css";
 import type { HudScoreboardRow } from "./types";
 
-const COMPACT_MEDIA_QUERY = "(max-width: 640px)";
+/** Portrait phones, and phones held sideways, where the open list would cover Grab and Tag. */
+const COMPACT_MEDIA_QUERY = "(max-width: 640px), (max-height: 480px)";
 
 interface ScoreboardProps {
   readonly rows: readonly HudScoreboardRow[];

@@ -787,6 +787,14 @@
   }
 }
 
+/* Phone held sideways: an opened list scrolls instead of covering the Grab and Tag buttons. */
+@media (min-width: 641px) and (max-height: 480px) {
+  .scoreboardList {
+    max-height: calc(100dvh - 280px);
+    overflow-y: auto;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .toastSlip,
   .toastStolenWrap {
